@@ -4707,6 +4707,9 @@ distributedSummaries.decomposition.importDecomposition = no default value
 # allows all merges
 distributedSummaries.decomposition.largestHorizontalMerge = HorizontalMergeDecomposition.NO_MERGE_LIMIT
 
+# Merge acyclic branch boundaries, duplicating shared prefixes or suffixes.
+distributedSummaries.decomposition.mergeBranchBoundaries = false
+
 # Decomposition type to use for the block analysis.
 distributedSummaries.executorType = DSS
   enum:     [DSS, SINGLE_WORKER, SEQUENTIAL]

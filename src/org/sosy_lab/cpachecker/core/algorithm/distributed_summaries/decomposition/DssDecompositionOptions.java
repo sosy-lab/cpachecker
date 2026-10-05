@@ -83,6 +83,11 @@ public class DssDecompositionOptions {
   @FileOption(Type.OPTIONAL_INPUT_FILE)
   private Path importDecomposition = null;
 
+  @Option(
+      secure = true,
+      description = "Merge acyclic branch boundaries, duplicating shared prefixes or suffixes.")
+  private boolean mergeBranchBoundaries = false;
+
   private final BlockOperator blockOperator;
 
   public DssDecompositionOptions(Configuration pConfiguration, CFA pCFA)
@@ -106,26 +111,28 @@ public class DssDecompositionOptions {
       return new ImportDecomposition(importData);
     }
     Predicate<CFANode> isBlockEnd = n -> blockOperator.isBlockEnd(n, -1);
-    return switch (decompositionType) {
-      case LINEAR_DECOMPOSITION -> new LinearBlockNodeDecomposition(isBlockEnd);
-      case MERGE_DECOMPOSITION ->
-          new MergeBlockNodesDecomposition(
-              new LinearBlockNodeDecomposition(isBlockEnd),
-              2,
-              largestHorizontalMerge,
-              Comparator.comparing(BlockNodeWithoutGraphInformation::getId),
-              allowSingleBlockDecompositionWhenMerging,
-              true);
-      case INLINING_DECOMPOSITION ->
-          new MergeBlockNodesDecomposition(
-              new InliningDecomposition(new LinearBlockNodeDecomposition(isBlockEnd)),
-              2,
-              largestHorizontalMerge,
-              Comparator.comparing(BlockNodeWithoutGraphInformation::getId),
-              allowSingleBlockDecompositionWhenMerging,
-              true);
-      case NO_DECOMPOSITION -> new SingleBlockDecomposition();
-    };
+    DssBlockDecomposition result =
+        switch (decompositionType) {
+          case LINEAR_DECOMPOSITION -> new LinearBlockNodeDecomposition(isBlockEnd);
+          case MERGE_DECOMPOSITION ->
+              new MergeBlockNodesDecomposition(
+                  new LinearBlockNodeDecomposition(isBlockEnd),
+                  2,
+                  largestHorizontalMerge,
+                  Comparator.comparing(BlockNodeWithoutGraphInformation::getId),
+                  allowSingleBlockDecompositionWhenMerging,
+                  true);
+          case INLINING_DECOMPOSITION ->
+              new MergeBlockNodesDecomposition(
+                  new InliningDecomposition(new LinearBlockNodeDecomposition(isBlockEnd)),
+                  2,
+                  largestHorizontalMerge,
+                  Comparator.comparing(BlockNodeWithoutGraphInformation::getId),
+                  allowSingleBlockDecompositionWhenMerging,
+                  true);
+          case NO_DECOMPOSITION -> new SingleBlockDecomposition();
+        };
+    return mergeBranchBoundaries ? new BranchBoundaryMergeDecomposition(result) : result;
   }
 
   public Path getBlockCFAFile() {
