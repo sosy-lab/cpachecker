@@ -76,6 +76,25 @@ public class PredicateOperatorUtil {
     }
   }
 
+  /**
+   * Whether a variable of a condition stands for a fresh value every time the condition is used,
+   * e.g., the result of a nondeterministic call. {@link UniqueIndexProvider#extend(String)} renames
+   * such a variable apart on every use.
+   */
+  public static boolean isFreshPerUse(String pVariableName) {
+    return pVariableName.contains("__VERIFIER_nondet") || pVariableName.contains("!");
+  }
+
+  /**
+   * Whether a variable of the given path formula is local to it, i.e., existentially quantified
+   * from the point of view of a block that uses the formula as condition: it stands for a fresh
+   * value on every use, or it is not at its latest SSA index.
+   */
+  static boolean isLocalVariable(
+      String pVariableName, SSAMap pSsa, FormulaManagerView pFormulaManagerView) {
+    return isFreshPerUse(pVariableName) || pFormulaManagerView.isIntermediate(pVariableName, pSsa);
+  }
+
   public static PathFormula getPathFormula(
       String formula,
       PathFormulaManager pPathFormulaManager,

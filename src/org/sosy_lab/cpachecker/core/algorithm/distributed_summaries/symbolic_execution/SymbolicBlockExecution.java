@@ -19,6 +19,8 @@ import java.util.Collection;
 import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
@@ -114,19 +116,7 @@ public class SymbolicBlockExecution implements Algorithm, StatisticsProvider {
     CFA cfa = modification.cfa();
     BlockGraph blockGraph = modification.blockGraph();
 
-    statistics.targetLocationTime.start();
-    ImmutableSet<CFANode> targets;
-    try {
-      targets =
-          new TargetLocationProviderImpl(shutdownNotifier, logger, cfa)
-              .tryGetAutomatonTargetLocations(cfa.getMainFunction(), specification);
-    } finally {
-      statistics.targetLocationTime.stop();
-    }
-    if (targets.size() == cfa.nodes().size()) {
-      // the provider answers with all locations if it fails
-      throw new CPAException("Symbolic block execution could not determine the target locations");
-    }
+    ImmutableSet<CFANode> targets = findTargets(modification);
 
     ImmutableSet<BlockNode> relevant = blocksThatReachTargets(blockGraph, targets);
     statistics.setBlockCounts(blockGraph.getNodes().size(), relevant.size(), targets.size());
@@ -145,6 +135,34 @@ public class SymbolicBlockExecution implements Algorithm, StatisticsProvider {
       pReachedSet.clear();
     }
     return AlgorithmStatus.SOUND_AND_PRECISE;
+  }
+
+  /**
+   * The target locations in the instrumented CFA. They are searched in the original CFA, which the
+   * parser built, and mapped to their copies: the search follows calls and returns, and the copy of
+   * the instrumentation need not keep the call sites of functions that never return intact.
+   */
+  private ImmutableSet<CFANode> findTargets(Modification pModification) throws CPAException {
+    statistics.targetLocationTime.start();
+    ImmutableSet<CFANode> originalTargets;
+    try {
+      originalTargets =
+          new TargetLocationProviderImpl(shutdownNotifier, logger, initialCfa)
+              .tryGetAutomatonTargetLocations(initialCfa.getMainFunction(), specification);
+    } finally {
+      statistics.targetLocationTime.stop();
+    }
+    if (originalTargets.size() == initialCfa.nodes().size()) {
+      // the provider answers with all locations if it fails
+      throw new CPAException("Symbolic block execution could not determine the target locations");
+    }
+    Map<CFANode, CFANode> copies =
+        pModification.metadata().mappingInfo().originalToInstrumentedNodes();
+    // a target without a copy is unreachable, because the copy contains all reachable locations
+    return FluentIterable.from(originalTargets)
+        .transform(copies::get)
+        .filter(Objects::nonNull)
+        .toSet();
   }
 
   private Modification decompose() throws CPAException, InterruptedException {
