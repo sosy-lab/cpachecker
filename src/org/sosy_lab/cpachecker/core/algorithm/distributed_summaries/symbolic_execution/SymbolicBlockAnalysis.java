@@ -333,7 +333,15 @@ public final class SymbolicBlockAnalysis implements AutoCloseable {
       for (CFAEdge edge : node.getLeavingEdges()) {
         if (mayDeclareBase(edge)) {
           try {
-            declarations = pathFormulaManager.makeAnd(declarations, edge);
+            PathFormula withEdge = pathFormulaManager.makeAnd(declarations, edge);
+            if (allocates(withEdge)) {
+              // The address of the next static base must lie above the highest address so far,
+              // and the heap top above all static bases. An allocation would put an address in
+              // this chain that is fresh on every execution, which drops both constraints.
+              logger.log(Level.FINE, "Not collecting the memory of", edge, "because it allocates");
+              continue;
+            }
+            declarations = withEdge;
           } catch (CPATransferException e) {
             // A block with this edge fails to encode it, too.
             logger.logDebugException(e, "Cannot collect the memory declared by " + edge);
@@ -366,6 +374,11 @@ public final class SymbolicBlockAnalysis implements AutoCloseable {
             .toSet(),
         serialize(bfmgr.and(axioms.build())),
         serialize(bfmgr.and(initial.build())));
+  }
+
+  private static boolean allocates(PathFormula pPaths) {
+    return pPaths.getPointerTargetSet().getBases().keySet().stream()
+        .anyMatch(DynamicMemoryHandler::isAllocBase);
   }
 
   /**
