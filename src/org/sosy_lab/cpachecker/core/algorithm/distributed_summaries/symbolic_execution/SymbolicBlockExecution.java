@@ -134,6 +134,11 @@ public class SymbolicBlockExecution implements Algorithm, StatisticsProvider {
    * conditions like variables, with every base declared right away, and without deferring
    * allocations of unknown type.
    *
+   * <p>The conditions are exact, so no assignment may be left out: the variable classification
+   * behind {@code cpa.predicate.ignoreIrrelevantVariables} does not see values that flow through
+   * memory, e.g., a field assigned before the address of its struct is taken and read through a
+   * pointer later.
+   *
    * <p>The conditions do not carry a calling context, so no block may leave the function it starts
    * in towards two different call sites: it could otherwise return from one call to the call site
    * of another.
@@ -144,6 +149,7 @@ public class SymbolicBlockExecution implements Algorithm, StatisticsProvider {
           "cpa.predicate.useArraysForHeap", "true",
           "cpa.predicate.useConstraintOptimization", "false",
           "cpa.predicate.deferUntypedAllocations", "false",
+          "cpa.predicate.ignoreIrrelevantVariables", "false",
           "distributedSummaries.decomposition.mergeFunctionCalls", "UNIQUE_RETURNS");
 
   @SuppressWarnings("deprecation") // like Solver#adjustConfigForSolver, to see explicit values

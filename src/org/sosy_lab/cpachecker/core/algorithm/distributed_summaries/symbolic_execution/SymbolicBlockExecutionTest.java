@@ -308,6 +308,33 @@ public class SymbolicBlockExecutionTest {
     runProgram(MEMSET.replace("VALUE", "1"), 2).assertIsUnsafe();
   }
 
+  /**
+   * A struct of pointers, written as a whole or field by field, and read byte by byte: the bytes
+   * must see what the pointer fields hold.
+   */
+  private static final String BYTES_OF_POINTERS =
+      """
+      extern void reach_error(void);
+      extern void *memset(void *, int, unsigned long);
+      struct node { struct node *next; struct node *prev; };
+      int main(void) {
+        struct node n;
+        WRITE
+        unsigned char *b = (unsigned char *)&n;
+        if (b[3] != 0) {
+          reach_error();
+        }
+        return 0;
+      }
+      """;
+
+  @Test
+  public void bytesOfPointersAreKept() throws Exception {
+    runProgram(BYTES_OF_POINTERS.replace("WRITE", "memset(&n, 0, sizeof(n));"), 0).assertIsSafe();
+    runProgram(BYTES_OF_POINTERS.replace("WRITE", "n.next = 0; n.prev = 0;"), 2).assertIsSafe();
+    runProgram(BYTES_OF_POINTERS.replace("WRITE", "memset(&n, 1, sizeof(n));"), 2).assertIsUnsafe();
+  }
+
   @Test
   public void arraysAreSupported() throws Exception {
     IntegrationTestRunner.run(configuration(0), PROGRAMS + "simple_array_safe.c").assertIsSafe();
