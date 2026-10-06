@@ -106,7 +106,10 @@ public class DssDecompositionOptions {
       throws InvalidConfigurationException {
     pConfiguration.inject(this);
     blockOperator = new BlockOperator();
-    pConfiguration.inject(blockOperator);
+    // Decomposition boundaries need not also be abstraction points of the predicate analysis.
+    // The prefixed configuration falls back to the existing unprefixed options.
+    Configuration.copyWithNewPrefix(pConfiguration, "distributedSummaries.decomposition")
+        .inject(blockOperator);
     try {
       blockOperator.setCFA(pCFA);
     } catch (CPAException e) {
