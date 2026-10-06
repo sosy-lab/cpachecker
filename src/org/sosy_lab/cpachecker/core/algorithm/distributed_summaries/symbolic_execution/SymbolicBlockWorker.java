@@ -56,13 +56,15 @@ import org.sosy_lab.java_smt.api.SolverException;
  * <p>A block reacts only to the states of a condition that its stored conditions do not contain
  * yet, and it propagates only these new states. A violation condition only travels on while its
  * block has not received a precondition yet; once it has, the forward direction has reached the
- * block and checks every later precondition against all stored violation conditions.
+ * block and checks every later precondition against all stored violation conditions. A block that
+ * keeps a violation condition with a non-empty preimage to itself this way blocks the backward
+ * proof, see {@link #blocksBackwardProof}.
  *
- * <p>The conditions of a worker are also kept as SMT-LIB strings, so any thread can analyze the
- * block with its own {@link SymbolicBlockAnalysis}. The formulas parsed into the context of the
- * last analysis are cached, and are only parsed again when another analysis, e.g., another thread,
- * takes over. A worker is not thread-safe, but it may move between threads as long as accesses are
- * ordered.
+ * <p>The conditions of a worker are also kept as the SMT-LIB strings they arrived in, so any thread
+ * can analyze the block with its own {@link SymbolicBlockAnalysis}. The formulas in the context of
+ * the last analysis are cached, and are only parsed (and the block encoded) again when another
+ * analysis, e.g., another thread, takes over, see {@link #moveTo}. A worker is not thread-safe, but
+ * it may move between threads as long as accesses are ordered.
  */
 public final class SymbolicBlockWorker {
 
@@ -79,8 +81,7 @@ public final class SymbolicBlockWorker {
   private final SymbolicBlockExecutionStatistics statistics;
   private final LogManager logger;
 
-  /** The block formula in SMT-LIB, set by {@link #initialize}. */
-  private @Nullable String blockFormula;
+  private boolean initialized;
 
   /** The SSA indices of the block formula at the block end. */
   private SSAMap exitSsa = SSAMap.emptySSAMap();
@@ -95,6 +96,12 @@ public final class SymbolicBlockWorker {
   private final List<String> violationConditions = new ArrayList<>();
 
   private boolean shutdown;
+
+  /**
+   * Whether the block kept a violation condition to itself whose preimage is not empty, see {@link
+   * #blocksBackwardProof}.
+   */
+  private boolean withholdsViolationCondition;
 
   private @Nullable FormulasInContext formulas;
 
@@ -166,12 +173,15 @@ public final class SymbolicBlockWorker {
 
   /**
    * Whether this block keeps violation conditions that a later precondition could still meet: it
-   * has a precondition, so it does not send new violation conditions to its predecessors, see
-   * {@link ProofTracker}. The precondition of the root contains all states already, so the root has
-   * checked its violation conditions against everything that can arrive.
+   * received a violation condition after its first precondition, so it did not send its preimage to
+   * its predecessors, and the preimage is not empty, i.e., the block would have sent it without a
+   * precondition. Then the violation conditions of the predecessors miss states from which a target
+   * location is reachable, see {@link ProofTracker}. The precondition of the root contains all
+   * states already, so the root has checked its violation conditions against everything that can
+   * arrive.
    */
   boolean blocksBackwardProof() {
-    return !blockNode.isRoot() && !preconditions.isEmpty() && !violationConditions.isEmpty();
+    return !blockNode.isRoot() && withholdsViolationCondition;
   }
 
   /**
@@ -184,11 +194,13 @@ public final class SymbolicBlockWorker {
    */
   ImmutableList<DssMessage> initialize(SymbolicBlockAnalysis pAnalysis)
       throws CPAException, InterruptedException, SolverException {
-    checkState(blockFormula == null, "Block %s is already initialized", blockNode.getId());
+    checkState(!initialized, "Block %s is already initialized", blockNode.getId());
     computeBlockFormula(pAnalysis);
+    initialized = true;
     if (blockNode.isRoot()) {
       // The program starts in every state at the entry of the root block.
-      return analyzeNewPrecondition(pAnalysis, pAnalysis.initialStates());
+      BooleanFormula initialStates = pAnalysis.initialStates();
+      return analyzeNewPrecondition(pAnalysis, initialStates, pAnalysis.serialize(initialStates));
     }
     if (targetCondition != null) {
       logger.log(Level.FINE, "Block", blockNode.getId(), "contains a reachable target location");
@@ -212,7 +224,6 @@ public final class SymbolicBlockWorker {
       transition = pathFormula.getFormula();
       exitSsa = pathFormula.getSsa();
     }
-    blockFormula = pAnalysis.serialize(transition);
     BooleanFormula reachesTarget = null;
     if (encoding.pathsToTarget().isPresent()) {
       BooleanFormula condition = pAnalysis.entryCondition(encoding.pathsToTarget().orElseThrow());
@@ -230,13 +241,17 @@ public final class SymbolicBlockWorker {
   public ImmutableList<DssMessage> processMessage(
       SymbolicBlockAnalysis pAnalysis, DssMessage pMessage)
       throws SolverException, InterruptedException {
-    checkState(blockFormula != null, "Block %s must be initialized first", blockNode.getId());
+    checkState(initialized, "Block %s must be initialized first", blockNode.getId());
     ensureParsedFor(pAnalysis);
     return switch (pMessage) {
-      case DssPostConditionMessage precondition ->
-          analyzeNewPrecondition(pAnalysis, pAnalysis.deserialize(formulaOf(precondition)));
-      case DssViolationConditionMessage violation ->
-          analyzeNewViolationCondition(pAnalysis, pAnalysis.deserialize(formulaOf(violation)));
+      case DssPostConditionMessage precondition -> {
+        String formula = formulaOf(precondition);
+        yield analyzeNewPrecondition(pAnalysis, pAnalysis.deserialize(formula), formula);
+      }
+      case DssViolationConditionMessage violation -> {
+        String formula = formulaOf(violation);
+        yield analyzeNewViolationCondition(pAnalysis, pAnalysis.deserialize(formula), formula);
+      }
       case DssExceptionMessage exception -> stop();
       case DssResultMessage result -> stop();
       case DssWitnessMessage witness -> stop();
@@ -248,8 +263,12 @@ public final class SymbolicBlockWorker {
     return ImmutableList.of();
   }
 
+  /**
+   * @param newConditionInSmtLib the new condition as it arrived, which the worker stores instead of
+   *     serializing the parsed formula again
+   */
   private ImmutableList<DssMessage> analyzeNewPrecondition(
-      SymbolicBlockAnalysis pAnalysis, BooleanFormula newCondition)
+      SymbolicBlockAnalysis pAnalysis, BooleanFormula newCondition, String newConditionInSmtLib)
       throws SolverException, InterruptedException {
     FormulasInContext context = ensureParsedFor(pAnalysis);
     statistics.preconditionsReceived.increment();
@@ -264,7 +283,7 @@ public final class SymbolicBlockWorker {
       statistics.preconditionsCovered.increment();
       return ImmutableList.of();
     }
-    preconditions.add(pAnalysis.serialize(newCondition));
+    preconditions.add(newConditionInSmtLib);
     context.preconditions.add(newCondition);
     context.preconditionsForCoverage.add(pAnalysis.closeForCoverage(newCondition));
     if (context.targetCondition != null
@@ -292,7 +311,7 @@ public final class SymbolicBlockWorker {
   }
 
   private ImmutableList<DssMessage> analyzeNewViolationCondition(
-      SymbolicBlockAnalysis pAnalysis, BooleanFormula newCondition)
+      SymbolicBlockAnalysis pAnalysis, BooleanFormula newCondition, String newConditionInSmtLib)
       throws SolverException, InterruptedException {
     FormulasInContext context = ensureParsedFor(pAnalysis);
     statistics.violationConditionsReceived.increment();
@@ -305,7 +324,7 @@ public final class SymbolicBlockWorker {
     // The unsatisfiability check of the new violating states, with the private variables of the
     // stored violation conditions quantified. analyze() would find these states safe.
     boolean noNewStates = pAnalysis.isCovered(newCondition, context.violationConditionsForCoverage);
-    violationConditions.add(pAnalysis.serialize(newCondition));
+    violationConditions.add(newConditionInSmtLib);
     context.violationConditionsForCoverage.add(pAnalysis.closeForCoverage(newCondition));
     context.violationConditionsAtExit.add(pAnalysis.atExit(newCondition, exitSsa));
     if (noNewStates) {
@@ -319,7 +338,15 @@ public final class SymbolicBlockWorker {
             isUninitialized ? pAnalysis.makeTrue() : pAnalysis.or(context.preconditions),
             newViolatingStates);
     return switch (result) {
-      case SafeAnalysisResult ignore -> ImmutableList.of();
+      case SafeAnalysisResult ignore -> {
+        if (!isUninitialized
+            && !withholdsViolationCondition
+            && !analyze(pAnalysis, pAnalysis.makeTrue(), newViolatingStates).isSafe()) {
+          // without a precondition, the block would send the preimage to its predecessors
+          withholdsViolationCondition = true;
+        }
+        yield ImmutableList.of();
+      }
       case UnsafeAnalysisResult unsafe -> {
         if (isUninitialized) {
           statistics.violationConditionsSent.increment();
@@ -355,17 +382,39 @@ public final class SymbolicBlockWorker {
     return new UnsafeAnalysisResult(pAnalysis.and(blockFormulaInContext, violationCondition));
   }
 
-  /** Parses the formulas of the worker into the context of the given analysis, unless they are. */
+  /** The formulas of the worker in the context of the given analysis, see {@link #moveTo}. */
   private FormulasInContext ensureParsedFor(SymbolicBlockAnalysis pAnalysis) {
     FormulasInContext current = formulas;
-    if (current != null && current.analysis == pAnalysis) {
-      return current;
+    checkState(
+        current != null && current.analysis == pAnalysis,
+        "Block %s is not in the context of this analysis, see moveTo",
+        blockNode.getId());
+    return current;
+  }
+
+  /**
+   * Brings the formulas of an initialized worker into the context of the given analysis, unless
+   * they are there already. The block formula is encoded again, which is cheaper than keeping every
+   * block formula in SMT-LIB for the rare case that another thread takes over the block. The
+   * conditions are parsed from the SMT-LIB strings they arrived in.
+   */
+  void moveTo(SymbolicBlockAnalysis pAnalysis)
+      throws CPAException, InterruptedException, SolverException {
+    FormulasInContext current = formulas;
+    if (!initialized || (current != null && current.analysis == pAnalysis)) {
+      return;
     }
     statistics.contextSwitches.increment();
+    BooleanFormula transition =
+        pAnalysis
+            .encode(blockNode, targets)
+            .transition()
+            .map(PathFormula::getFormula)
+            .orElse(pAnalysis.makeFalse());
     FormulasInContext parsed =
         new FormulasInContext(
             pAnalysis,
-            pAnalysis.deserialize(blockFormula),
+            transition,
             targetCondition == null ? null : pAnalysis.deserialize(targetCondition));
     for (String precondition : preconditions) {
       BooleanFormula formula = pAnalysis.deserialize(precondition);
@@ -378,7 +427,6 @@ public final class SymbolicBlockWorker {
       parsed.violationConditionsAtExit.add(pAnalysis.atExit(formula, exitSsa));
     }
     formulas = parsed;
-    return parsed;
   }
 
   private DssMessage violationConditionMessage(String pFormula) {

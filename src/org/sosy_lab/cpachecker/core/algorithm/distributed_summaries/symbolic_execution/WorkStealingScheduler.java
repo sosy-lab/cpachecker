@@ -115,6 +115,8 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
         List<DssMessage> produced = new ArrayList<>();
         if (task.initialize()) {
           produced.addAll(worker.initialize(analysis));
+        } else {
+          worker.moveTo(analysis);
         }
         // one message at a time, until the block finds a violation
         for (DssMessage message : task.messages()) {

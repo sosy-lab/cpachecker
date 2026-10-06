@@ -690,7 +690,11 @@ public final class SymbolicBlockAnalysis implements AutoCloseable {
       BooleanFormula pFormula, ToIntFunction<String> pBoundaryIndices)
       throws SolverException, InterruptedException {
     shutdownNotifier.shutdownIfNecessary();
-    Predicate<String> isExistential = symbol -> isExistential(symbol, pBoundaryIndices);
+    // The projection asks for the same symbols over and over, and parsing a name is not free.
+    Map<String, Boolean> existential = new HashMap<>();
+    Predicate<String> isExistential =
+        symbol ->
+            existential.computeIfAbsent(symbol, name -> isExistential(name, pBoundaryIndices));
     long start = statistics.projectionTime.start();
     BooleanFormula projected;
     try {

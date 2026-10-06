@@ -25,12 +25,13 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communicatio
  *       is checked against the target locations inside the block, so once the forward exploration
  *       is exhausted, every reachable state has been checked against every target location.
  *   <li><b>Backward:</b> no violation condition is queued or processed, and no block except the
- *       root holds a violation condition while it has a precondition. A block without a
+ *       root withheld a violation condition with a non-empty preimage. A block without a
  *       precondition sends the full preimage of every new violation condition to its predecessors,
  *       so the violation conditions then describe all states from which a target location is
  *       reachable. The root has checked the ones it received against its precondition, which
  *       contains all states. A block with a precondition keeps new violation conditions to itself,
- *       so a later precondition could still meet them.
+ *       so a later precondition could still meet them, unless no state reaches them through the
+ *       block anyway.
  * </ul>
  *
  * <p>Both proofs need every block to be initialized, because initializing sends the first
