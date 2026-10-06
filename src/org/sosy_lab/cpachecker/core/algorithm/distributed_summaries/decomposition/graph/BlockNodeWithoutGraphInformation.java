@@ -8,6 +8,8 @@
 
 package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph;
 
+import com.google.common.base.Supplier;
+import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableSet;
 import org.jspecify.annotations.NonNull;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
@@ -20,7 +22,7 @@ public class BlockNodeWithoutGraphInformation {
   private final CFANode finalLocation;
   private final ImmutableSet<CFANode> nodes;
   private final ImmutableSet<CFAEdge> edges;
-  private final String code;
+  private final Supplier<String> code = Suppliers.memoize(this::getCodeRepresentation);
 
   public BlockNodeWithoutGraphInformation(
       @NonNull String pId,
@@ -33,7 +35,6 @@ public class BlockNodeWithoutGraphInformation {
     finalLocation = pFinalLocation;
     nodes = pNodes;
     edges = pEdges;
-    code = getCodeRepresentation();
   }
 
   public String getId() {
@@ -56,8 +57,9 @@ public class BlockNodeWithoutGraphInformation {
     return nodes;
   }
 
+  /** The code of the block, for debugging; computed on first use, because merging creates many. */
   public String getCode() {
-    return code;
+    return code.get();
   }
 
   public ImmutableSet<@NonNull CFAEdge> getEdges() {
@@ -107,7 +109,7 @@ public class BlockNodeWithoutGraphInformation {
 
   @Override
   public String toString() {
-    String niceCode = code.isBlank() ? "" : "code=" + code;
+    String niceCode = getCode().isBlank() ? "" : "code=" + getCode();
     return "BlockNodeWithoutGraphInformation["
         + "id="
         + id

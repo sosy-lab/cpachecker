@@ -18,7 +18,9 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
@@ -139,14 +141,39 @@ public class MergeBlockNodesDecomposition implements DssBlockDecomposition {
    */
   public static boolean returnsToSeveralCallSites(
       CFANode pInitialLocation, CFANode pFinalLocation, Collection<BlockNode> pBlocks) {
-    Set<CFAEdge> edges =
-        FluentIterable.from(pBlocks).transformAndConcat(BlockNode::getEdges).toSet();
+    // Shortcut: two different returns need two return edges of different calls, and the bound on
+    // open calls needs a call edge.
+    FunctionSummaryEdge someReturn = null;
+    boolean undecided = false;
+    for (BlockNode block : pBlocks) {
+      for (CFAEdge edge : block.getEdges()) {
+        if (edge instanceof FunctionCallEdge
+            || (edge instanceof FunctionReturnEdge returnEdge
+                && someReturn != null
+                && !someReturn.equals(returnEdge.getSummaryEdge()))) {
+          undecided = true;
+          break;
+        } else if (edge instanceof FunctionReturnEdge returnEdge) {
+          someReturn = returnEdge.getSummaryEdge();
+        }
+      }
+      if (undecided) {
+        break;
+      }
+    }
+    if (!undecided) {
+      return false;
+    }
+    Set<CFAEdge> edges = new HashSet<>();
+    for (BlockNode block : pBlocks) {
+      edges.addAll(block.getEdges());
+    }
     Map<Integer, FunctionSummaryEdge> returnPerLevel = new HashMap<>();
     // a point is a location, the calls entered in the block that are still open, and the level
-    record Point(CFANode location, ImmutableList<FunctionSummaryEdge> calls, int level) {}
+    record Point(CFANode location, @Nullable OpenCalls calls, int level) {}
     Set<Point> reached = new HashSet<>();
     Deque<Point> waitlist = new ArrayDeque<>();
-    Point start = new Point(pInitialLocation, ImmutableList.of(), 0);
+    Point start = new Point(pInitialLocation, null, 0);
     waitlist.push(start);
     reached.add(start);
     while (!waitlist.isEmpty()) {
@@ -158,28 +185,24 @@ public class MergeBlockNodesDecomposition implements DssBlockDecomposition {
         if (!edges.contains(edge)) {
           continue;
         }
-        ImmutableList<FunctionSummaryEdge> calls = point.calls();
+        @Nullable OpenCalls calls = point.calls();
         int level = point.level();
         if (edge instanceof FunctionCallEdge call) {
-          if (calls.size() >= MAX_OPEN_CALLS) {
+          if (calls != null && calls.size >= MAX_OPEN_CALLS) {
             // only recursion opens that many calls, and then the context is ambiguous anyway
             return true;
           }
-          calls =
-              ImmutableList.<FunctionSummaryEdge>builder()
-                  .addAll(calls)
-                  .add(call.getSummaryEdge())
-                  .build();
+          calls = new OpenCalls(calls, call.getSummaryEdge());
         } else if (edge instanceof FunctionReturnEdge returnEdge) {
-          if (calls.isEmpty()) {
+          if (calls == null) {
             FunctionSummaryEdge previous =
                 returnPerLevel.putIfAbsent(level, returnEdge.getSummaryEdge());
             if (previous != null && !previous.equals(returnEdge.getSummaryEdge())) {
               return true;
             }
             level++;
-          } else if (calls.getLast().equals(returnEdge.getSummaryEdge())) {
-            calls = calls.subList(0, calls.size() - 1);
+          } else if (calls.last.equals(returnEdge.getSummaryEdge())) {
+            calls = calls.previous;
           } else {
             continue;
           }
@@ -194,6 +217,41 @@ public class MergeBlockNodesDecomposition implements DssBlockDecomposition {
   }
 
   private static final int MAX_OPEN_CALLS = 100;
+
+  /**
+   * The calls a path entered and did not return from yet, as a persistent stack. The hash code is
+   * computed once, because the search hashes every stack it reaches.
+   */
+  private static final class OpenCalls {
+    private final @Nullable OpenCalls previous;
+    private final FunctionSummaryEdge last;
+    private final int size;
+    private final int hashCode;
+
+    private OpenCalls(@Nullable OpenCalls pPrevious, FunctionSummaryEdge pLast) {
+      previous = pPrevious;
+      last = pLast;
+      size = pPrevious == null ? 1 : pPrevious.size + 1;
+      hashCode = 31 * Objects.hashCode(pPrevious) + pLast.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object pOther) {
+      if (this == pOther) {
+        return true;
+      }
+      return pOther instanceof OpenCalls other
+          && hashCode == other.hashCode
+          && size == other.size
+          && last.equals(other.last)
+          && Objects.equals(previous, other.previous);
+    }
+
+    @Override
+    public int hashCode() {
+      return hashCode;
+    }
+  }
 
   public static boolean containCallsOrReturnsOfSameFunction(Iterable<BlockNode> toMerge) {
 
