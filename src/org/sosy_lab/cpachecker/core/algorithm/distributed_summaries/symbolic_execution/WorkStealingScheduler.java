@@ -16,6 +16,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -40,8 +41,13 @@ import org.sosy_lab.java_smt.api.SolverException;
  * per thread. A thread takes the next block from its own queue and processes all messages that wait
  * for it at once. A block is queued for the thread that analyzed it last, because another thread
  * would have to parse the formulas of the block into its own solver context first. A thread whose
- * queue is empty steals the block that waits longest in the queue of another thread. No block is
+ * queue is empty steals the next block of another thread, i.e., the most urgent one. No block is
  * analyzed by two threads at a time.
+ *
+ * <p>Each thread has two queues: blocks with a pending postcondition, and all others. If both have
+ * blocks, the thread takes from them in turns. In one queue, the forward direction would wait
+ * behind the violation conditions, which are far more numerous and expensive, at every block on its
+ * way, and a counterexample through many blocks would take forever to find.
  *
  * <p>The program is safe once no block is queued or analyzed, because then no message is pending.
  */
@@ -155,7 +161,15 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition changed = lock.newCondition();
     private final ImmutableMap<String, Slot> slots;
-    private final List<ArrayDeque<Slot>> queues;
+
+    /** Per thread, the blocks with a pending postcondition. */
+    private final List<ArrayDeque<Slot>> forwardQueues;
+
+    /** Per thread, the other blocks with pending work: violation conditions or initialization. */
+    private final List<ArrayDeque<Slot>> backwardQueues;
+
+    /** Per thread, whether it takes its next block from the forward queue if both have one. */
+    private final boolean[] forwardTurn;
 
     /** The number of blocks that are queued or analyzed, i.e., the work that is left. */
     private int active;
@@ -165,10 +179,13 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
 
     private Coordinator(ImmutableList<SymbolicBlockWorker> pWorkers) {
       proofs = new ProofTracker(pWorkers.size(), options.forwardProof(), options.backwardProof());
-      queues = new ArrayList<>(threads);
+      forwardQueues = new ArrayList<>(threads);
+      backwardQueues = new ArrayList<>(threads);
       for (int i = 0; i < threads; i++) {
-        queues.add(new ArrayDeque<>());
+        forwardQueues.add(new ArrayDeque<>());
+        backwardQueues.add(new ArrayDeque<>());
       }
+      forwardTurn = new boolean[threads];
       ImmutableMap.Builder<String, Slot> slotBuilder = ImmutableMap.builder();
       int next = 0;
       for (SymbolicBlockWorker worker : pWorkers) {
@@ -176,7 +193,7 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
         Slot slot = new Slot(worker, next);
         next = (next + 1) % threads;
         slot.queued = true;
-        queues.get(slot.owner).addLast(slot);
+        backwardQueues.get(slot.owner).addLast(slot);
         slotBuilder.put(worker.getBlockId(), slot);
       }
       slots = slotBuilder.buildOrThrow();
@@ -195,7 +212,7 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
       lock.lock();
       try {
         while (!isOver()) {
-          Slot slot = queues.get(pThread).pollFirst();
+          Slot slot = poll(pThread);
           if (slot == null) {
             slot = steal(pThread);
           }
@@ -205,7 +222,13 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
             slot.owner = pThread;
             boolean initialize = !slot.initialized;
             slot.initialized = true;
-            ImmutableList<DssMessage> messages = ImmutableList.copyOf(slot.mailbox);
+            // Postconditions first: once a block has a precondition, it stops sending violation
+            // conditions backward and only checks them against its preconditions.
+            ImmutableList<DssMessage> messages =
+                ImmutableList.sortedCopyOf(
+                    Comparator.comparing(
+                        (DssMessage m) -> m.getType() != DssMessage.DssMessageType.POST_CONDITION),
+                    slot.mailbox);
             slot.mailbox.clear();
             return new Task(slot, initialize, messages);
           }
@@ -217,9 +240,24 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
       }
     }
 
+    /**
+     * The next block in the queues of a thread. If both directions have work, the thread takes
+     * blocks from them in turns, so neither direction waits for the other.
+     */
+    private @Nullable Slot poll(int pThread) {
+      ArrayDeque<Slot> forward = forwardQueues.get(pThread);
+      ArrayDeque<Slot> backward = backwardQueues.get(pThread);
+      boolean takeForward = !forward.isEmpty() && (forwardTurn[pThread] || backward.isEmpty());
+      Slot slot = takeForward ? forward.pollFirst() : backward.pollFirst();
+      if (slot != null) {
+        forwardTurn[pThread] = !takeForward;
+      }
+      return slot;
+    }
+
     private @Nullable Slot steal(int pThread) {
       for (int offset = 1; offset < threads; offset++) {
-        Slot slot = queues.get((pThread + offset) % threads).pollLast();
+        Slot slot = poll((pThread + offset) % threads);
         if (slot != null) {
           statistics.stolenBlocks.increment();
           return slot;
@@ -279,13 +317,23 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
         if (!slot.queued && !slot.running) {
           active++;
           enqueue(slot);
+        } else if (slot.queued
+            && pMessage.getType() == DssMessage.DssMessageType.POST_CONDITION
+            && backwardQueues.get(slot.owner).remove(slot)) {
+          // the block now has forward work
+          forwardQueues.get(slot.owner).addLast(slot);
         }
       }
     }
 
     private void enqueue(Slot pSlot) {
       pSlot.queued = true;
-      queues.get(pSlot.owner).addLast(pSlot);
+      (hasPostcondition(pSlot) ? forwardQueues : backwardQueues).get(pSlot.owner).addLast(pSlot);
+    }
+
+    private boolean hasPostcondition(Slot pSlot) {
+      return pSlot.mailbox.stream()
+          .anyMatch(m -> m.getType() == DssMessage.DssMessageType.POST_CONDITION);
     }
 
     private void fail(Exception pFailure) {
