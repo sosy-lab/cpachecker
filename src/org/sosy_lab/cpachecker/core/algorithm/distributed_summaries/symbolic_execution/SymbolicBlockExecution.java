@@ -32,8 +32,10 @@ import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
+import org.sosy_lab.cpachecker.core.CPABuilder;
 import org.sosy_lab.cpachecker.core.CPAcheckerResult.Result;
 import org.sosy_lab.cpachecker.core.algorithm.Algorithm;
+import org.sosy_lab.cpachecker.core.algorithm.CPAAlgorithm;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages.DssMessageFactory;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.DssDecompositionOptions;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.DssDecompositionOptions.DecompositionType;
@@ -45,15 +47,20 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decompositio
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.worker.DssAnalysisOptions;
 import org.sosy_lab.cpachecker.core.defaults.DummyTargetState;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
+import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
+import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
 import org.sosy_lab.cpachecker.core.interfaces.Statistics;
 import org.sosy_lab.cpachecker.core.interfaces.StatisticsProvider;
+import org.sosy_lab.cpachecker.core.reachedset.AggregatedReachedSets;
 import org.sosy_lab.cpachecker.core.reachedset.ReachedSet;
+import org.sosy_lab.cpachecker.core.reachedset.ReachedSetFactory;
 import org.sosy_lab.cpachecker.core.specification.Specification;
 import org.sosy_lab.cpachecker.cpa.arg.ARGState;
 import org.sosy_lab.cpachecker.cpa.composite.CompositeState;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
-import org.sosy_lab.cpachecker.util.automaton.TargetLocationProviderImpl;
+import org.sosy_lab.cpachecker.util.AbstractStates;
+import org.sosy_lab.cpachecker.util.CPAs;
 
 /**
  * Symbolic execution on the block graph of distributed summary synthesis (DSS).
@@ -206,22 +213,24 @@ public class SymbolicBlockExecution implements Algorithm, StatisticsProvider {
 
   /**
    * The target locations in the instrumented CFA. They are searched in the original CFA, which the
-   * parser built, and mapped to their copies: the search follows calls and returns, and the copy of
-   * the instrumentation need not keep the call sites of functions that never return intact.
+   * parser built, and mapped to their copies: the copy of the instrumentation need not keep the
+   * call sites of functions that never return intact.
+   *
+   * <p>The search is a plain forward reachability of locations under the specification automata,
+   * without a call stack: a function returns to all its call sites. It visits every location at
+   * most once per automaton state and, unlike a search with a call stack, never gives up on
+   * recursion. The additional targets it may find are harmless, because the conditions are exact.
    */
-  private ImmutableSet<CFANode> findTargets(Modification pModification) throws CPAException {
+  private ImmutableSet<CFANode> findTargets(Modification pModification)
+      throws CPAException, InterruptedException {
     statistics.targetLocationTime.start();
     ImmutableSet<CFANode> originalTargets;
     try {
-      originalTargets =
-          new TargetLocationProviderImpl(shutdownNotifier, logger, initialCfa)
-              .tryGetAutomatonTargetLocations(initialCfa.getMainFunction(), specification);
+      originalTargets = searchTargets();
+    } catch (InvalidConfigurationException e) {
+      throw new CPAException("Could not search the target locations: " + e.getMessage(), e);
     } finally {
       statistics.targetLocationTime.stop();
-    }
-    if (originalTargets.size() == initialCfa.nodes().size()) {
-      // the provider answers with all locations if it fails
-      throw new CPAException("Symbolic block execution could not determine the target locations");
     }
     Map<CFANode, CFANode> copies =
         pModification.metadata().mappingInfo().originalToInstrumentedNodes();
@@ -230,6 +239,37 @@ public class SymbolicBlockExecution implements Algorithm, StatisticsProvider {
         .transform(copies::get)
         .filter(Objects::nonNull)
         .toSet();
+  }
+
+  private ImmutableSet<CFANode> searchTargets()
+      throws CPAException, InterruptedException, InvalidConfigurationException {
+    Configuration searchConfiguration =
+        Configuration.builder()
+            .setOption("cpa", "cpa.composite.CompositeCPA")
+            .setOption("CompositeCPA.cpas", "cpa.location.LocationCPA")
+            .setOption("output.disable", "true")
+            .build();
+    ReachedSetFactory reachedSetFactory = new ReachedSetFactory(searchConfiguration, logger);
+    ConfigurableProgramAnalysis cpa =
+        new CPABuilder(searchConfiguration, logger, shutdownNotifier, reachedSetFactory)
+            .buildCPAs(initialCfa, specification, AggregatedReachedSets.empty());
+    CPAAlgorithm algorithm =
+        CPAAlgorithm.create(cpa, logger, searchConfiguration, shutdownNotifier);
+    try {
+      ReachedSet reached =
+          reachedSetFactory.createAndInitialize(
+              cpa, initialCfa.getMainFunction(), StateSpacePartition.getDefaultPartition());
+      while (reached.hasWaitingState()) {
+        algorithm.run(reached);
+      }
+      return FluentIterable.from(reached)
+          .filter(AbstractStates::isTargetState)
+          .transform(AbstractStates::extractLocation)
+          .toSet();
+    } finally {
+      CPAs.closeCpaIfPossible(cpa, logger);
+      CPAs.closeIfPossible(algorithm, logger);
+    }
   }
 
   private Modification decompose() throws CPAException, InterruptedException {
