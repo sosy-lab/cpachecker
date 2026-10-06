@@ -16,7 +16,6 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -224,13 +223,7 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
             slot.owner = pThread;
             boolean initialize = !slot.initialized;
             slot.initialized = true;
-            // Postconditions first: once a block has a precondition, it stops sending violation
-            // conditions backward and only checks them against its preconditions.
-            ImmutableList<DssMessage> messages =
-                ImmutableList.sortedCopyOf(
-                    Comparator.comparing(
-                        (DssMessage m) -> m.getType() != DssMessage.DssMessageType.POST_CONDITION),
-                    slot.mailbox);
+            ImmutableList<DssMessage> messages = ImmutableList.copyOf(slot.mailbox);
             slot.mailbox.clear();
             return new Task(slot, initialize, messages);
           }
