@@ -104,7 +104,7 @@ public final class SymbolicBlockWorker {
    */
   private final CoverageBudget preconditionCoverage;
 
-  /** The same for the violation conditions, where checks rarely pay off. */
+  /** The same for the violation conditions, whose checks hardly ever succeed. */
   private final CoverageBudget violationConditionCoverage;
 
   private boolean shutdown;
@@ -167,8 +167,8 @@ public final class SymbolicBlockWorker {
     logger = pLogger;
     subtractKnownStates = pOptions.subtractKnownStates();
     batchConditions = pOptions.batchConditions();
-    preconditionCoverage = new CoverageBudget(pOptions.longestCoverageCheckPause());
-    violationConditionCoverage = new CoverageBudget(pOptions.longestCoverageCheckPause());
+    preconditionCoverage = new CoverageBudget(pOptions.longestForwardCoveragePause());
+    violationConditionCoverage = new CoverageBudget(pOptions.longestBackwardCoveragePause());
   }
 
   String getBlockId() {

@@ -80,16 +80,26 @@ final class SymbolicBlockExecutionOptions {
   @Option(
       secure = true,
       description =
-          "How many coverage checks a block skips after its checks keep failing, and thus how far"
-              + " it backs off from checks that do not pay off: after every failed check it skips"
-              + " as many as it failed in a row, up to this many, and one covered condition makes"
-              + " it check every condition again. A skipped check counts as 'not covered', which"
-              + " only costs exploration. With 0, a block checks every condition. Backing off helps"
-              + " where conditions never repeat, e.g., in the backward direction, and costs where"
-              + " coverage is what makes the analysis converge, because unchecked conditions"
-              + " accumulate and make the remaining checks harder.")
+          "How many coverage checks of preconditions a block skips after its checks keep failing,"
+              + " and thus how far it backs off from checks that do not pay off: after every failed"
+              + " check it skips as many as it failed in a row, up to this many, and one covered"
+              + " condition makes it check every condition again. A skipped check counts as 'not"
+              + " covered', which only costs exploration. With 0, a block checks every"
+              + " precondition. Backing off costs here: coverage of preconditions is what makes the"
+              + " forward exploration converge on a loop, and unchecked preconditions accumulate"
+              + " and make the remaining checks harder.")
   @IntegerOption(min = 0)
-  private int longestCoverageCheckPause = 0;
+  private int longestForwardCoveragePause = 0;
+
+  @Option(
+      secure = true,
+      description =
+          "The same for the violation conditions. Backing off pays off here: a violation condition"
+              + " is the preimage of the ones before it and carries their existential variables as"
+              + " private variables, so the conditions grow and are hardly ever a subset of each"
+              + " other, and their checks fail over and over.")
+  @IntegerOption(min = 0)
+  private int longestBackwardCoveragePause = 0;
 
   @Option(
       secure = true,
@@ -131,8 +141,12 @@ final class SymbolicBlockExecutionOptions {
     return batchConditions;
   }
 
-  int longestCoverageCheckPause() {
-    return longestCoverageCheckPause;
+  int longestForwardCoveragePause() {
+    return longestForwardCoveragePause;
+  }
+
+  int longestBackwardCoveragePause() {
+    return longestBackwardCoveragePause;
   }
 
   boolean forwardProof() {

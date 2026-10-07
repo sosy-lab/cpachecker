@@ -17,7 +17,9 @@ package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.symbolic_ex
  * before it, so it carries their existential variables as private variables on top of its own, and
  * conditions with hundreds of them are never a subset of each other. Measured on
  * elevator_spec1_product01: 59 of 92 preconditions were covered, and 0 of 15734 violation
- * conditions, whose conditions grew to over a thousand private variables.
+ * conditions, whose conditions grew to over a thousand private variables. Each direction therefore
+ * has a bound of its own, see {@link SymbolicBlockExecutionOptions#longestForwardCoveragePause()}
+ * and {@link SymbolicBlockExecutionOptions#longestBackwardCoveragePause()}.
  *
  * <p>A check that only ever fails is pure cost, but which direction pays off depends on the
  * program, so the budget measures it instead of assuming it: after every failed check the block
@@ -29,8 +31,8 @@ package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.symbolic_ex
 final class CoverageBudget {
 
   /**
-   * The most checks a block skips in a row, so that it keeps noticing repeating conditions, see
-   * {@link SymbolicBlockExecutionOptions#longestCoverageCheckPause()}. With 0, nothing is skipped.
+   * The most checks a block skips in a row, so that it keeps noticing repeating conditions, see the
+   * options above. With 0, nothing is skipped.
    */
   private final int longestPause;
 
