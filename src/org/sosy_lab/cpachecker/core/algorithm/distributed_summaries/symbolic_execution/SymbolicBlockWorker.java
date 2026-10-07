@@ -79,6 +79,7 @@ public final class SymbolicBlockWorker {
 
   private final DssMessageFactory dssMessageFactory;
   private final SymbolicBlockExecutionStatistics statistics;
+  private final CoverageCache coverageCache;
   private final LogManager logger;
 
   private boolean initialized;
@@ -134,6 +135,8 @@ public final class SymbolicBlockWorker {
    *     ones its postconditions matter for
    * @param pSubtractKnownStates whether to analyze and propagate only the states of a new condition
    *     that the known conditions do not contain
+   * @param pCoverageCache the coverage checks of all blocks, which the blocks that share an entry
+   *     or an exit repeat
    */
   SymbolicBlockWorker(
       BlockNode pBlockNode,
@@ -142,12 +145,14 @@ public final class SymbolicBlockWorker {
       boolean pSubtractKnownStates,
       DssMessageFactory pMessageFactory,
       SymbolicBlockExecutionStatistics pStatistics,
+      CoverageCache pCoverageCache,
       LogManager pLogger) {
     blockNode = pBlockNode;
     targets = pTargets;
     postconditionReceivers = pPostconditionReceivers;
     dssMessageFactory = pMessageFactory;
     statistics = pStatistics;
+    coverageCache = pCoverageCache;
     logger = pLogger;
     subtractKnownStates = pSubtractKnownStates;
   }
@@ -258,6 +263,26 @@ public final class SymbolicBlockWorker {
     };
   }
 
+  /**
+   * Whether the new condition adds states to the known ones, taken from {@link CoverageCache} if a
+   * block asked the same question before.
+   *
+   * @param pConditionInSmtLib the new condition as it arrived
+   * @param pKnownInSmtLib the known conditions as they arrived, in the order in which {@link
+   *     #moveTo} parses them, i.e., the order of {@code pKnown}
+   */
+  private boolean isCovered(
+      SymbolicBlockAnalysis pAnalysis,
+      String pConditionInSmtLib,
+      List<String> pKnownInSmtLib,
+      BooleanFormula pCondition,
+      List<BooleanFormula> pKnown)
+      throws SolverException, InterruptedException {
+    return coverageCache.answer(
+        CoverageCache.keyOf(pConditionInSmtLib, pKnownInSmtLib),
+        () -> pAnalysis.isCovered(pCondition, pKnown));
+  }
+
   private ImmutableList<DssMessage> stop() {
     shutdown = true;
     return ImmutableList.of();
@@ -278,7 +303,12 @@ public final class SymbolicBlockWorker {
             : newCondition;
     // The unsatisfiability check of the new entry states, with the private variables of the stored
     // preconditions quantified, see SymbolicBlockAnalysis#closeForCoverage
-    if (pAnalysis.isCovered(newCondition, context.preconditionsForCoverage)) {
+    if (isCovered(
+        pAnalysis,
+        newConditionInSmtLib,
+        preconditions,
+        newCondition,
+        context.preconditionsForCoverage)) {
       // no new states
       statistics.preconditionsCovered.increment();
       return ImmutableList.of();
@@ -323,7 +353,13 @@ public final class SymbolicBlockWorker {
             : pAnalysis.atExit(newCondition, exitSsa);
     // The unsatisfiability check of the new violating states, with the private variables of the
     // stored violation conditions quantified. analyze() would find these states safe.
-    boolean noNewStates = pAnalysis.isCovered(newCondition, context.violationConditionsForCoverage);
+    boolean noNewStates =
+        isCovered(
+            pAnalysis,
+            newConditionInSmtLib,
+            violationConditions,
+            newCondition,
+            context.violationConditionsForCoverage);
     violationConditions.add(newConditionInSmtLib);
     context.violationConditionsForCoverage.add(pAnalysis.closeForCoverage(newCondition));
     context.violationConditionsAtExit.add(pAnalysis.atExit(newCondition, exitSsa));

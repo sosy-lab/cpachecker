@@ -300,6 +300,7 @@ public class SymbolicBlockExecution implements Algorithm, StatisticsProvider {
       relevantIds.add(block.getId());
     }
     ImmutableList.Builder<SymbolicBlockWorker> workers = ImmutableList.builder();
+    CoverageCache coverageCache = new CoverageCache(statistics);
     for (BlockNode block : pRelevant) {
       workers.add(
           new SymbolicBlockWorker(
@@ -309,6 +310,7 @@ public class SymbolicBlockExecution implements Algorithm, StatisticsProvider {
               options.subtractKnownStates(),
               messageFactory,
               statistics,
+              coverageCache,
               logger));
     }
     AtomicLong privateNames = new AtomicLong();

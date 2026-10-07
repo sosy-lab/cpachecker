@@ -36,6 +36,7 @@ final class SymbolicBlockExecutionStatistics implements Statistics {
   final LongAdder staticBases = new LongAdder();
   final LongAdder satisfiabilityChecks = new LongAdder();
   final LongAdder coverageChecks = new LongAdder();
+  final LongAdder coverageChecksAnswered = new LongAdder();
   final LongAdder quantifierEliminations = new LongAdder();
   final LongAdder failedQuantifierEliminations = new LongAdder();
   final LongAdder conditionsWithExistentials = new LongAdder();
@@ -91,6 +92,7 @@ final class SymbolicBlockExecutionStatistics implements Statistics {
         .put(coverageTime.title, coverageTime)
         .put("Number of satisfiability checks", satisfiabilityChecks.sum())
         .put("Number of coverage checks", coverageChecks.sum())
+        .put("Number of coverage checks answered from the cache", coverageChecksAnswered.sum())
         .put("Number of quantifier eliminations", quantifierEliminations.sum())
         .put("Number of failed quantifier eliminations", failedQuantifierEliminations.sum())
         .put("Number of conditions with private variables", conditionsWithExistentials.sum())
