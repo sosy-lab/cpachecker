@@ -24,9 +24,22 @@ package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.symbolic_ex
  * <p>A check that only ever fails is pure cost, but which direction pays off depends on the
  * program, so the budget measures it instead of assuming it: after every failed check the block
  * skips as many checks as it has failed in a row, up to a configured bound, and one success makes
- * it check every condition again. A skipped check counts as "not covered", which only costs
- * exploration, and because the pause is bounded, a block never stops checking altogether: a
- * condition that would be covered is still recognized, just later.
+ * it check every condition again.
+ *
+ * <p><b>A pause costs verdicts, not only time.</b> A skipped check counts as "not covered", and it
+ * is tempting to read that as costing exploration alone, because the pause is bounded and a
+ * condition that would be covered is still recognized later. That argument holds for one condition
+ * on its own and not for the analysis: a proof is the analysis running out of work, and a condition
+ * that was covered but counted as new is propagated and regenerates the work behind it. Where
+ * conditions arrive faster than one check in every pause retires them, there is always work left
+ * and the analysis proves nothing. Measured on the SV-COMP set, a bound of 64 in the backward
+ * direction turned 26 proofs into timeouts and won 3, and the tasks it lost were proved in one to
+ * two seconds without it. The bound itself hardly matters: of 24 of those tasks, 17 are proved with
+ * the checks on, and 5, 6 and 5 with a bound of 1, 4 and 64, because one skipped check already
+ * propagates a condition that would have been retired. Both bounds are therefore 0 by default, see
+ * {@link
+ * SymbolicBlockExecutionOptions#longestForwardCoveragePause()} and {@link
+ * SymbolicBlockExecutionOptions#longestBackwardCoveragePause()}.
  */
 final class CoverageBudget {
 
