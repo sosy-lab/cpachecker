@@ -77,6 +77,9 @@ public final class SymbolicBlockWorker {
   /** See {@link SymbolicBlockExecutionOptions#subtractKnownStates()}. */
   private final boolean subtractKnownStates;
 
+  /** See {@link SymbolicBlockExecutionOptions#batchConditions()}. */
+  private final boolean batchConditions;
+
   private final DssMessageFactory dssMessageFactory;
   private final SymbolicBlockExecutionStatistics statistics;
   private final CoverageCache coverageCache;
@@ -95,6 +98,14 @@ public final class SymbolicBlockWorker {
 
   private final List<String> preconditions = new ArrayList<>();
   private final List<String> violationConditions = new ArrayList<>();
+
+  /**
+   * How often this block still checks the coverage of a precondition, see {@link CoverageBudget}.
+   */
+  private final CoverageBudget preconditionCoverage;
+
+  /** The same for the violation conditions, where checks rarely pay off. */
+  private final CoverageBudget violationConditionCoverage;
 
   private boolean shutdown;
 
@@ -133,8 +144,8 @@ public final class SymbolicBlockWorker {
    * @param pTargets all target locations of the program; the block finds the ones it reaches
    * @param pPostconditionReceivers the successors of the block that can reach a target, the only
    *     ones its postconditions matter for
-   * @param pSubtractKnownStates whether to analyze and propagate only the states of a new condition
-   *     that the known conditions do not contain
+   * @param pOptions the options of the analysis, of which the worker uses those that decide how it
+   *     treats the conditions it receives
    * @param pCoverageCache the coverage checks of all blocks, which the blocks that share an entry
    *     or an exit repeat
    */
@@ -142,7 +153,7 @@ public final class SymbolicBlockWorker {
       BlockNode pBlockNode,
       ImmutableSet<CFANode> pTargets,
       ImmutableSet<String> pPostconditionReceivers,
-      boolean pSubtractKnownStates,
+      SymbolicBlockExecutionOptions pOptions,
       DssMessageFactory pMessageFactory,
       SymbolicBlockExecutionStatistics pStatistics,
       CoverageCache pCoverageCache,
@@ -154,7 +165,10 @@ public final class SymbolicBlockWorker {
     statistics = pStatistics;
     coverageCache = pCoverageCache;
     logger = pLogger;
-    subtractKnownStates = pSubtractKnownStates;
+    subtractKnownStates = pOptions.subtractKnownStates();
+    batchConditions = pOptions.batchConditions();
+    preconditionCoverage = new CoverageBudget(pOptions.longestCoverageCheckPause());
+    violationConditionCoverage = new CoverageBudget(pOptions.longestCoverageCheckPause());
   }
 
   String getBlockId() {
@@ -205,7 +219,8 @@ public final class SymbolicBlockWorker {
     if (blockNode.isRoot()) {
       // The program starts in every state at the entry of the root block.
       BooleanFormula initialStates = pAnalysis.initialStates();
-      return analyzeNewPrecondition(pAnalysis, initialStates, pAnalysis.serialize(initialStates));
+      return analyzeNewPreconditions(
+          pAnalysis, ImmutableList.of(pAnalysis.serialize(initialStates)));
     }
     if (targetCondition != null) {
       logger.log(Level.FINE, "Block", blockNode.getId(), "contains a reachable target location");
@@ -246,41 +261,110 @@ public final class SymbolicBlockWorker {
   public ImmutableList<DssMessage> processMessage(
       SymbolicBlockAnalysis pAnalysis, DssMessage pMessage)
       throws SolverException, InterruptedException {
+    return processMessages(pAnalysis, ImmutableList.of(pMessage));
+  }
+
+  /**
+   * Analyzes the messages that wait for the block, in the order in which they arrived.
+   *
+   * <p>With {@link SymbolicBlockExecutionOptions#batchConditions()}, conditions of the same kind
+   * that follow each other are analyzed as one: the states of several preconditions are the states
+   * of their disjunction, and so are the states of several violation conditions, so one analysis of
+   * the block answers for all of them instead of one each, and the block sends one condition on
+   * instead of one per message, which saves its successors the same work again. Conditions of
+   * different kinds are never merged, so the block still alternates between the directions as the
+   * messages arrived, and a batch that finds a violation ends the analysis as a single message
+   * would.
+   *
+   * <p>Only the analysis is shared. Every condition still gets its own coverage check, because a
+   * disjunction is only covered if all of its conditions are: checking the batch at once would lose
+   * the conditions that the block already knows, and the check of a disjunction is also the harder
+   * query. The analysis then runs on the conditions that the checks left over.
+   */
+  public ImmutableList<DssMessage> processMessages(
+      SymbolicBlockAnalysis pAnalysis, List<DssMessage> pMessages)
+      throws SolverException, InterruptedException {
     checkState(initialized, "Block %s must be initialized first", blockNode.getId());
     ensureParsedFor(pAnalysis);
-    return switch (pMessage) {
-      case DssPostConditionMessage precondition -> {
-        String formula = formulaOf(precondition);
-        yield analyzeNewPrecondition(pAnalysis, pAnalysis.deserialize(formula), formula);
+    ImmutableList.Builder<DssMessage> produced = ImmutableList.builder();
+    int index = 0;
+    while (index < pMessages.size()) {
+      DssMessage message = pMessages.get(index);
+      ImmutableList<String> batch;
+      ImmutableList<DssMessage> answer;
+      switch (message) {
+        case DssPostConditionMessage precondition -> {
+          batch = batchFrom(pMessages, index, DssPostConditionMessage.class);
+          answer = analyzeNewPreconditions(pAnalysis, batch);
+        }
+        case DssViolationConditionMessage violation -> {
+          batch = batchFrom(pMessages, index, DssViolationConditionMessage.class);
+          answer = analyzeNewViolationConditions(pAnalysis, batch);
+        }
+        case DssExceptionMessage exception -> {
+          return produced.addAll(stop()).build();
+        }
+        case DssResultMessage result -> {
+          return produced.addAll(stop()).build();
+        }
+        case DssWitnessMessage witness -> {
+          return produced.addAll(stop()).build();
+        }
       }
-      case DssViolationConditionMessage violation -> {
-        String formula = formulaOf(violation);
-        yield analyzeNewViolationCondition(pAnalysis, pAnalysis.deserialize(formula), formula);
+      produced.addAll(answer);
+      if (answer.stream().anyMatch(DssResultMessage.class::isInstance)) {
+        // the verdict is known, so the remaining messages do not matter anymore
+        break;
       }
-      case DssExceptionMessage exception -> stop();
-      case DssResultMessage result -> stop();
-      case DssWitnessMessage witness -> stop();
-    };
+      index += batch.size();
+    }
+    return produced.build();
+  }
+
+  /**
+   * The conditions of the messages from {@code pFrom} on that are all of the given kind, i.e., the
+   * longest batch that {@link #processMessages} can analyze at once.
+   */
+  private ImmutableList<String> batchFrom(
+      List<DssMessage> pMessages, int pFrom, Class<? extends DssMessage> pKind) {
+    if (!batchConditions) {
+      return ImmutableList.of(formulaOf(pMessages.get(pFrom)));
+    }
+    ImmutableList.Builder<String> batch = ImmutableList.builder();
+    for (int i = pFrom; i < pMessages.size() && pKind.isInstance(pMessages.get(i)); i++) {
+      batch.add(formulaOf(pMessages.get(i)));
+    }
+    return batch.build();
   }
 
   /**
    * Whether the new condition adds states to the known ones, taken from {@link CoverageCache} if a
-   * block asked the same question before.
+   * block asked the same question before, and answered with "it does" without a check if the block
+   * ran out of budget for checks that keep failing, see {@link CoverageBudget}.
    *
-   * @param pConditionInSmtLib the new condition as it arrived
+   * @param pConditionsInSmtLib the new conditions as they arrived, whose disjunction is {@code
+   *     pCondition}
    * @param pKnownInSmtLib the known conditions as they arrived, in the order in which {@link
    *     #moveTo} parses them, i.e., the order of {@code pKnown}
    */
   private boolean isCovered(
       SymbolicBlockAnalysis pAnalysis,
-      String pConditionInSmtLib,
+      CoverageBudget pBudget,
+      List<String> pConditionsInSmtLib,
       List<String> pKnownInSmtLib,
       BooleanFormula pCondition,
       List<BooleanFormula> pKnown)
       throws SolverException, InterruptedException {
-    return coverageCache.answer(
-        CoverageCache.keyOf(pConditionInSmtLib, pKnownInSmtLib),
-        () -> pAnalysis.isCovered(pCondition, pKnown));
+    boolean allowed = pBudget.allowsCheck();
+    boolean covered =
+        coverageCache.answer(
+            CoverageCache.keyOf(pConditionsInSmtLib, pKnownInSmtLib),
+            allowed,
+            () -> pAnalysis.isCovered(pCondition, pKnown));
+    if (allowed) {
+      pBudget.record(covered);
+    }
+    return covered;
   }
 
   private ImmutableList<DssMessage> stop() {
@@ -289,33 +373,44 @@ public final class SymbolicBlockWorker {
   }
 
   /**
-   * @param newConditionInSmtLib the new condition as it arrived, which the worker stores instead of
-   *     serializing the parsed formula again
+   * @param pConditionsInSmtLib the new preconditions as they arrived, which the worker stores
+   *     instead of serializing the parsed formulas again
    */
-  private ImmutableList<DssMessage> analyzeNewPrecondition(
-      SymbolicBlockAnalysis pAnalysis, BooleanFormula newCondition, String newConditionInSmtLib)
+  private ImmutableList<DssMessage> analyzeNewPreconditions(
+      SymbolicBlockAnalysis pAnalysis, ImmutableList<String> pConditionsInSmtLib)
       throws SolverException, InterruptedException {
     FormulasInContext context = ensureParsedFor(pAnalysis);
-    statistics.preconditionsReceived.increment();
-    BooleanFormula newEntryStates =
-        subtractKnownStates
-            ? pAnalysis.and(newCondition, pAnalysis.not(pAnalysis.or(context.preconditions)))
-            : newCondition;
-    // The unsatisfiability check of the new entry states, with the private variables of the stored
-    // preconditions quantified, see SymbolicBlockAnalysis#closeForCoverage
-    if (isCovered(
-        pAnalysis,
-        newConditionInSmtLib,
-        preconditions,
-        newCondition,
-        context.preconditionsForCoverage)) {
-      // no new states
-      statistics.preconditionsCovered.increment();
+    statistics.preconditionsReceived.add(pConditionsInSmtLib.size());
+    ImmutableList<BooleanFormula> known = ImmutableList.copyOf(context.preconditions);
+    List<BooleanFormula> added = new ArrayList<>();
+    for (String conditionInSmtLib : pConditionsInSmtLib) {
+      BooleanFormula condition = pAnalysis.deserialize(conditionInSmtLib);
+      // The unsatisfiability check of the new entry states, with the private variables of the
+      // stored preconditions quantified, see SymbolicBlockAnalysis#closeForCoverage
+      if (isCovered(
+          pAnalysis,
+          preconditionCoverage,
+          ImmutableList.of(conditionInSmtLib),
+          preconditions,
+          condition,
+          context.preconditionsForCoverage)) {
+        // no new states
+        statistics.preconditionsCovered.increment();
+        continue;
+      }
+      preconditions.add(conditionInSmtLib);
+      context.preconditions.add(condition);
+      context.preconditionsForCoverage.add(pAnalysis.closeForCoverage(condition));
+      added.add(condition);
+    }
+    if (added.isEmpty()) {
       return ImmutableList.of();
     }
-    preconditions.add(newConditionInSmtLib);
-    context.preconditions.add(newCondition);
-    context.preconditionsForCoverage.add(pAnalysis.closeForCoverage(newCondition));
+    BooleanFormula newCondition = pAnalysis.or(added);
+    BooleanFormula newEntryStates =
+        subtractKnownStates
+            ? pAnalysis.and(newCondition, pAnalysis.not(pAnalysis.or(known)))
+            : newCondition;
     if (context.targetCondition != null
         && pAnalysis.isSatisfiable(newEntryStates, context.targetCondition)) {
       // a target location inside the block is reachable
@@ -340,33 +435,43 @@ public final class SymbolicBlockWorker {
     };
   }
 
-  private ImmutableList<DssMessage> analyzeNewViolationCondition(
-      SymbolicBlockAnalysis pAnalysis, BooleanFormula newCondition, String newConditionInSmtLib)
+  private ImmutableList<DssMessage> analyzeNewViolationConditions(
+      SymbolicBlockAnalysis pAnalysis, ImmutableList<String> pConditionsInSmtLib)
       throws SolverException, InterruptedException {
     FormulasInContext context = ensureParsedFor(pAnalysis);
-    statistics.violationConditionsReceived.increment();
+    statistics.violationConditionsReceived.add(pConditionsInSmtLib.size());
+    ImmutableList<BooleanFormula> known = ImmutableList.copyOf(context.violationConditionsAtExit);
+    List<BooleanFormula> added = new ArrayList<>();
+    for (String conditionInSmtLib : pConditionsInSmtLib) {
+      BooleanFormula condition = pAnalysis.deserialize(conditionInSmtLib);
+      // The unsatisfiability check of the new violating states, with the private variables of the
+      // stored violation conditions quantified. analyze() would find these states safe.
+      boolean noNewStates =
+          isCovered(
+              pAnalysis,
+              violationConditionCoverage,
+              ImmutableList.of(conditionInSmtLib),
+              violationConditions,
+              condition,
+              context.violationConditionsForCoverage);
+      violationConditions.add(conditionInSmtLib);
+      context.violationConditionsForCoverage.add(pAnalysis.closeForCoverage(condition));
+      context.violationConditionsAtExit.add(pAnalysis.atExit(condition, exitSsa));
+      if (noNewStates) {
+        statistics.violationConditionsCovered.increment();
+        continue;
+      }
+      added.add(condition);
+    }
+    if (added.isEmpty()) {
+      return ImmutableList.of();
+    }
+    BooleanFormula newCondition = pAnalysis.or(added);
     BooleanFormula newViolatingStates =
         subtractKnownStates
             ? pAnalysis.and(
-                pAnalysis.atExit(newCondition, exitSsa),
-                pAnalysis.not(pAnalysis.or(context.violationConditionsAtExit)))
+                pAnalysis.atExit(newCondition, exitSsa), pAnalysis.not(pAnalysis.or(known)))
             : pAnalysis.atExit(newCondition, exitSsa);
-    // The unsatisfiability check of the new violating states, with the private variables of the
-    // stored violation conditions quantified. analyze() would find these states safe.
-    boolean noNewStates =
-        isCovered(
-            pAnalysis,
-            newConditionInSmtLib,
-            violationConditions,
-            newCondition,
-            context.violationConditionsForCoverage);
-    violationConditions.add(newConditionInSmtLib);
-    context.violationConditionsForCoverage.add(pAnalysis.closeForCoverage(newCondition));
-    context.violationConditionsAtExit.add(pAnalysis.atExit(newCondition, exitSsa));
-    if (noNewStates) {
-      statistics.violationConditionsCovered.increment();
-      return ImmutableList.of();
-    }
     boolean isUninitialized = context.preconditions.isEmpty();
     AnalysisResult result =
         analyze(

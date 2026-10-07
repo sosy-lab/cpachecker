@@ -8,8 +8,10 @@
 
 package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.symbolic_execution;
 
+import com.google.common.collect.ImmutableList;
 import java.io.IOException;
 import java.util.Collection;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.sosy_lab.common.ShutdownNotifier;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
@@ -71,12 +73,14 @@ final class SymbolicBlockActor implements DssActor {
       proofs.initialized();
       announceProofUnlessViolation(initial);
       while (!shutdownRequested()) {
-        DssMessage message = nextMessage();
-        Collection<DssMessage> produced = processMessage(message);
+        List<DssMessage> messages = nextMessages();
+        Collection<DssMessage> produced = processMessages(messages);
         // in this order, see ProofTracker
         proofs.update(worker);
         broadcast(produced);
-        proofs.processed(message);
+        for (DssMessage message : messages) {
+          proofs.processed(message);
+        }
         announceProofUnlessViolation(produced);
       }
     } catch (InterruptedException e) {
@@ -118,13 +122,31 @@ final class SymbolicBlockActor implements DssActor {
   @Override
   public Collection<DssMessage> processMessage(DssMessage pMessage)
       throws InterruptedException, SolverException {
+    return processMessages(ImmutableList.of(pMessage));
+  }
+
+  /**
+   * The next message and every other one that already waits, so that the block analyzes all of them
+   * at once, see {@link SymbolicBlockWorker#processMessages}.
+   */
+  private ImmutableList<DssMessage> nextMessages() throws InterruptedException {
+    ImmutableList.Builder<DssMessage> messages = ImmutableList.builder();
+    messages.add(nextMessage());
+    while (connection.hasPendingMessages()) {
+      messages.add(nextMessage());
+    }
+    return messages.build();
+  }
+
+  private Collection<DssMessage> processMessages(List<DssMessage> pMessages)
+      throws InterruptedException, SolverException {
     // A busy actor only notices an interrupt once its queue is empty, which may never happen.
     shutdownNotifier.shutdownIfNecessary();
     SymbolicBlockAnalysis current = analysis;
     if (current == null) {
       throw new IllegalStateException("Actor of block " + getId() + " is not running");
     }
-    return worker.processMessage(current, pMessage);
+    return worker.processMessages(current, pMessages);
   }
 
   @Override

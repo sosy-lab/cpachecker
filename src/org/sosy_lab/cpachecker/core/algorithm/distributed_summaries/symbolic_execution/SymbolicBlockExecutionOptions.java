@@ -68,6 +68,32 @@ final class SymbolicBlockExecutionOptions {
   @Option(
       secure = true,
       description =
+          "Analyze all conditions of the same kind that wait for a block in one analysis instead of"
+              + " one after the other. The states of several preconditions are the states of their"
+              + " disjunction, so one analysis of the block answers for all of them, and the block"
+              + " sends one condition on instead of one per message. It costs more than it saves"
+              + " where the solver is the bottleneck: the merged formula is larger, the analysis of"
+              + " a formula is more than linear in its size, and every block behind this one"
+              + " inherits the larger condition.")
+  private boolean batchConditions = false;
+
+  @Option(
+      secure = true,
+      description =
+          "How many coverage checks a block skips after its checks keep failing, and thus how far"
+              + " it backs off from checks that do not pay off: after every failed check it skips"
+              + " as many as it failed in a row, up to this many, and one covered condition makes"
+              + " it check every condition again. A skipped check counts as 'not covered', which"
+              + " only costs exploration. With 0, a block checks every condition. Backing off helps"
+              + " where conditions never repeat, e.g., in the backward direction, and costs where"
+              + " coverage is what makes the analysis converge, because unchecked conditions"
+              + " accumulate and make the remaining checks harder.")
+  @IntegerOption(min = 0)
+  private int longestCoverageCheckPause = 0;
+
+  @Option(
+      secure = true,
+      description =
           "Prove the program safe as soon as no postcondition is queued or processed, i.e., once"
               + " the forward exploration is exhausted. Every reachable state was then checked"
               + " against the target locations of its block.")
@@ -99,6 +125,14 @@ final class SymbolicBlockExecutionOptions {
 
   boolean subtractKnownStates() {
     return subtractKnownStates;
+  }
+
+  boolean batchConditions() {
+    return batchConditions;
+  }
+
+  int longestCoverageCheckPause() {
+    return longestCoverageCheckPause;
   }
 
   boolean forwardProof() {

@@ -300,14 +300,14 @@ public class SymbolicBlockExecution implements Algorithm, StatisticsProvider {
       relevantIds.add(block.getId());
     }
     ImmutableList.Builder<SymbolicBlockWorker> workers = ImmutableList.builder();
-    CoverageCache coverageCache = new CoverageCache(statistics);
+    CoverageCache coverageCache = new CoverageCache(statistics, shutdownNotifier);
     for (BlockNode block : pRelevant) {
       workers.add(
           new SymbolicBlockWorker(
               block,
               pTargets,
               FluentIterable.from(block.getSuccessorIds()).filter(relevantIds::contains).toSet(),
-              options.subtractKnownStates(),
+              options,
               messageFactory,
               statistics,
               coverageCache,

@@ -14,8 +14,11 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.sosy_lab.common.ShutdownNotifier;
 import org.sosy_lab.java_smt.api.SolverException;
 
 /**
@@ -46,8 +49,11 @@ final class CoverageCache {
   /** A private variable, e.g. {@code __sbe!17#waterLevel!2}, up to its number. */
   private static final Pattern PRIVATE_NAME = Pattern.compile("__sbe!\\d+#");
 
-  /** Separates the parts of a key, and cannot occur in SMT-LIB. */
+  /** Separates the conditions within a part of a key, and cannot occur in SMT-LIB. */
   private static final char SEPARATOR = '\0';
+
+  /** Separates the new conditions from the known ones, so that no two keys overlap. */
+  private static final char KNOWN_SEPARATOR = '\1';
 
   /** A check that a block runs, or ran, for this question. */
   @FunctionalInterface
@@ -55,36 +61,59 @@ final class CoverageCache {
     boolean run() throws SolverException, InterruptedException;
   }
 
+  /** How long a block waits for another one before it looks for a shutdown. */
+  private static final long POLL_MILLIS = 100;
+
   private final Map<String, CompletableFuture<Boolean>> answers = new ConcurrentHashMap<>();
   private final SymbolicBlockExecutionStatistics statistics;
+  private final ShutdownNotifier shutdownNotifier;
 
-  CoverageCache(SymbolicBlockExecutionStatistics pStatistics) {
+  CoverageCache(SymbolicBlockExecutionStatistics pStatistics, ShutdownNotifier pShutdownNotifier) {
     statistics = pStatistics;
+    shutdownNotifier = pShutdownNotifier;
   }
 
   /**
-   * The key of the question whether the given condition adds states to the known ones, all in
-   * SMT-LIB. The known conditions are a disjunction, but they are passed in the order in which they
+   * The key of the question whether the given conditions together add states to the known ones, all
+   * in SMT-LIB. Both groups are disjunctions, but they are passed in the order in which they
    * arrived, which is the same for all blocks that ask the same question.
    */
-  static String keyOf(String pCondition, List<String> pKnown) {
-    StringBuilder query = new StringBuilder(pCondition);
-    for (String known : pKnown) {
-      query.append(SEPARATOR).append(known);
-    }
+  static String keyOf(List<String> pConditions, List<String> pKnown) {
+    StringBuilder query = new StringBuilder();
+    join(query, pConditions);
+    query.append(KNOWN_SEPARATOR);
+    join(query, pKnown);
     return renumberPrivateVariables(query.toString());
+  }
+
+  private static void join(StringBuilder pQuery, List<String> pFormulas) {
+    for (int i = 0; i < pFormulas.size(); i++) {
+      if (i > 0) {
+        pQuery.append(SEPARATOR);
+      }
+      pQuery.append(pFormulas.get(i));
+    }
   }
 
   /**
    * The answer to the question that {@code pKey} identifies: the answer another block gave or is
-   * about to give, otherwise the answer of {@code pCheck}.
+   * about to give, otherwise the answer of {@code pCheck}, or {@code false} if {@code pCheck} may
+   * not run. An answer that no block has is free either way, so {@code pMayCheck} only decides
+   * whether a question that nobody asked yet reaches the solver.
    */
-  boolean answer(String pKey, Check pCheck) throws SolverException, InterruptedException {
+  boolean answer(String pKey, boolean pMayCheck, Check pCheck)
+      throws SolverException, InterruptedException {
     CompletableFuture<Boolean> answer = new CompletableFuture<>();
     CompletableFuture<Boolean> asked = answers.putIfAbsent(pKey, answer);
     if (asked != null) {
       statistics.coverageChecksAnswered.increment();
       return await(asked);
+    }
+    if (!pMayCheck) {
+      // the condition counts as new, which only costs exploration
+      answers.remove(pKey, answer);
+      statistics.coverageChecksSkipped.increment();
+      return false;
     }
     try {
       boolean covered = pCheck.run();
@@ -98,11 +127,22 @@ final class CoverageCache {
     }
   }
 
-  /** The answer of the block that asked first, which may still be computing it. */
-  private static boolean await(CompletableFuture<Boolean> pAnswer)
+  /**
+   * The answer of the block that asked first, which may still be computing it. The wait is
+   * interrupted regularly, because a shutdown reaches a block only where it looks for one, and the
+   * block that computes the answer may be inside a long query when the time limit elapses.
+   */
+  private boolean await(CompletableFuture<Boolean> pAnswer)
       throws SolverException, InterruptedException {
     try {
-      return pAnswer.get();
+      while (true) {
+        shutdownNotifier.shutdownIfNecessary();
+        try {
+          return pAnswer.get(POLL_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+          // the other block is still computing
+        }
+      }
     } catch (ExecutionException e) {
       // the block that asked first failed; its exception is handled there, so ask again here
       Throwable cause = e.getCause();
