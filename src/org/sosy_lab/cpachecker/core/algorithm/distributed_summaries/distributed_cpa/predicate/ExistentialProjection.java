@@ -11,6 +11,7 @@ package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
+import java.io.Serial;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -81,18 +82,50 @@ public final class ExistentialProjection {
 
   private record Conjunct(BooleanFormula formula, Set<String> variables, boolean isDisjunction) {}
 
+  /** A map that forgets its least recently used entry once it grows past a bound. */
+  private static final class BoundedMap<K, V> extends LinkedHashMap<K, V> {
+
+    @Serial private static final long serialVersionUID = 1L;
+
+    private final int bound;
+
+    private BoundedMap(int pBound) {
+      super(16, 0.75f, /* accessOrder= */ true);
+      bound = pBound;
+    }
+
+    @Override
+    protected boolean removeEldestEntry(Map.Entry<K, V> pEldest) {
+      return size() > bound;
+    }
+  }
+
+  /**
+   * How many conjuncts {@link #conjunctVariables} remembers. Large enough to hold the conjuncts of
+   * a block and of the conditions it works on at once, and small enough to bound what the cache
+   * keeps alive: there is one of these caches per thread.
+   */
+  private static final int CACHED_CONJUNCTS = 50_000;
+
   private final FormulaManagerView fmgr;
   private final BooleanFormulaManagerView bfmgr;
   private final Solver solver;
   private final boolean nested;
 
   /**
-   * The variables of the conjuncts seen during the current call of {@link #project(BooleanFormula,
-   * Predicate)}. The disjuncts of a violation condition share the condition of the successor, and
-   * the rules are applied until nothing changes, so the same conjuncts are split off again and
-   * again; walking each of them anew took most of the time spent on violation conditions.
+   * The variables of the conjuncts seen so far, least recently used ones forgotten first.
+   *
+   * <p>Within one projection, the disjuncts of a violation condition share the condition of the
+   * successor, and the rules are applied until nothing changes, so the same conjuncts are split off
+   * again and again; walking each of them anew took most of the time spent on violation conditions.
+   * Across projections, every condition of a block contains the transition of the block, so
+   * consecutive projections share almost all of their conjuncts, which is why the cache is kept.
+   *
+   * <p>A conjunct is only a key here, and formulas are hash-consed per solver context, which this
+   * instance never leaves: one instance belongs to one analysis, and one analysis to one thread.
    */
-  private final Map<BooleanFormula, ImmutableSet<String>> conjunctVariables = new HashMap<>();
+  private final Map<BooleanFormula, ImmutableSet<String>> conjunctVariables =
+      new BoundedMap<>(CACHED_CONJUNCTS);
 
   ExistentialProjection(Solver pSolver) {
     this(pSolver, false);
@@ -130,11 +163,7 @@ public final class ExistentialProjection {
    */
   public BooleanFormula project(BooleanFormula pFormula, Predicate<String> pIsExistential)
       throws InterruptedException, SolverException {
-    try {
-      return project(pFormula, pIsExistential, new int[] {2000});
-    } finally {
-      conjunctVariables.clear();
-    }
+    return project(pFormula, pIsExistential, new int[] {2000});
   }
 
   private BooleanFormula project(
