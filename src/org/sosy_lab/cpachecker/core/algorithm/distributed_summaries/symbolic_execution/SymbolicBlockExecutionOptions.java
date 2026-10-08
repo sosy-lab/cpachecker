@@ -104,6 +104,19 @@ final class SymbolicBlockExecutionOptions {
   @Option(
       secure = true,
       description =
+          "Whether a block sends the preimage of a new violation condition to its predecessors even"
+              + " when it already has a precondition. Without this, such a condition stays in the"
+              + " block, which checks every later precondition against it, and the predecessors"
+              + " never learn about the states behind it. With it, the block builds the preimage as"
+              + " if its precondition were 'true' and sends it on, so the backward exploration"
+              + " reaches the root on paths the forward exploration has already taken, and no block"
+              + " withholds a violation condition that blocks the backward proof. It costs the"
+              + " analyses and the messages that the withheld conditions saved.")
+  private boolean alwaysPropagateViolationConditions = false;
+
+  @Option(
+      secure = true,
+      description =
           "Prove the program safe as soon as no postcondition is queued or processed, i.e., once"
               + " the forward exploration is exhausted. Every reachable state was then checked"
               + " against the target locations of its block.")
@@ -147,6 +160,10 @@ final class SymbolicBlockExecutionOptions {
 
   int longestBackwardCoveragePause() {
     return longestBackwardCoveragePause;
+  }
+
+  boolean alwaysPropagateViolationConditions() {
+    return alwaysPropagateViolationConditions;
   }
 
   boolean forwardProof() {

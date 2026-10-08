@@ -58,7 +58,11 @@ import org.sosy_lab.java_smt.api.SolverException;
  * block has not received a precondition yet; once it has, the forward direction has reached the
  * block and checks every later precondition against all stored violation conditions. A block that
  * keeps a violation condition with a non-empty preimage to itself this way blocks the backward
- * proof, see {@link #blocksBackwardProof}.
+ * proof, see {@link #blocksBackwardProof}. With {@link
+ * SymbolicBlockExecutionOptions#alwaysPropagateViolationConditions()}, a block with a precondition
+ * builds the preimage as if its precondition were {@code true} and sends it on anyway, so nothing
+ * is withheld; the violation is then found by checking the precondition against that preimage,
+ * which describes the same states.
  *
  * <p>The conditions of a worker are also kept as the SMT-LIB strings they arrived in, so any thread
  * can analyze the block with its own {@link SymbolicBlockAnalysis}. The formulas in the context of
@@ -79,6 +83,9 @@ public final class SymbolicBlockWorker {
 
   /** See {@link SymbolicBlockExecutionOptions#batchConditions()}. */
   private final boolean batchConditions;
+
+  /** See {@link SymbolicBlockExecutionOptions#alwaysPropagateViolationConditions()}. */
+  private final boolean alwaysPropagateViolationConditions;
 
   private final DssMessageFactory dssMessageFactory;
   private final SymbolicBlockExecutionStatistics statistics;
@@ -167,6 +174,7 @@ public final class SymbolicBlockWorker {
     logger = pLogger;
     subtractKnownStates = pOptions.subtractKnownStates();
     batchConditions = pOptions.batchConditions();
+    alwaysPropagateViolationConditions = pOptions.alwaysPropagateViolationConditions();
     preconditionCoverage = new CoverageBudget(pOptions.longestForwardCoveragePause());
     violationConditionCoverage = new CoverageBudget(pOptions.longestBackwardCoveragePause());
   }
@@ -194,7 +202,9 @@ public final class SymbolicBlockWorker {
    * Whether this block keeps violation conditions that a later precondition could still meet: it
    * received a violation condition after its first precondition, so it did not send its preimage to
    * its predecessors, and the preimage is not empty, i.e., the block would have sent it without a
-   * precondition. Then the violation conditions of the predecessors miss states from which a target
+   * precondition. With {@link
+   * SymbolicBlockExecutionOptions#alwaysPropagateViolationConditions()}, every such preimage is
+   * sent, so no block ever withholds one. Then the violation conditions of the predecessors miss states from which a target
    * location is reachable, see {@link ProofTracker}. The precondition of the root contains all
    * states already, so the root has checked its violation conditions against everything that can
    * arrive.
@@ -473,14 +483,18 @@ public final class SymbolicBlockWorker {
                 pAnalysis.atExit(newCondition, exitSsa), pAnalysis.not(pAnalysis.or(known)))
             : pAnalysis.atExit(newCondition, exitSsa);
     boolean isUninitialized = context.preconditions.isEmpty();
+    // A block without a precondition sends the preimage of all entry states to its predecessors. A
+    // block with one either keeps the condition to itself and only checks its preconditions against
+    // it, or, with the option, sends the same preimage and checks its preconditions against that.
+    boolean propagates = isUninitialized || alwaysPropagateViolationConditions;
     AnalysisResult result =
         analyze(
             pAnalysis,
-            isUninitialized ? pAnalysis.makeTrue() : pAnalysis.or(context.preconditions),
+            propagates ? pAnalysis.makeTrue() : pAnalysis.or(context.preconditions),
             newViolatingStates);
     return switch (result) {
       case SafeAnalysisResult ignore -> {
-        if (!isUninitialized
+        if (!propagates
             && !withholdsViolationCondition
             && !analyze(pAnalysis, pAnalysis.makeTrue(), newViolatingStates).isSafe()) {
           // without a precondition, the block would send the preimage to its predecessors
@@ -489,14 +503,18 @@ public final class SymbolicBlockWorker {
         yield ImmutableList.of();
       }
       case UnsafeAnalysisResult unsafe -> {
-        if (isUninitialized) {
-          statistics.violationConditionsSent.increment();
-          yield ImmutableList.of(
-              violationConditionMessage(
-                  pAnalysis.serialize(pAnalysis.preimage(unsafe.getResult()))));
-        } else {
+        if (!propagates) {
           yield ImmutableList.of(violation());
         }
+        BooleanFormula preimage = pAnalysis.preimage(unsafe.getResult());
+        // The preimage is exactly the entry states that reach the violation condition, so meeting
+        // it is the same check as the analysis with the preconditions as the precondition.
+        if (!isUninitialized
+            && pAnalysis.isSatisfiable(pAnalysis.or(context.preconditions), preimage)) {
+          yield ImmutableList.of(violation());
+        }
+        statistics.violationConditionsSent.increment();
+        yield ImmutableList.of(violationConditionMessage(pAnalysis.serialize(preimage)));
       }
     };
   }

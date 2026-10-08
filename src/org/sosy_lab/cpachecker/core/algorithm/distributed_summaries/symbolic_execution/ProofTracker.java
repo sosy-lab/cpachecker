@@ -31,7 +31,9 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communicatio
  *       reachable. The root has checked the ones it received against its precondition, which
  *       contains all states. A block with a precondition keeps new violation conditions to itself,
  *       so a later precondition could still meet them, unless no state reaches them through the
- *       block anyway.
+ *       block anyway, or unless {@link
+ *       SymbolicBlockExecutionOptions#alwaysPropagateViolationConditions()} makes it send their
+ *       preimage as well, after which no block withholds anything.
  * </ul>
  *
  * <p>Both proofs need every block to be initialized, because initializing sends the first

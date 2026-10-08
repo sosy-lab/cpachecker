@@ -88,6 +88,12 @@ public class SymbolicBlockExecutionTest {
 
   private static Configuration configuration(int pThreads, boolean pSubtractKnownStates)
       throws Exception {
+    return configuration(pThreads, pSubtractKnownStates, false);
+  }
+
+  private static Configuration configuration(
+      int pThreads, boolean pSubtractKnownStates, boolean pAlwaysPropagateViolationConditions)
+      throws Exception {
     return TestUtils.configurationForTest()
         .loadFromFile("config/dss-symbolic-block-execution.properties")
         .setOption("analysis.machineModel", "Linux64")
@@ -95,14 +101,22 @@ public class SymbolicBlockExecutionTest {
         .setOption("symbolicBlockExecution.threads", Integer.toString(pThreads))
         .setOption(
             "symbolicBlockExecution.subtractKnownStates", Boolean.toString(pSubtractKnownStates))
+        .setOption(
+            "symbolicBlockExecution.alwaysPropagateViolationConditions",
+            Boolean.toString(pAlwaysPropagateViolationConditions))
         .setOption("limits.time.wall", "60s")
         .build();
   }
 
   private IntegrationTestResult runProgram(String pProgram, int pThreads) throws Exception {
+    return runProgram(pProgram, pThreads, configuration(pThreads));
+  }
+
+  private IntegrationTestResult runProgram(
+      String pProgram, int pThreads, Configuration pConfiguration) throws Exception {
     Path program = tempFolder.getRoot().toPath().resolve("program" + pThreads + ".c");
     Files.writeString(program, pProgram);
-    return IntegrationTestRunner.run(configuration(pThreads), program.toString());
+    return IntegrationTestRunner.run(pConfiguration, program.toString());
   }
 
   @Test
@@ -126,6 +140,24 @@ public class SymbolicBlockExecutionTest {
     IntegrationTestRunner.run(configuration(0, false), PROGRAMS + "count_safe.c").assertIsSafe();
     IntegrationTestRunner.run(configuration(0, false), PROGRAMS + "count_unsafe.c")
         .assertIsUnsafe();
+  }
+
+  /**
+   * A block that already has a precondition sends the preimage of a violation condition on anyway,
+   * which must not change a verdict: the preimage describes the same states that the block would
+   * otherwise only check its own preconditions against.
+   */
+  @Test
+  public void alwaysPropagatingViolationConditionsAgrees() throws Exception {
+    for (int threads : new int[] {0, 2}) {
+      Configuration configuration = configuration(threads, true, true);
+      IntegrationTestRunner.run(configuration, PROGRAMS + "count_safe.c").assertIsSafe();
+      IntegrationTestRunner.run(configuration, PROGRAMS + "count_unsafe.c").assertIsUnsafe();
+      runProgram(CALLS.replace("CONDITION", "z == x + 2 && x == 7"), threads, configuration)
+          .assertIsUnsafe();
+      runProgram(BACKWARD_PROOF, threads, configuration).assertIsSafe();
+      runProgram(FORWARD_PROOF, threads, configuration).assertIsSafe();
+    }
   }
 
   @Test
