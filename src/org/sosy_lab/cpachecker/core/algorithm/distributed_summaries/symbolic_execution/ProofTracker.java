@@ -36,11 +36,14 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communicatio
  *       preimage as well, after which no block withholds anything.
  * </ul>
  *
- * <p>Both proofs need every block to be initialized, because initializing sends the first
- * postcondition of the root and the first violation condition of every block with a target
- * location. Neither kind of message can arise later without a message of the same kind: only
- * processing a postcondition sends postconditions, and only processing a violation condition sends
- * violation conditions. Once a count is zero after the initialization, it therefore stays zero.
+ * <p>Both proofs need every block that sends conditions when it is initialized to be initialized,
+ * because initializing sends the first postcondition of the root and the first violation condition
+ * of every block with a target location. Neither kind of message can arise later without a message
+ * of the same kind: only processing a postcondition sends postconditions, and only processing a
+ * violation condition sends violation conditions. Once a count is zero after these initializations,
+ * it therefore stays zero. The blocks that send nothing when initialized are irrelevant here: a
+ * condition that reaches one of them later is counted from the moment it is sent, whether its
+ * receiver is initialized already or not.
  *
  * <p>A message counts from the moment it is sent until its receiver has processed it and sent
  * everything it produced. A receiver therefore reports what it sends, and whether it now blocks the
@@ -70,18 +73,21 @@ final class ProofTracker {
   private final boolean backward;
   private final AtomicLong postconditions = new AtomicLong();
   private final AtomicLong violationConditions = new AtomicLong();
-  private final AtomicInteger uninitializedBlocks;
+  private final AtomicInteger uninitializedStarters;
   private final Set<String> blockingBlocks = ConcurrentHashMap.newKeySet();
   private final AtomicReference<Proof> proof = new AtomicReference<>();
 
   /**
-   * Creates the tracker for the given number of blocks.
+   * Creates the tracker for the blocks whose initialization the proofs wait for.
    *
+   * @param pStarters the number of blocks that send conditions when they are initialized, i.e., the
+   *     number of calls to {@link #initialized()} the proofs wait for. A scheduler that initializes
+   *     every block right away passes the number of all blocks.
    * @param pForward whether to detect the forward proof
    * @param pBackward whether to detect the backward proof
    */
-  ProofTracker(int pBlocks, boolean pForward, boolean pBackward) {
-    uninitializedBlocks = new AtomicInteger(pBlocks);
+  ProofTracker(int pStarters, boolean pForward, boolean pBackward) {
+    uninitializedStarters = new AtomicInteger(pStarters);
     forward = pForward;
     backward = pBackward;
   }
@@ -104,9 +110,12 @@ final class ProofTracker {
     }
   }
 
-  /** Called once per block, after it sent the messages of its initialization. */
+  /**
+   * Called once per block that sends conditions when it is initialized, after it sent the messages
+   * of its initialization.
+   */
   void initialized() {
-    uninitializedBlocks.decrementAndGet();
+    uninitializedStarters.decrementAndGet();
   }
 
   /** Called after a block processed a message, before it reports the message as processed. */
@@ -121,7 +130,7 @@ final class ProofTracker {
    * verdict is announced once.
    */
   Optional<Proof> claimProof() {
-    if (uninitializedBlocks.get() > 0) {
+    if (uninitializedStarters.get() > 0) {
       return Optional.empty();
     }
     Proof found = null;

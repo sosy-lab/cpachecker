@@ -48,6 +48,13 @@ import org.sosy_lab.java_smt.api.SolverException;
  * behind the violation conditions, which are far more numerous and expensive, at every block on its
  * way, and a counterexample through many blocks would take forever to find.
  *
+ * <p>With {@link SymbolicBlockExecutionOptions#lazyInitialization()}, only the blocks that start a
+ * direction, i.e., the root and the blocks with a target location, are queued at the beginning.
+ * Every other block is initialized when its first condition arrives, and not at all if none ever
+ * does, because a block sends nothing until it receives something. Initializing a block encodes it,
+ * which is the most expensive step of a block that never runs, and a program with many blocks would
+ * otherwise spend its whole time limit on blocks that no condition ever reaches.
+ *
  * <p>The program is safe once no block is queued or analyzed, because then no message is pending.
  */
 final class WorkStealingScheduler implements SymbolicBlockScheduler {
@@ -142,14 +149,22 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
   private static final class Slot {
     private final SymbolicBlockWorker worker;
     private final List<DssMessage> mailbox = new ArrayList<>();
+
+    /**
+     * Whether the block is queued from the start, which every block is unless it waits for a
+     * condition, see {@link SymbolicBlockExecutionOptions#lazyInitialization()}.
+     */
+    private final boolean seed;
+
     private boolean initialized;
     private boolean queued;
     private boolean running;
     private int owner;
 
-    private Slot(SymbolicBlockWorker pWorker, int pOwner) {
+    private Slot(SymbolicBlockWorker pWorker, int pOwner, boolean pSeed) {
       worker = pWorker;
       owner = pOwner;
+      seed = pSeed;
     }
   }
 
@@ -179,7 +194,6 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
     private @Nullable Exception failure;
 
     private Coordinator(ImmutableList<SymbolicBlockWorker> pWorkers) {
-      proofs = new ProofTracker(pWorkers.size(), options.forwardProof(), options.backwardProof());
       forwardQueues = new ArrayList<>(threads);
       backwardQueues = new ArrayList<>(threads);
       for (int i = 0; i < threads; i++) {
@@ -189,16 +203,24 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
       forwardTurn = new boolean[threads];
       ImmutableMap.Builder<String, Slot> slotBuilder = ImmutableMap.builder();
       int next = 0;
+      int seeds = 0;
+      boolean lazy = options.lazyInitialization();
       for (SymbolicBlockWorker worker : pWorkers) {
-        // every block has to be initialized, so all of them start queued, spread evenly
-        Slot slot = new Slot(worker, next);
+        // The owners are spread evenly, so that the blocks a condition reaches later are spread
+        // as well, and the thread that initializes a block is usually the one that analyzes it.
+        Slot slot = new Slot(worker, next, !lazy || worker.sendsInitialConditions());
         next = (next + 1) % threads;
-        slot.queued = true;
-        backwardQueues.get(slot.owner).addLast(slot);
         slotBuilder.put(worker.getBlockId(), slot);
+        if (slot.seed) {
+          slot.queued = true;
+          backwardQueues.get(slot.owner).addLast(slot);
+          seeds++;
+        }
       }
       slots = slotBuilder.buildOrThrow();
-      active = slots.size();
+      // Only the queued blocks have work; the others wait for a condition that may never come.
+      active = seeds;
+      proofs = new ProofTracker(seeds, options.forwardProof(), options.backwardProof());
       if (active == 0) {
         verdict = Result.TRUE;
       }
@@ -284,7 +306,9 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
         for (DssMessage message : pTask.messages()) {
           proofs.processed(message);
         }
-        if (pTask.initialize()) {
+        if (pTask.initialize() && slot.seed) {
+          // Only the seeds send conditions when initialized, so only they can start a direction
+          // that the proofs would otherwise miss, see ProofTracker.
           proofs.initialized();
         }
         slot.running = false;

@@ -117,6 +117,22 @@ final class SymbolicBlockExecutionOptions {
   @Option(
       secure = true,
       description =
+          "Whether a block is initialized only once a condition reaches it, instead of all blocks"
+              + " at the start. Initializing a block encodes it, which is by far the most"
+              + " expensive step of a block that never runs, and a block sends nothing before it"
+              + " receives something, so only the root and the blocks with a target location have"
+              + " anything to do at the start. On a program with many blocks, initializing all of"
+              + " them can take the whole time limit before the first condition is analyzed, and"
+              + " the blocks no condition ever reaches are encoded for nothing. Without this, the"
+              + " blocks are encoded in parallel while the first conditions are still on their"
+              + " way, which only pays off while the blocks are few. Only the scheduler with a"
+              + " fixed number of threads can do this; with threads=0 every block has a thread"
+              + " that initializes it right away.")
+  private boolean lazyInitialization = false;
+
+  @Option(
+      secure = true,
+      description =
           "Prove the program safe as soon as no postcondition is queued or processed, i.e., once"
               + " the forward exploration is exhausted. Every reachable state was then checked"
               + " against the target locations of its block.")
@@ -164,6 +180,10 @@ final class SymbolicBlockExecutionOptions {
 
   boolean alwaysPropagateViolationConditions() {
     return alwaysPropagateViolationConditions;
+  }
+
+  boolean lazyInitialization() {
+    return lazyInitialization;
   }
 
   boolean forwardProof() {

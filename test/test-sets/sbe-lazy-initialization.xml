@@ -1,0 +1,140 @@
+<?xml version="1.0"?>
+
+<!--
+This file is part of CPAchecker,
+a tool for configurable software verification:
+https://cpachecker.sosy-lab.org
+
+SPDX-FileCopyrightText: 2026 Dirk Beyer <https://www.sosy-lab.org>
+
+SPDX-License-Identifier: Apache-2.0
+-->
+
+<!DOCTYPE benchmark PUBLIC "+//IDN sosy-lab.org//DTD BenchExec benchmark 1.0//EN" "http://www.sosy-lab.org/benchexec/benchmark-1.0.dtd">
+
+<!--
+  Lazy block initialization against the eager initialization of today.
+
+  Every block has to be initialized before it can analyse a condition, and initializing a block
+  encodes it, which is by far its most expensive step. Today all blocks are queued at the start, so
+  a task with many blocks spends its budget encoding blocks that no condition ever reaches. The run
+  of 2026-10-09 shows how far this goes: of the tasks that were solved with at least 150 blocks,
+  the largest has 342261 blocks and encoded 342165 of them, and a task with 70977 blocks encoded
+  69847. Alarm recall falls from 90.6% on tasks with at most 20 blocks to 0% above 10000.
+
+  A block sends nothing before it receives something, so only the root block and the blocks that
+  contain a target location have anything to do at the start; every other block can wait for its
+  first condition. The cost is that the blocks are no longer encoded in parallel while the first
+  conditions travel, which only pays off while the blocks are few.
+
+  Both arms run the full task set, because the hypothesis is about the groups with many blocks:
+  DeviceDriversLinux64 and Intel-TDX-Module, which arms B and C of the previous run left out.
+
+  Same limits as that run, so arm A is also comparable to its arm A: wall-clock 300 s with a slack
+  CPU limit so that the wall-clock limit binds. Re-run the winner at 900 s before concluding
+  anything about absolute effectiveness.
+-->
+<benchmark tool="cpachecker" walltimelimit="300 s" timelimit="2600 s" memlimit="15 GB" cpuCores="4">
+<require cpuModel="Intel Xeon E3-1230 v5 @ 3.40 GHz"/>
+
+  <!-- Today's behaviour: every block is queued, and therefore encoded, at the start. -->
+  <rundefinition name="A-eager-initialization">
+    <option name="--heap">13000M</option>
+    <option name="--dss-symbolic-block-execution"/>
+    <option name="--benchmark"/>
+    <option name="--disable-java-assertions"/>
+    <option name="--no-output-files"/>
+    <option name="--stats"/>
+
+    <tasks name="ReachSafety-ProductLines">
+      <includesfile>../programs/benchmarks/ProductLines.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-AWS-C-Common-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-AWS-C-Common.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-DeviceDriversLinux64-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64.set</includesfile>
+      <excludesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64Large.set</excludesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-DeviceDriversLinux64Large-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64Large.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-Other-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-coreutils.set</includesfile>
+      <includesfile>../programs/benchmarks/SoftwareSystems-BusyBox.set</includesfile>
+      <includesfile>../programs/benchmarks/SoftwareSystems-OpenBSD.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-uthash-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-uthash.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-Intel-TDX-Module-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-Intel-TDX-Module.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+  </rundefinition>
+
+  <!-- A block is encoded only once a condition reaches it. -->
+  <rundefinition name="D-lazy-initialization">
+    <option name="--heap">13000M</option>
+    <option name="--dss-symbolic-block-execution-lazy-initialization"/>
+    <option name="--benchmark"/>
+    <option name="--disable-java-assertions"/>
+    <option name="--no-output-files"/>
+    <option name="--stats"/>
+
+    <tasks name="ReachSafety-ProductLines">
+      <includesfile>../programs/benchmarks/ProductLines.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-AWS-C-Common-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-AWS-C-Common.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-DeviceDriversLinux64-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64.set</includesfile>
+      <excludesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64Large.set</excludesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-DeviceDriversLinux64Large-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64Large.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-Other-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-coreutils.set</includesfile>
+      <includesfile>../programs/benchmarks/SoftwareSystems-BusyBox.set</includesfile>
+      <includesfile>../programs/benchmarks/SoftwareSystems-OpenBSD.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-uthash-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-uthash.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-Intel-TDX-Module-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-Intel-TDX-Module.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+  </rundefinition>
+
+  <columns>
+    <column title="blocks">Number of blocks</column>
+    <column title="relevant">Number of blocks that can reach a target</column>
+    <column title="initialized">Number of initialized blocks</column>
+    <column title="encoded">Number of encoded blocks</column>
+    <column title="pre rx">Number of received preconditions</column>
+    <column title="pre cov">Number of covered preconditions</column>
+    <column title="vc rx">Number of received violation conditions</column>
+    <column title="vc cov">Number of covered violation conditions</column>
+    <column title="post tx">Number of sent postconditions</column>
+    <column title="vc tx">Number of sent violation conditions</column>
+    <column title="cov checks">Number of coverage checks</column>
+    <column title="t coverage">Time for coverage checks</column>
+    <column title="t projection">Time for projecting conditions</column>
+    <column title="proof">Proof</column>
+  </columns>
+</benchmark>

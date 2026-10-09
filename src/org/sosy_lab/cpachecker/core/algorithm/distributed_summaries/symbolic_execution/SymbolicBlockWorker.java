@@ -10,6 +10,7 @@ package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.symbolic_ex
 
 import static com.google.common.base.Preconditions.checkState;
 
+import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.logging.Level;
 import org.jspecify.annotations.Nullable;
 import org.sosy_lab.common.log.LogManager;
+import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.CPAcheckerResult.Result;
 import org.sosy_lab.cpachecker.core.algorithm.Algorithm.AlgorithmStatus;
@@ -213,18 +215,42 @@ public final class SymbolicBlockWorker {
   }
 
   /**
+   * Whether the block sends conditions as soon as it is initialized. Only the root block and the
+   * blocks that contain a target location do: the root starts the forward direction with the states
+   * at the program entry, and a block with a target location starts the backward direction with the
+   * states from which it reaches that location. Every other block stays silent until a condition
+   * reaches it, and only sends conditions of the kind it received, so it need not be initialized
+   * before its first condition arrives, and never at all if none ever does.
+   *
+   * <p>The test is syntactic, and therefore an over-approximation of the blocks that really send
+   * something: whether a path of the block reaches the target location it contains needs the block
+   * formula and a solver, which {@link #initialize} finds out. Initializing such a block for
+   * nothing is harmless, while leaving out a block that would have sent a condition would lose the
+   * states it describes.
+   */
+  boolean sendsInitialConditions() {
+    return blockNode.isRoot()
+        || FluentIterable.from(blockNode.getEdges())
+            .transform(CFAEdge::getSuccessor)
+            .anyMatch(targets::contains);
+  }
+
+  /**
    * Computes the block formula and starts the symbolic execution: the root block analyzes the
    * precondition that contains all states, and a block with a reachable target location sends the
    * states that reach it to its predecessors.
    *
    * <p>The block formula needs a solver, which only exists in the thread that analyzes the block,
-   * so it is computed here and not in the constructor.
+   * so it is computed here and not in the constructor. Encoding a block is expensive, so a block
+   * that {@link #sendsInitialConditions() has nothing to send} is initialized only once a condition
+   * reaches it.
    */
   ImmutableList<DssMessage> initialize(SymbolicBlockAnalysis pAnalysis)
       throws CPAException, InterruptedException, SolverException {
     checkState(!initialized, "Block %s is already initialized", blockNode.getId());
     computeBlockFormula(pAnalysis);
     initialized = true;
+    statistics.initializedBlocks.increment();
     if (blockNode.isRoot()) {
       // The program starts in every state at the entry of the root block.
       BooleanFormula initialStates = pAnalysis.initialStates();

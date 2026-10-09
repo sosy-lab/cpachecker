@@ -333,6 +333,12 @@ public class SymbolicBlockExecution implements Algorithm, StatisticsProvider {
         notifier ->
             new SymbolicBlockAnalysis(
                 configuration, logger, notifier, pCfa, options, statistics, privateNames, memory);
+    if (options.threads() == 0 && options.lazyInitialization()) {
+      logger.log(
+          Level.WARNING,
+          "symbolicBlockExecution.lazyInitialization has no effect with threads=0, because every"
+              + " block has a thread that initializes it right away.");
+    }
     SymbolicBlockScheduler scheduler =
         options.threads() == 0
             ? new ThreadPerBlockScheduler(

@@ -189,6 +189,28 @@ public class SymbolicBlockExecutionTest {
     }
   }
 
+  /**
+   * With lazy initialization, a block is encoded only once a condition reaches it. Neither the
+   * verdicts nor the proofs may change: a block that was never initialized never sent anything, so
+   * nothing waits for it.
+   */
+  @Test
+  public void lazyInitializationKeepsVerdictsAndProofs() throws Exception {
+    Configuration lazy =
+        Configuration.builder()
+            .copyFrom(configuration(2))
+            .setOption("symbolicBlockExecution.lazyInitialization", "true")
+            .build();
+    IntegrationTestRunner.run(lazy, PROGRAMS + "count_safe.c").assertIsSafe();
+    IntegrationTestRunner.run(lazy, PROGRAMS + "count_unsafe.c").assertIsUnsafe();
+    IntegrationTestResult backward = runProgram(BACKWARD_PROOF, 2, lazy);
+    backward.assertIsSafe();
+    assertThat(backward.log()).contains("the backward exploration is exhausted");
+    IntegrationTestResult forward = runProgram(FORWARD_PROOF, 2, lazy);
+    forward.assertIsSafe();
+    assertThat(forward.log()).contains("the forward exploration is exhausted");
+  }
+
   @Test
   public void exhaustedForwardExplorationProvesSafety() throws Exception {
     for (int threads : new int[] {0, 2}) {

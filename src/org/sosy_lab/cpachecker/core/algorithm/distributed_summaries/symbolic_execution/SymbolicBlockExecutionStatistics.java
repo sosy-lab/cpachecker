@@ -31,6 +31,9 @@ final class SymbolicBlockExecutionStatistics implements Statistics {
   final SharedTimer quantifierEliminationTime = new SharedTimer("Time for quantifier elimination");
   final SharedTimer coverageTime = new SharedTimer("Time for coverage checks");
 
+  /** The blocks that were initialized, i.e., that a condition reached or that started one. */
+  final LongAdder initializedBlocks = new LongAdder();
+
   final LongAdder encodedBlocks = new LongAdder();
   final LongAdder allocatingBlocks = new LongAdder();
   final LongAdder staticBases = new LongAdder();
@@ -81,6 +84,7 @@ final class SymbolicBlockExecutionStatistics implements Statistics {
         .put("Number of blocks", blocks)
         .put("Number of blocks that can reach a target", relevantBlocks)
         .put("Number of target locations", targetLocations)
+        .put("Number of initialized blocks", initializedBlocks.sum())
         .put("Number of encoded blocks", encodedBlocks.sum())
         .put("Number of static memory objects", staticBases.sum())
         .put("Number of blocks that allocate memory", allocatingBlocks.sum())
