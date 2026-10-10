@@ -240,6 +240,9 @@ SPDX-License-Identifier: Apache-2.0
     <column title="post tx">Number of sent postconditions</column>
     <column title="vc tx">Number of sent violation conditions</column>
     <column title="cov checks">Number of coverage checks</column>
+    <column title="t decomp">Time for decomposition</column>
+    <column title="t targets">Time for finding target locations</column>
+    <column title="t encode">Time for encoding blocks</column>
     <column title="t coverage">Time for coverage checks</column>
     <column title="t sat">Time for satisfiability checks</column>
     <column title="t projection">Time for projecting conditions</column>
