@@ -30,6 +30,10 @@ final class SymbolicBlockExecutionStatistics implements Statistics {
   final SharedTimer projectionTime = new SharedTimer("Time for projecting conditions");
   final SharedTimer quantifierEliminationTime = new SharedTimer("Time for quantifier elimination");
   final SharedTimer coverageTime = new SharedTimer("Time for coverage checks");
+  final SharedTimer satisfiabilityTime = new SharedTimer("Time for satisfiability checks");
+  final SharedTimer renamingTime = new SharedTimer("Time for renaming symbols");
+  final SharedTimer quantifyingTime = new SharedTimer("Time for quantifying private variables");
+  final SharedTimer serializationTime = new SharedTimer("Time for writing and reading SMT-LIB");
 
   /** The blocks that were initialized, i.e., that a condition reached or that started one. */
   final LongAdder initializedBlocks = new LongAdder();
@@ -95,6 +99,10 @@ final class SymbolicBlockExecutionStatistics implements Statistics {
         .put(projectionTime.title, projectionTime)
         .put(quantifierEliminationTime.title, quantifierEliminationTime)
         .put(coverageTime.title, coverageTime)
+        .put(satisfiabilityTime.title, satisfiabilityTime)
+        .put(renamingTime.title, renamingTime)
+        .put(quantifyingTime.title, quantifyingTime)
+        .put(serializationTime.title, serializationTime)
         .put("Number of satisfiability checks", satisfiabilityChecks.sum())
         .put("Number of coverage checks", coverageChecks.sum())
         .put("Number of coverage checks answered from the cache", coverageChecksAnswered.sum())

@@ -241,7 +241,12 @@ SPDX-License-Identifier: Apache-2.0
     <column title="vc tx">Number of sent violation conditions</column>
     <column title="cov checks">Number of coverage checks</column>
     <column title="t coverage">Time for coverage checks</column>
+    <column title="t sat">Time for satisfiability checks</column>
     <column title="t projection">Time for projecting conditions</column>
+    <column title="t qe">Time for quantifier elimination</column>
+    <column title="t quantify">Time for quantifying private variables</column>
+    <column title="t smtlib">Time for writing and reading SMT-LIB</column>
+    <column title="t rename">Time for renaming symbols</column>
     <column title="proof">Proof</column>
   </columns>
 </benchmark>

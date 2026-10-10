@@ -272,11 +272,21 @@ public final class SymbolicBlockAnalysis implements AutoCloseable {
   }
 
   BooleanFormula deserialize(String pFormula) {
-    return fmgr.parse(pFormula);
+    long start = statistics.serializationTime.start();
+    try {
+      return fmgr.parse(pFormula);
+    } finally {
+      statistics.serializationTime.stop(start);
+    }
   }
 
   String serialize(BooleanFormula pFormula) {
-    return fmgr.dumpFormula(pFormula).toString();
+    long start = statistics.serializationTime.start();
+    try {
+      return fmgr.dumpFormula(pFormula).toString();
+    } finally {
+      statistics.serializationTime.stop(start);
+    }
   }
 
   BooleanFormula makeTrue() {
@@ -306,7 +316,12 @@ public final class SymbolicBlockAnalysis implements AutoCloseable {
   boolean isSatisfiable(BooleanFormula... pConjuncts) throws SolverException, InterruptedException {
     shutdownNotifier.shutdownIfNecessary();
     statistics.satisfiabilityChecks.increment();
-    return !solver.isUnsat(bfmgr.and(memoryAxioms, bfmgr.and(pConjuncts)));
+    long start = statistics.satisfiabilityTime.start();
+    try {
+      return !solver.isUnsat(bfmgr.and(memoryAxioms, bfmgr.and(pConjuncts)));
+    } finally {
+      statistics.satisfiabilityTime.stop(start);
+    }
   }
 
   /** The states at the program entry, in interface form for the entry of the root block. */
@@ -651,15 +666,20 @@ public final class SymbolicBlockAnalysis implements AutoCloseable {
    */
   BooleanFormula atExit(BooleanFormula pInterfaceFormula, SSAMap pExitSsa) {
     ToIntFunction<String> exitIndices = exitIndices(pExitSsa);
-    return fmgr.renameFreeVariablesAndUFs(
-        pInterfaceFormula,
-        symbol -> {
-          Pair<String, OptionalInt> parsed = FormulaManagerView.parseName(symbol);
-          if (parsed.getSecond().isEmpty()) {
-            return symbol;
-          }
-          return instantiated(parsed.getFirst(), exitIndices.applyAsInt(parsed.getFirst()));
-        });
+    long start = statistics.renamingTime.start();
+    try {
+      return fmgr.renameFreeVariablesAndUFs(
+          pInterfaceFormula,
+          symbol -> {
+            Pair<String, OptionalInt> parsed = FormulaManagerView.parseName(symbol);
+            if (parsed.getSecond().isEmpty()) {
+              return symbol;
+            }
+            return instantiated(parsed.getFirst(), exitIndices.applyAsInt(parsed.getFirst()));
+          });
+    } finally {
+      statistics.renamingTime.stop(start);
+    }
   }
 
   private static ToIntFunction<String> exitIndices(SSAMap pExitSsa) {
@@ -716,22 +736,27 @@ public final class SymbolicBlockAnalysis implements AutoCloseable {
       statistics.projectionTime.stop(start);
     }
     projected = eliminateRemaining(projected, isExistential);
-    Map<String, String> renaming = new LinkedHashMap<>();
-    for (String symbol : fmgr.extractFunctionNames(projected)) {
-      if (isExistential.test(symbol)) {
-        renaming.put(symbol, freshPrivateName(symbol));
-      } else {
-        Pair<String, OptionalInt> parsed = FormulaManagerView.parseName(symbol);
-        if (parsed.getSecond().isPresent()) {
-          renaming.put(symbol, instantiated(parsed.getFirst(), INTERFACE_INDEX));
+    long renameStart = statistics.renamingTime.start();
+    try {
+      Map<String, String> renaming = new LinkedHashMap<>();
+      for (String symbol : fmgr.extractFunctionNames(projected)) {
+        if (isExistential.test(symbol)) {
+          renaming.put(symbol, freshPrivateName(symbol));
+        } else {
+          Pair<String, OptionalInt> parsed = FormulaManagerView.parseName(symbol);
+          if (parsed.getSecond().isPresent()) {
+            renaming.put(symbol, instantiated(parsed.getFirst(), INTERFACE_INDEX));
+          }
         }
       }
+      if (renaming.keySet().stream().anyMatch(isExistential)) {
+        statistics.conditionsWithExistentials.increment();
+      }
+      return fmgr.renameFreeVariablesAndUFs(
+          projected, symbol -> renaming.getOrDefault(symbol, symbol));
+    } finally {
+      statistics.renamingTime.stop(renameStart);
     }
-    if (renaming.keySet().stream().anyMatch(isExistential)) {
-      statistics.conditionsWithExistentials.increment();
-    }
-    return fmgr.renameFreeVariablesAndUFs(
-        projected, symbol -> renaming.getOrDefault(symbol, symbol));
   }
 
   private String freshPrivateName(String pSymbol) {
@@ -857,9 +882,14 @@ public final class SymbolicBlockAnalysis implements AutoCloseable {
     if (quantifiers == null || !options.quantifiedCoverage()) {
       return pKnown;
     }
-    List<Formula> privateVariables =
-        existentialVariables(pKnown, PredicateOperatorUtil::isFreshPerUse);
-    return privateVariables.isEmpty() ? pKnown : quantifiers.exists(privateVariables, pKnown);
+    long start = statistics.quantifyingTime.start();
+    try {
+      List<Formula> privateVariables =
+          existentialVariables(pKnown, PredicateOperatorUtil::isFreshPerUse);
+      return privateVariables.isEmpty() ? pKnown : quantifiers.exists(privateVariables, pKnown);
+    } finally {
+      statistics.quantifyingTime.stop(start);
+    }
   }
 
   /**
