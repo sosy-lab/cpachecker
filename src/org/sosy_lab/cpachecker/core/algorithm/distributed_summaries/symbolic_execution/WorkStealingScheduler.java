@@ -393,7 +393,8 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
     private @Nullable Slot poll(int pThread) {
       Queue<Slot> forward = forwardQueues.get(pThread);
       Queue<Slot> backward = backwardQueues.get(pThread);
-      boolean takeForward = !forward.isEmpty() && (forwardCredit[pThread] > 0 || backward.isEmpty());
+      boolean takeForward =
+          !forward.isEmpty() && (forwardCredit[pThread] > 0 || backward.isEmpty());
       Slot slot = takeForward ? forward.poll() : backward.poll();
       if (slot != null) {
         // A backward block refills the credit, so the forward direction gets its share next.

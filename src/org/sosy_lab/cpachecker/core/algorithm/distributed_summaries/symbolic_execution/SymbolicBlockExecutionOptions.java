@@ -140,8 +140,7 @@ final class SymbolicBlockExecutionOptions {
               + " a third of all cases, while a violation condition practically never is, so"
               + " backward work multiplies where forward work converges. A higher value spends"
               + " more of the time limit on the direction that terminates. It cannot change a"
-              + " verdict, only when it is found."
-  )
+              + " verdict, only when it is found.")
   @IntegerOption(min = 1)
   private int forwardBlocksPerBackward = 1;
 
