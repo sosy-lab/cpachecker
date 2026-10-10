@@ -96,35 +96,35 @@ final class ThreadPerBlockScheduler implements SymbolicBlockScheduler {
                 messageFactory.createDssExceptionMessage(
                     OBSERVER_ID, new InterruptedException(reason)));
     shutdownNotifier.registerAndCheckImmediately(wakeUp);
-    try (ExecutorService executor =
+    ExecutorService executor =
         Executors.newThreadPerTaskExecutor(
-            Thread.ofPlatform().name("symbolic-block-", 0).daemon().factory())) {
-      try {
-        for (SymbolicBlockWorker worker : pWorkers) {
-          DssDefaultQueue queue =
-              queues.get(new CommunicationId(worker.getBlockId(), DssCommunicationEntity.BLOCK));
-          executor.execute(
-              new SymbolicBlockActor(
-                  worker,
-                  proofs,
-                  new DssSchedulerConnection(queue, broadcaster),
-                  analysisFactory,
-                  messageFactory,
-                  workerShutdown.getNotifier(),
-                  logger));
-        }
-        executor.execute(() -> broadcastProofOnceNoWorkIsLeft(workCounter, proofs, broadcaster));
-        Result result = awaitVerdict(verdicts);
-        if (result == Result.TRUE) {
-          proofs.proof().ifPresent(statistics::setProof);
-        }
-        return result;
-      } finally {
-        workerShutdown.requestShutdown("Symbolic block execution finished");
-        // Interrupts the actors that wait for a message and the proof detection.
-        executor.shutdownNow();
+            Thread.ofPlatform().name("symbolic-block-", 0).daemon().factory());
+    try {
+      for (SymbolicBlockWorker worker : pWorkers) {
+        DssDefaultQueue queue =
+            queues.get(new CommunicationId(worker.getBlockId(), DssCommunicationEntity.BLOCK));
+        executor.execute(
+            new SymbolicBlockActor(
+                worker,
+                proofs,
+                new DssSchedulerConnection(queue, broadcaster),
+                analysisFactory,
+                messageFactory,
+                workerShutdown.getNotifier(),
+                logger));
       }
+      executor.execute(() -> broadcastProofOnceNoWorkIsLeft(workCounter, proofs, broadcaster));
+      Result result = awaitVerdict(verdicts);
+      if (result == Result.TRUE) {
+        proofs.proof().ifPresent(statistics::setProof);
+      }
+      return result;
     } finally {
+      workerShutdown.requestShutdown("Symbolic block execution finished");
+      // Interrupts the actors that wait for a message and the proof detection, and does not wait
+      // for them: an actor inside a solver call that does not answer the interrupt would hold back
+      // a verdict that is already known. The actors are daemons.
+      executor.shutdownNow();
       shutdownNotifier.unregister(wakeUp);
     }
   }

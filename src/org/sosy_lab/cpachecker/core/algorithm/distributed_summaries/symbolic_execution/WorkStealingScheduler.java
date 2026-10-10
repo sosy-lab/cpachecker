@@ -89,24 +89,27 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
     ShutdownManager workerShutdown = ShutdownManager.createWithParent(shutdownNotifier);
     ShutdownRequestListener wakeUp = reason -> coordinator.fail(new InterruptedException(reason));
     shutdownNotifier.registerAndCheckImmediately(wakeUp);
-    try (ExecutorService executor =
+    ExecutorService executor =
         Executors.newThreadPerTaskExecutor(
-            Thread.ofPlatform().name("symbolic-block-thread-", 0).daemon().factory())) {
-      try {
-        for (int i = 0; i < threads; i++) {
-          final int thread = i;
-          executor.execute(() -> work(thread, coordinator, workerShutdown.getNotifier()));
-        }
-        Result result = coordinator.awaitVerdict();
-        if (result == Result.TRUE) {
-          coordinator.proofs.proof().ifPresent(statistics::setProof);
-        }
-        return result;
-      } finally {
-        // Stops the threads that are still analyzing a block once the verdict is known.
-        workerShutdown.requestShutdown("Symbolic block execution finished");
+            Thread.ofPlatform().name("symbolic-block-thread-", 0).daemon().factory());
+    try {
+      for (int i = 0; i < threads; i++) {
+        final int thread = i;
+        executor.execute(() -> work(thread, coordinator, workerShutdown.getNotifier()));
       }
+      Result result = coordinator.awaitVerdict();
+      if (result == Result.TRUE) {
+        coordinator.proofs.proof().ifPresent(statistics::setProof);
+      }
+      return result;
     } finally {
+      // Stops the threads that are still analyzing a block once the verdict is known, and does not
+      // wait for them. A thread inside a solver call that does not answer the interrupt would
+      // otherwise hold back a verdict that is already known, and the caller kills the JVM ten
+      // seconds after a shutdown request, so the run would end without a result and without
+      // statistics. The threads are daemons and stop at their next check of the notifier.
+      workerShutdown.requestShutdown("Symbolic block execution finished");
+      executor.shutdownNow();
       shutdownNotifier.unregister(wakeUp);
     }
   }
