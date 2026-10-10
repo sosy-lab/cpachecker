@@ -279,8 +279,12 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
     /** Hands out {@link Slot#queuedAt}, which keeps the order of equally distant blocks. */
     private long enqueues;
 
-    /** Per thread, whether it takes its next block from the forward queue if both have one. */
-    private final boolean[] forwardTurn;
+    /**
+     * Per thread, how many blocks it may still take from the forward queue before it has to take
+     * one from the backward queue, see {@link
+     * SymbolicBlockExecutionOptions#forwardBlocksPerBackward()}.
+     */
+    private final int[] forwardCredit;
 
     /** The number of blocks that are queued or analyzed, i.e., the work that is left. */
     private int active;
@@ -300,7 +304,7 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
         forwardQueues.add(queue(Comparator.comparingInt((Slot slot) -> slot.toTarget)));
         backwardQueues.add(queue(Comparator.comparingInt((Slot slot) -> slot.fromRoot)));
       }
-      forwardTurn = new boolean[threads];
+      forwardCredit = new int[threads];
       ImmutableMap.Builder<String, Slot> slotBuilder = ImmutableMap.builder();
       int next = 0;
       int seeds = 0;
@@ -382,15 +386,19 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
 
     /**
      * The next block in the queues of a thread. If both directions have work, the thread takes
-     * blocks from them in turns, so neither direction waits for the other.
+     * blocks from them in turns, so neither direction waits for the other; {@link
+     * SymbolicBlockExecutionOptions#forwardBlocksPerBackward()} shifts the turns towards the
+     * forward direction.
      */
     private @Nullable Slot poll(int pThread) {
       Queue<Slot> forward = forwardQueues.get(pThread);
       Queue<Slot> backward = backwardQueues.get(pThread);
-      boolean takeForward = !forward.isEmpty() && (forwardTurn[pThread] || backward.isEmpty());
+      boolean takeForward = !forward.isEmpty() && (forwardCredit[pThread] > 0 || backward.isEmpty());
       Slot slot = takeForward ? forward.poll() : backward.poll();
       if (slot != null) {
-        forwardTurn[pThread] = !takeForward;
+        // A backward block refills the credit, so the forward direction gets its share next.
+        forwardCredit[pThread] =
+            takeForward ? forwardCredit[pThread] - 1 : options.forwardBlocksPerBackward();
       }
       return slot;
     }

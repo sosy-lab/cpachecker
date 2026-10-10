@@ -315,17 +315,24 @@ public class SymbolicBlockExecution implements Algorithm, StatisticsProvider {
     }
     AtomicLong privateNames = new AtomicLong();
     SymbolicMemoryModel memory;
-    try (SymbolicBlockAnalysis collector =
-        new SymbolicBlockAnalysis(
-            configuration,
-            logger,
-            shutdownNotifier,
-            pCfa,
-            options,
-            statistics,
-            privateNames,
-            null)) {
-      memory = collector.collectMemory(pCfa);
+    try {
+      SymbolicBlockAnalysis collector =
+          new SymbolicBlockAnalysis(
+              configuration,
+              logger,
+              shutdownNotifier,
+              pCfa,
+              options,
+              statistics,
+              privateNames,
+              null);
+      try {
+        memory = collector.collectMemory(pCfa);
+      } finally {
+        // The collector holds the declarations of the whole program, and freeing its solver takes
+        // minutes on a large one. The analysis does not need it anymore and must not wait for it.
+        collector.closeInBackground();
+      }
     } catch (InvalidConfigurationException e) {
       throw new CPAException("Invalid configuration: " + e.getMessage(), e);
     }

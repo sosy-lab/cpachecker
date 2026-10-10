@@ -892,4 +892,25 @@ public final class SymbolicBlockAnalysis implements AutoCloseable {
       solver.close();
     }
   }
+
+  /**
+   * Stops listening for shutdown requests and frees the solver in a thread of its own. Freeing a
+   * solver context that holds the declarations of a large program takes minutes, which the caller
+   * would otherwise wait for before it can start anything else. A shutdown request would wait as
+   * well, because a request and the close take the same lock, so the listener is unregistered here,
+   * before the close starts. The analysis must not be used afterwards.
+   */
+  void closeInBackground() {
+    requests.unregister(forwardRequest);
+    Thread.ofPlatform()
+        .name("symbolic-block-close")
+        .daemon()
+        .start(
+            () -> {
+              synchronized (solverLock) {
+                closed = true;
+                solver.close();
+              }
+            });
+  }
 }

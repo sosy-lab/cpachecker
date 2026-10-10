@@ -133,6 +133,21 @@ final class SymbolicBlockExecutionOptions {
   @Option(
       secure = true,
       description =
+          "How many blocks with a pending postcondition a thread takes for every block with a"
+              + " pending violation condition, while both are there. The directions are otherwise"
+              + " equal, and with 1 a thread alternates between them. The forward direction is the"
+              + " cheaper one: a precondition that adds no state is recognised and dropped in about"
+              + " a third of all cases, while a violation condition practically never is, so"
+              + " backward work multiplies where forward work converges. A higher value spends"
+              + " more of the time limit on the direction that terminates. It cannot change a"
+              + " verdict, only when it is found."
+  )
+  @IntegerOption(min = 1)
+  private int forwardBlocksPerBackward = 1;
+
+  @Option(
+      secure = true,
+      description =
           "Whether a thread takes the block closest to the goal of its direction instead of the one"
               + " that waited longest: forward, the block with the fewest blocks between it and a"
               + " block with a target location; backward, the block with the fewest blocks between"
@@ -195,6 +210,10 @@ final class SymbolicBlockExecutionOptions {
 
   boolean alwaysPropagateViolationConditions() {
     return alwaysPropagateViolationConditions;
+  }
+
+  int forwardBlocksPerBackward() {
+    return forwardBlocksPerBackward;
   }
 
   boolean targetDirectedOrder() {
