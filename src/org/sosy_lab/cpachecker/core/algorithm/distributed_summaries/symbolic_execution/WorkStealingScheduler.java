@@ -16,11 +16,18 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.Queue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 import org.sosy_lab.common.ShutdownManager;
 import org.sosy_lab.common.ShutdownNotifier;
@@ -29,6 +36,7 @@ import org.sosy_lab.common.configuration.InvalidConfigurationException;
 import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.core.CPAcheckerResult.Result;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages.DssMessage;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockNode;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
 import org.sosy_lab.java_smt.api.SolverException;
 
@@ -54,6 +62,9 @@ import org.sosy_lab.java_smt.api.SolverException;
  * does, because a block sends nothing until it receives something. Initializing a block encodes it,
  * which is the most expensive step of a block that never runs, and a program with many blocks would
  * otherwise spend its whole time limit on blocks that no condition ever reaches.
+ *
+ * <p>With {@link SymbolicBlockExecutionOptions#targetDirectedOrder()}, the queues are ordered by
+ * the distance to the goal of their direction instead of by arrival, see {@link Distances}.
  *
  * <p>The program is safe once no block is queued or analyzed, because then no message is pending.
  */
@@ -159,15 +170,93 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
      */
     private final boolean seed;
 
+    /** Blocks between this one and the nearest block with a target, see {@link Distances}. */
+    private final int toTarget;
+
+    /** Blocks between the root and this one, see {@link Distances}. */
+    private final int fromRoot;
+
     private boolean initialized;
     private boolean queued;
     private boolean running;
     private int owner;
 
-    private Slot(SymbolicBlockWorker pWorker, int pOwner, boolean pSeed) {
+    /** Counts up with every enqueue, so that blocks of equal distance keep their arrival order. */
+    private long queuedAt;
+
+    private Slot(
+        SymbolicBlockWorker pWorker, int pOwner, boolean pSeed, int pToTarget, int pFromRoot) {
       worker = pWorker;
       owner = pOwner;
       seed = pSeed;
+      toTarget = pToTarget;
+      fromRoot = pFromRoot;
+    }
+  }
+
+  /**
+   * The shortest distances in the block graph that order the queues: for every block, how many
+   * blocks lie between it and the nearest block with a target location, and how many lie between
+   * the root and it. The block graph does not change while the analysis runs, so two breadth-first
+   * searches before it starts answer both for every block.
+   *
+   * <p>A block that a search does not reach keeps {@link Integer#MAX_VALUE} and is therefore taken
+   * last. Only blocks that can reach a target take part in the analysis, so every block has a
+   * distance to a target; a block without a distance from the root can only occur if the block
+   * graph lost connectivity.
+   */
+  private record Distances(
+      ImmutableMap<String, Integer> toTarget, ImmutableMap<String, Integer> fromRoot) {
+
+    private static Distances of(ImmutableList<SymbolicBlockWorker> pWorkers) {
+      Map<String, BlockNode> blocks = new HashMap<>();
+      for (SymbolicBlockWorker worker : pWorkers) {
+        blocks.put(worker.getBlockId(), worker.getBlockNode());
+      }
+      Map<String, Integer> toTarget = new HashMap<>();
+      Map<String, Integer> fromRoot = new HashMap<>();
+      Deque<String> waitlist = new ArrayDeque<>();
+      for (SymbolicBlockWorker worker : pWorkers) {
+        if (worker.containsTargetLocation()) {
+          toTarget.put(worker.getBlockId(), 0);
+          waitlist.addLast(worker.getBlockId());
+        }
+      }
+      search(waitlist, toTarget, blocks, BlockNode::getPredecessorIds);
+      for (SymbolicBlockWorker worker : pWorkers) {
+        if (worker.getBlockNode().isRoot()) {
+          fromRoot.put(worker.getBlockId(), 0);
+          waitlist.addLast(worker.getBlockId());
+        }
+      }
+      search(waitlist, fromRoot, blocks, BlockNode::getSuccessorIds);
+      return new Distances(ImmutableMap.copyOf(toTarget), ImmutableMap.copyOf(fromRoot));
+    }
+
+    private static void search(
+        Deque<String> pWaitlist,
+        Map<String, Integer> pDistances,
+        Map<String, BlockNode> pBlocks,
+        Function<BlockNode, ImmutableSet<String>> pNeighbors) {
+      while (!pWaitlist.isEmpty()) {
+        String current = pWaitlist.pollFirst();
+        int next = pDistances.get(current) + 1;
+        for (String neighbor : pNeighbors.apply(pBlocks.get(current))) {
+          // a block that cannot reach a target has no worker and takes no part
+          if (pBlocks.containsKey(neighbor) && !pDistances.containsKey(neighbor)) {
+            pDistances.put(neighbor, next);
+            pWaitlist.addLast(neighbor);
+          }
+        }
+      }
+    }
+
+    private int toTargetOf(String pBlockId) {
+      return toTarget.getOrDefault(pBlockId, Integer.MAX_VALUE);
+    }
+
+    private int fromRootOf(String pBlockId) {
+      return fromRoot.getOrDefault(pBlockId, Integer.MAX_VALUE);
     }
   }
 
@@ -182,10 +271,13 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
     private final ImmutableMap<String, Slot> slots;
 
     /** Per thread, the blocks with a pending postcondition. */
-    private final List<ArrayDeque<Slot>> forwardQueues;
+    private final List<Queue<Slot>> forwardQueues;
 
     /** Per thread, the other blocks with pending work: violation conditions or initialization. */
-    private final List<ArrayDeque<Slot>> backwardQueues;
+    private final List<Queue<Slot>> backwardQueues;
+
+    /** Hands out {@link Slot#queuedAt}, which keeps the order of equally distant blocks. */
+    private long enqueues;
 
     /** Per thread, whether it takes its next block from the forward queue if both have one. */
     private final boolean[] forwardTurn;
@@ -197,11 +289,16 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
     private @Nullable Exception failure;
 
     private Coordinator(ImmutableList<SymbolicBlockWorker> pWorkers) {
+      // Forward, the goal is a block with a target location; backward, it is the root.
+      Distances distances =
+          options.targetDirectedOrder()
+              ? Distances.of(pWorkers)
+              : new Distances(ImmutableMap.of(), ImmutableMap.of());
       forwardQueues = new ArrayList<>(threads);
       backwardQueues = new ArrayList<>(threads);
       for (int i = 0; i < threads; i++) {
-        forwardQueues.add(new ArrayDeque<>());
-        backwardQueues.add(new ArrayDeque<>());
+        forwardQueues.add(queue(Comparator.comparingInt((Slot slot) -> slot.toTarget)));
+        backwardQueues.add(queue(Comparator.comparingInt((Slot slot) -> slot.fromRoot)));
       }
       forwardTurn = new boolean[threads];
       ImmutableMap.Builder<String, Slot> slotBuilder = ImmutableMap.builder();
@@ -211,12 +308,18 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
       for (SymbolicBlockWorker worker : pWorkers) {
         // The owners are spread evenly, so that the blocks a condition reaches later are spread
         // as well, and the thread that initializes a block is usually the one that analyzes it.
-        Slot slot = new Slot(worker, next, !lazy || worker.sendsInitialConditions());
+        Slot slot =
+            new Slot(
+                worker,
+                next,
+                !lazy || worker.sendsInitialConditions(),
+                distances.toTargetOf(worker.getBlockId()),
+                distances.fromRootOf(worker.getBlockId()));
         next = (next + 1) % threads;
         slotBuilder.put(worker.getBlockId(), slot);
         if (slot.seed) {
           slot.queued = true;
-          backwardQueues.get(slot.owner).addLast(slot);
+          add(backwardQueues.get(slot.owner), slot);
           seeds++;
         }
       }
@@ -261,14 +364,31 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
     }
 
     /**
+     * A queue of blocks with pending work: in arrival order, or, with {@link
+     * SymbolicBlockExecutionOptions#targetDirectedOrder()}, closest to the goal of the direction
+     * first, with the arrival order between equally distant blocks.
+     */
+    private Queue<Slot> queue(Comparator<Slot> pDistance) {
+      return options.targetDirectedOrder()
+          ? new PriorityQueue<>(pDistance.thenComparingLong(slot -> slot.queuedAt))
+          : new ArrayDeque<>();
+    }
+
+    /** Appends a block to a queue, or inserts it by distance. */
+    private void add(Queue<Slot> pQueue, Slot pSlot) {
+      pSlot.queuedAt = enqueues++;
+      pQueue.add(pSlot);
+    }
+
+    /**
      * The next block in the queues of a thread. If both directions have work, the thread takes
      * blocks from them in turns, so neither direction waits for the other.
      */
     private @Nullable Slot poll(int pThread) {
-      ArrayDeque<Slot> forward = forwardQueues.get(pThread);
-      ArrayDeque<Slot> backward = backwardQueues.get(pThread);
+      Queue<Slot> forward = forwardQueues.get(pThread);
+      Queue<Slot> backward = backwardQueues.get(pThread);
       boolean takeForward = !forward.isEmpty() && (forwardTurn[pThread] || backward.isEmpty());
-      Slot slot = takeForward ? forward.pollFirst() : backward.pollFirst();
+      Slot slot = takeForward ? forward.poll() : backward.poll();
       if (slot != null) {
         forwardTurn[pThread] = !takeForward;
       }
@@ -343,14 +463,14 @@ final class WorkStealingScheduler implements SymbolicBlockScheduler {
             && pMessage.getType() == DssMessage.DssMessageType.POST_CONDITION
             && backwardQueues.get(slot.owner).remove(slot)) {
           // the block now has forward work
-          forwardQueues.get(slot.owner).addLast(slot);
+          add(forwardQueues.get(slot.owner), slot);
         }
       }
     }
 
     private void enqueue(Slot pSlot) {
       pSlot.queued = true;
-      (hasPostcondition(pSlot) ? forwardQueues : backwardQueues).get(pSlot.owner).addLast(pSlot);
+      add((hasPostcondition(pSlot) ? forwardQueues : backwardQueues).get(pSlot.owner), pSlot);
     }
 
     private boolean hasPostcondition(Slot pSlot) {

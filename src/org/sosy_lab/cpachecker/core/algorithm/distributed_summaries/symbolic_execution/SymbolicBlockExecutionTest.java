@@ -211,6 +211,40 @@ public class SymbolicBlockExecutionTest {
     assertThat(forward.log()).contains("the forward exploration is exhausted");
   }
 
+  /**
+   * Target-directed order changes which block a thread takes next, not which conditions it
+   * analyses, so the verdicts and the proofs have to stay the same.
+   */
+  @Test
+  public void targetDirectedOrderKeepsVerdictsAndProofs() throws Exception {
+    Configuration directed =
+        Configuration.builder()
+            .copyFrom(configuration(2))
+            .setOption("symbolicBlockExecution.lazyInitialization", "true")
+            .setOption("symbolicBlockExecution.targetDirectedOrder", "true")
+            .build();
+    IntegrationTestRunner.run(directed, PROGRAMS + "count_safe.c").assertIsSafe();
+    IntegrationTestRunner.run(directed, PROGRAMS + "count_unsafe.c").assertIsUnsafe();
+    IntegrationTestResult backward = runProgram(BACKWARD_PROOF, 2, directed);
+    backward.assertIsSafe();
+    assertThat(backward.log()).contains("the backward exploration is exhausted");
+    IntegrationTestResult forward = runProgram(FORWARD_PROOF, 2, directed);
+    forward.assertIsSafe();
+    assertThat(forward.log()).contains("the forward exploration is exhausted");
+  }
+
+  /** Target-directed order without lazy initialization, i.e. with every block queued at once. */
+  @Test
+  public void targetDirectedOrderWorksWithEagerInitialization() throws Exception {
+    Configuration directed =
+        Configuration.builder()
+            .copyFrom(configuration(2))
+            .setOption("symbolicBlockExecution.targetDirectedOrder", "true")
+            .build();
+    IntegrationTestRunner.run(directed, PROGRAMS + "count_safe.c").assertIsSafe();
+    IntegrationTestRunner.run(directed, PROGRAMS + "count_unsafe.c").assertIsUnsafe();
+  }
+
   @Test
   public void exhaustedForwardExplorationProvesSafety() throws Exception {
     for (int threads : new int[] {0, 2}) {

@@ -133,6 +133,21 @@ final class SymbolicBlockExecutionOptions {
   @Option(
       secure = true,
       description =
+          "Whether a thread takes the block closest to the goal of its direction instead of the one"
+              + " that waited longest: forward, the block with the fewest blocks between it and a"
+              + " block with a target location; backward, the block with the fewest blocks between"
+              + " it and the root. Both distances are shortest paths in the block graph, which is"
+              + " static, so one search computes them before the analysis starts. A violation needs"
+              + " the two directions to meet, and with queues in arrival order they advance on all"
+              + " fronts at once, so on a program with many blocks neither reaches the other within"
+              + " the time limit. The order does not change any verdict, because every condition is"
+              + " still analysed eventually, but it does change which conditions a block already"
+              + " knows when the next one arrives, and therefore how often coverage succeeds.")
+  private boolean targetDirectedOrder = false;
+
+  @Option(
+      secure = true,
+      description =
           "Prove the program safe as soon as no postcondition is queued or processed, i.e., once"
               + " the forward exploration is exhausted. Every reachable state was then checked"
               + " against the target locations of its block.")
@@ -180,6 +195,10 @@ final class SymbolicBlockExecutionOptions {
 
   boolean alwaysPropagateViolationConditions() {
     return alwaysPropagateViolationConditions;
+  }
+
+  boolean targetDirectedOrder() {
+    return targetDirectedOrder;
   }
 
   boolean lazyInitialization() {

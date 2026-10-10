@@ -229,10 +229,19 @@ public final class SymbolicBlockWorker {
    * states it describes.
    */
   boolean sendsInitialConditions() {
-    return blockNode.isRoot()
-        || FluentIterable.from(blockNode.getEdges())
-            .transform(CFAEdge::getSuccessor)
-            .anyMatch(targets::contains);
+    return blockNode.isRoot() || containsTargetLocation();
+  }
+
+  /** Whether a target location lies behind one of the edges of the block. */
+  boolean containsTargetLocation() {
+    return FluentIterable.from(blockNode.getEdges())
+        .transform(CFAEdge::getSuccessor)
+        .anyMatch(targets::contains);
+  }
+
+  /** The block of this worker, which the scheduler reads to find its place in the block graph. */
+  BlockNode getBlockNode() {
+    return blockNode;
   }
 
   /**

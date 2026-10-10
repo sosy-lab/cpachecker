@@ -13,31 +13,39 @@ SPDX-License-Identifier: Apache-2.0
 <!DOCTYPE benchmark PUBLIC "+//IDN sosy-lab.org//DTD BenchExec benchmark 1.0//EN" "http://www.sosy-lab.org/benchexec/benchmark-1.0.dtd">
 
 <!--
-  Lazy block initialization against the eager initialization of today.
+  Three steps of the scheduler, each adding to the one before.
 
-  Every block has to be initialized before it can analyse a condition, and initializing a block
-  encodes it, which is by far its most expensive step. Today all blocks are queued at the start, so
-  a task with many blocks spends its budget encoding blocks that no condition ever reaches. The run
-  of 2026-10-09 shows how far this goes: of the tasks that were solved with at least 150 blocks,
-  the largest has 342261 blocks and encoded 342165 of them, and a task with 70977 blocks encoded
-  69847. Alarm recall falls from 90.6% on tasks with at most 20 blocks to 0% above 10000.
+  All three carry the same fix: the scheduler no longer waits for worker threads that are still
+  inside a solver call. It used to close its executor, which waits for every thread, so a verdict
+  that was already known never reached the caller while one thread was busy; CPAchecker then killed
+  the JVM ten seconds after the time limit, without a result and without statistics. Of the 3017
+  timeouts of 2026-10-09, not one printed statistics.
 
-  A block sends nothing before it receives something, so only the root block and the blocks that
-  contain a target location have anything to do at the start; every other block can wait for its
-  first condition. The cost is that the blocks are no longer encoded in parallel while the first
-  conditions travel, which only pays off while the blocks are few.
+  A  the behaviour of today otherwise: every block is queued, and therefore encoded, at the start.
+  D  a block is encoded only once a condition reaches it. Of the solved tasks with at least 150
+     blocks on 2026-10-09, the largest encoded 342165 of its 342261 blocks; locally, a task with
+     70977 blocks needs 19 of them for the same proof with the same reason. Eager initialization
+     also delays the start: on email_spec27_productSimulator it initialized 908 blocks in 210 s
+     without ever reaching the root block, so the forward direction received no precondition at
+     all, while the lazy run received 435.
+  E  additionally, a thread takes the block closest to the goal of its direction instead of the one
+     that waited longest: forward, the fewest blocks from a block with a target location; backward,
+     the fewest blocks from the root. A violation needs the two directions to meet.
 
-  Both arms run the full task set, because the hypothesis is about the groups with many blocks:
-  DeviceDriversLinux64 and Intel-TDX-Module, which arms B and C of the previous run left out.
+  The task set is the one of 2026-10-07. Wall-clock limit 300 s: in that run the solved tasks had a
+  median wall time of 4.5 s and a 90th percentile of 63 s, and only 36 of 1129 needed more than
+  450 s, so 300 s keeps roughly 96% of the signal for a third of the machine time. CPAchecker stops
+  itself at 270 s so that it prints its statistics instead of being killed without them; that costs
+  the few tasks that would have been solved in the last 30 s. The CPU limit is deliberately slack
+  so that the wall-clock limit binds.
 
-  Same limits as that run, so arm A is also comparable to its arm A: wall-clock 300 s with a slack
-  CPU limit so that the wall-clock limit binds. Re-run the winner at 900 s before concluding
-  anything about absolute effectiveness.
+  Compare the arms against each other, not against 2026-10-09: that run had none of these changes.
+  Re-run the winner at 900 s before drawing a conclusion about absolute effectiveness.
 -->
 <benchmark tool="cpachecker" walltimelimit="300 s" timelimit="2600 s" memlimit="15 GB" cpuCores="4">
 <require cpuModel="Intel Xeon E3-1230 v5 @ 3.40 GHz"/>
 
-  <!-- Today's behaviour: every block is queued, and therefore encoded, at the start. -->
+  <!-- Reference: every block is queued, and therefore encoded, at the start. -->
   <rundefinition name="A-eager-initialization">
     <option name="--heap">13000M</option>
     <option name="--dss-symbolic-block-execution"/>
@@ -45,6 +53,7 @@ SPDX-License-Identifier: Apache-2.0
     <option name="--disable-java-assertions"/>
     <option name="--no-output-files"/>
     <option name="--stats"/>
+    <option name="--option">limits.time.wall=270s</option>
 
     <tasks name="ReachSafety-ProductLines">
       <includesfile>../programs/benchmarks/ProductLines.set</includesfile>
@@ -87,6 +96,50 @@ SPDX-License-Identifier: Apache-2.0
     <option name="--disable-java-assertions"/>
     <option name="--no-output-files"/>
     <option name="--stats"/>
+    <option name="--option">limits.time.wall=270s</option>
+
+    <tasks name="ReachSafety-ProductLines">
+      <includesfile>../programs/benchmarks/ProductLines.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-AWS-C-Common-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-AWS-C-Common.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-DeviceDriversLinux64-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64.set</includesfile>
+      <excludesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64Large.set</excludesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-DeviceDriversLinux64Large-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64Large.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-Other-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-coreutils.set</includesfile>
+      <includesfile>../programs/benchmarks/SoftwareSystems-BusyBox.set</includesfile>
+      <includesfile>../programs/benchmarks/SoftwareSystems-OpenBSD.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-uthash-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-uthash.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="SoftwareSystems-Intel-TDX-Module-ReachSafety">
+      <includesfile>../programs/benchmarks/SoftwareSystems-Intel-TDX-Module.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+  </rundefinition>
+
+  <!-- Lazy initialization, and each direction takes the block closest to its goal. -->
+  <rundefinition name="E-target-directed">
+    <option name="--heap">13000M</option>
+    <option name="--dss-symbolic-block-execution-target-directed"/>
+    <option name="--benchmark"/>
+    <option name="--disable-java-assertions"/>
+    <option name="--no-output-files"/>
+    <option name="--stats"/>
+    <option name="--option">limits.time.wall=270s</option>
 
     <tasks name="ReachSafety-ProductLines">
       <includesfile>../programs/benchmarks/ProductLines.set</includesfile>
