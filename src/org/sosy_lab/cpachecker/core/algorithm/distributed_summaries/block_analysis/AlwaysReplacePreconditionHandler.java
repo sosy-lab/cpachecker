@@ -38,6 +38,12 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
 
   private final DssBlockAnalysis analysis;
 
+  /** Own postconditions not yet received back; only counted if the block is its own successor. */
+  private int ownInFlight = 0;
+
+  /** How many of them were computed from an own precondition that has been reset since. */
+  private int staleOwnInFlight = 0;
+
   AlwaysReplacePreconditionHandler(DssBlockAnalysis pAnalysis) throws InterruptedException {
     analysis = pAnalysis;
     if (analysis.getBlock().isRoot()) {
@@ -57,6 +63,13 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
   @Override
   public DssMessageProcessing store(DssPostConditionMessage pReceived)
       throws InterruptedException, SolverException, CPAException {
+    if (isOwnLoop() && pReceived.getSenderId().equals(analysis.getBlock().getId())) {
+      ownInFlight--;
+      if (staleOwnInFlight > 0) {
+        staleOwnInFlight--;
+        return DssMessageProcessing.stop();
+      }
+    }
     if (pReceived.indicatesUnreachableBlockEnd()) {
       String sender = pReceived.getSenderId();
       // Re-analysing on an update that changes nothing republishes the very same message. Around a
@@ -67,6 +80,7 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
       if (alreadyRecorded) {
         return DssMessageProcessing.stop();
       }
+      resetOwnLoopPrecondition(sender);
       if (preconditions.isEmpty(sender) && !preconditions.isUnreachable()) {
         return DssMessageProcessing.stop();
       }
@@ -106,10 +120,38 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
         // All states are equal, no need to proceed
         return DssMessageProcessing.stop();
       }
+      resetOwnLoopPrecondition(pReceived.getSenderId());
       return DssMessageProcessing.proceed();
     } finally {
       stats.getStorePreconditionStatesTimer().stop();
       stats.getStorePreconditionStatesCounter().add(received.size());
+    }
+  }
+
+  /**
+   * The own precondition of a loop block was computed from the preconditions of its other
+   * predecessors. If one of these changes, it may contain states that are no longer reachable,
+   * and the own postconditions derived from it would keep them alive forever. Reset it to
+   * unreachable until the block has summarized itself again, and drop the own postconditions that
+   * are still in flight.
+   */
+  private void resetOwnLoopPrecondition(String pSender) {
+    String self = analysis.getBlock().getId();
+    if (isOwnLoop() && !pSender.equals(self)) {
+      preconditions.clearKey(self);
+      preconditions.markUnreachable(self);
+      staleOwnInFlight = ownInFlight;
+    }
+  }
+
+  boolean isOwnLoop() {
+    return analysis.getBlock().getPredecessorIds().contains(analysis.getBlock().getId());
+  }
+
+  /** Records that the block publishes a postcondition, which it receives itself if it loops. */
+  void ownPostconditionPublished() {
+    if (isOwnLoop()) {
+      ownInFlight++;
     }
   }
 

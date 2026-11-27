@@ -42,6 +42,8 @@ public class DistributedSummarySynthesisTest {
       "test/programs/simple/block_analysis/loop_violation_before_summary_safe.c";
   private static final String PROGRAM_SPECULATION_REACHES_ROOT =
       "test/programs/simple/block_analysis/speculation_reaches_root_unsafe.c";
+  private static final String PROGRAM_UNREACHABLE_LOOP =
+      "test/programs/simple/block_analysis/unreachable_loop_violation_condition_safe.c";
   private static final String BLOCKS_JSON_PATH = "output/block_analysis/blocks.json";
 
   @Rule public TemporaryFolder tempFolder = new TemporaryFolder();
@@ -123,5 +125,14 @@ public class DistributedSummarySynthesisTest {
   public void speculationPropagatesViolationToRoot() throws Exception {
     IntegrationTestRunner.run(dssConfiguration(), PROGRAM_SPECULATION_REACHES_ROOT)
         .assertIsUnsafe();
+  }
+
+  /**
+   * A loop block whose entry turns out to be unreachable must not explore the violation conditions
+   * it sends to itself. Otherwise it extends them by one more iteration forever.
+   */
+  @Test
+  public void unreachableLoopStopsExtendingViolationCondition() throws Exception {
+    IntegrationTestRunner.run(dssConfiguration(), PROGRAM_UNREACHABLE_LOOP).assertIsSafe();
   }
 }

@@ -69,11 +69,23 @@ final class AlwaysReplaceExplorationEngine implements DssExplorationEngine {
   @Override
   public AnalysisResult explore(boolean pViolationConditionsChanged)
       throws CPAException, InterruptedException {
+    AnalysisResult result = exploreAll(pViolationConditionsChanged);
+    if (!result.summaries().isEmpty() || result.blockEndUnreachable()) {
+      preconditionHandler.ownPostconditionPublished();
+    }
+    return result;
+  }
+
+  private AnalysisResult exploreAll(boolean pViolationConditionsChanged)
+      throws CPAException, InterruptedException {
     BlockToProgramLocationMap preconditions = preconditionHandler.getPreconditions();
-    if (!pViolationConditionsChanged && preconditions.isUnreachable()) {
+    if ((!pViolationConditionsChanged || preconditionHandler.isOwnLoop())
+        && preconditions.isUnreachable()) {
       // every predecessor reported an unreachable block end, so this block cannot be entered.
       // A new violation condition still explores the block, so that the successor asking about it
-      // learns about violations reachable from the unconstrained start state.
+      // learns about violations reachable from the unconstrained start state. Not so for a loop:
+      // it would send its own violation condition back to itself, extended by one more iteration,
+      // forever.
       return AnalysisResult.unreachableBlockEnd();
     }
     ImmutableList<StateAndPrecision> received =
