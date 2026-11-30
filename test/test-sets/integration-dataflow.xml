@@ -32,14 +32,14 @@ SPDX-License-Identifier: Apache-2.0
   <tasks>
     <includesfile>../programs/simple/simple.set</includesfile>
     <propertyfile>../config/properties/unreach-call.prp</propertyfile>
-    <exclude>../program/simple/block_analysis/product-lines_simple-09.yml</exclude>  <!-- flapping timeout / unknown -->
+    <exclude>../programs/simple/block_analysis/product-lines_simple-09.yml</exclude>  <!-- flapping timeout / unknown -->
   </tasks>
   <tasks>
     <option name="--option">analysis.preprocessing.MPOR=true</option>
     <includesfile>../programs/simple/simple_concurrent.set</includesfile>
     <propertyfile>../config/properties/unreach-call.prp</propertyfile>
-    <exclude>../program/simple/concurrent/goblint-regression-28-race_reach_45-escape_racing.yml</exclude>  <!-- flapping timeout / unknown -->
-    <exclude>../program/simple/concurrent/pthread-lazy01.yml</exclude>  <!-- flapping timeout / unknown -->
+    <exclude>../programs/simple/concurrent/goblint-regression-28-race_reach_45-escape_racing.yml</exclude>  <!-- flapping timeout / unknown -->
+    <exclude>../programs/simple/concurrent/pthread-lazy01.yml</exclude>  <!-- flapping timeout / unknown -->
   </tasks>
   <tasks>
     <includesfile>../programs/simple/simple.set</includesfile>

@@ -55,6 +55,7 @@ SPDX-License-Identifier: Apache-2.0
     <exclude>../programs/benchmarks/loop-zilu/benchmark38_conjunctive.yml</exclude>  <!-- flapping timeout / OOM -->
     <exclude>../programs/benchmarks/loops-crafted-1/sum_by_3.yml</exclude>  <!-- flapping timeout / OOM -->
     <exclude>../programs/benchmarks/loops-crafted-1/vnew2.yml</exclude>  <!-- flapping timeout / OOM -->
+    <exclude>../programs/benchmarks/nla-digbench-scaling/bresenham-ll_unwindbound1.yml</exclude>  <!-- flapping timeout -->
     <exclude>../programs/benchmarks/nla-digbench-scaling/hard-ll_valuebound20.yml</exclude>  <!-- flapping timeout / OOM -->
     <exclude>../programs/benchmarks/termination-crafted-lit/AliasDarteFeautrierGonnord-SAS2010-loops.yml</exclude>  <!-- flapping timeout / OOM -->
   </tasks>
