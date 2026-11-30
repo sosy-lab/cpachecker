@@ -7,9 +7,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 
-#include <stdbool.h> // Enable bools for testing
-#include <assert.h>
-#include <stdio.h> // For size_t
+// Definitions from <stdbool.h> and <stddef.h> (LP64), such that no preprocessor is needed
+typedef _Bool bool;
+enum { false = 0, true = 1 };
+typedef unsigned long size_t;
+
+extern void abort(void);
+
+void reach_error(void) {}
+void __VERIFIER_error(void) {}
+
+void __VERIFIER_assert(int cond) {
+  if (!cond) {
+    // Calls the error functions of both unreach-call variants (SV-COMP and CPAchecker tests).
+    ERROR: { reach_error(); __VERIFIER_error(); abort(); }
+  }
+}
 
 
 // This file should be kept up to date with the SV-COMPs defined __VERIFIER_nondet_X() API!
@@ -68,212 +81,212 @@ int main() {
   // Notes: bools are just defined as 0 (false) and 1 (true). 
   // Hence every calculation is just performed as if there is these numbers.
   // Casting to bool (bool == _Bool) however work the following: 0 becomes false, all non 0 become true.
-  assert(false + 1 == true);
-  assert((bool) (true + 1) == true);
-  assert(true != false);
-  assert(false + false == false);
-  assert(true + false == true);
-  assert((bool) (true + true) == true);
-  assert(true < 2);
-  assert(true < 2);
-  assert(false > -1);
-  assert(false > -1);
-  assert((bool) 2 < 2);
-  assert((bool) 2 > -1);
-  assert((bool) -1 < 2);
-  assert((bool) -1 > -1);
+  __VERIFIER_assert(false + 1 == true);
+  __VERIFIER_assert((bool) (true + 1) == true);
+  __VERIFIER_assert(true != false);
+  __VERIFIER_assert(false + false == false);
+  __VERIFIER_assert(true + false == true);
+  __VERIFIER_assert((bool) (true + true) == true);
+  __VERIFIER_assert(true < 2);
+  __VERIFIER_assert(true < 2);
+  __VERIFIER_assert(false > -1);
+  __VERIFIER_assert(false > -1);
+  __VERIFIER_assert((bool) 2 < 2);
+  __VERIFIER_assert((bool) 2 > -1);
+  __VERIFIER_assert((bool) -1 < 2);
+  __VERIFIER_assert((bool) -1 > -1);
 
   bool nondet_bool = __VERIFIER_nondet_bool();
-  assert(nondet_bool == true || nondet_bool == false); // Your analysis is unsound if this fails
-  assert(nondet_bool != 2); // Your analysis is unsound if this fails
-  assert(nondet_bool != 127); // Your analysis is unsound if this fails
-  assert(nondet_bool != 32767); // Your analysis is unsound if this fails
-  assert(nondet_bool != 65535); // Your analysis is unsound if this fails
-  assert(nondet_bool != 2147483647); // Your analysis is unsound if this fails
-  assert(nondet_bool < 2); // Your analysis is unsound if this fails
-  assert(nondet_bool != -1); // Your analysis is unsound if this fails
-  assert(nondet_bool != -2147483648); // Your analysis is unsound if this fails
-  assert(nondet_bool > -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_bool == true || nondet_bool == false); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_bool != 2); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_bool != 127); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_bool != 32767); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_bool != 65535); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_bool != 2147483647); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_bool < 2); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_bool != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_bool != -2147483648); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_bool > -1); // Your analysis is unsound if this fails
 
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert((bool) (__VERIFIER_nondet_bool() + 1) == true); // Either (bool) 1 == true or (bool) 2 == true
-  assert(__VERIFIER_nondet_bool() != 2); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_bool() != 127); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_bool() != 32767); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_bool() != 65535); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_bool() != 2147483647); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_bool() < 2); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_bool() != -1); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_bool() != -2147483648); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_bool() > -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert((bool) (__VERIFIER_nondet_bool() + 1) == true); // Either (bool) 1 == true or (bool) 2 == true
+  __VERIFIER_assert(__VERIFIER_nondet_bool() != 2); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_bool() != 127); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_bool() != 32767); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_bool() != 65535); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_bool() != 2147483647); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_bool() < 2); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_bool() != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_bool() != -2147483648); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_bool() > -1); // Your analysis is unsound if this fails
 
 
   // Chars
   // Establish min and max of type char, as well as correct casting for it
-  assert((char) -129 == 127);
-  assert((char) 128 == -128);
+  __VERIFIER_assert((char) -129 == 127);
+  __VERIFIER_assert((char) 128 == -128);
 
   char nondet_char = __VERIFIER_nondet_char();
-  assert(nondet_char != 128); // Your analysis is unsound if this fails
-  assert(nondet_char != -129); // Your analysis is unsound if this fails
-  assert(nondet_char < 128); // Your analysis is unsound if this fails
-  assert(nondet_char > -129); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_char != 128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_char != -129); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_char < 128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_char > -129); // Your analysis is unsound if this fails
 
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_char() != 128); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_char() != -129); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_char() < 128); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_char() > -129); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_char() != 128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_char() != -129); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_char() < 128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_char() > -129); // Your analysis is unsound if this fails
 
   // Establish the max and min of unsigned chars and their casting
-  assert(((unsigned char) (255 + 1)) == 0);
-  assert(((unsigned char) (0 - 1)) == 255);
+  __VERIFIER_assert(((unsigned char) (255 + 1)) == 0);
+  __VERIFIER_assert(((unsigned char) (0 - 1)) == 255);
 
   unsigned char nondet_uchar = __VERIFIER_nondet_uchar();
-  assert(nondet_uchar != 256); // Your analysis is unsound if this fails
-  assert(nondet_uchar != -1); // Your analysis is unsound if this fails
-  assert(nondet_uchar < 256); // Your analysis is unsound if this fails
-  assert(nondet_uchar > -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_uchar != 256); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_uchar != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_uchar < 256); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_uchar > -1); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_uchar() != 256); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_uchar() != -1); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_uchar() < 256); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_uchar() > -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_uchar() != 256); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_uchar() != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_uchar() < 256); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_uchar() > -1); // Your analysis is unsound if this fails
 
   u8 nondet_u8 = __VERIFIER_nondet_u8();
-  assert(nondet_u8 != 256); // Your analysis is unsound if this fails
-  assert(nondet_u8 != -1); // Your analysis is unsound if this fails
-  assert(nondet_u8 < 256); // Your analysis is unsound if this fails
-  assert(nondet_u8 > -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u8 != 256); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u8 != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u8 < 256); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u8 > -1); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_u8() != 256); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_u8() != -1); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_u8() < 256); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_u8() > -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u8() != 256); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u8() != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u8() < 256); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u8() > -1); // Your analysis is unsound if this fails
 
 
   // Shorts
   // Establish min and max of type short, as well as correct casting for it
-  assert((short) -32769 == 32767);
-  assert((short) 32768 == -32768);
+  __VERIFIER_assert((short) -32769 == 32767);
+  __VERIFIER_assert((short) 32768 == -32768);
 
   short nondet_short = __VERIFIER_nondet_short();
-  assert(nondet_short != 32768); // Your analysis is unsound if this fails
-  assert(nondet_short != -32769); // Your analysis is unsound if this fails
-  assert(nondet_short < 32768); // Your analysis is unsound if this fails
-  assert(nondet_short > -32769); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_short != 32768); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_short != -32769); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_short < 32768); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_short > -32769); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_short() != 32768); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_short() != -32769); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_short() < 32768); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_short() > -32769); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_short() != 32768); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_short() != -32769); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_short() < 32768); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_short() > -32769); // Your analysis is unsound if this fails
 
   // Establish min and max of unsigned short, as well as correct casting for it
-  assert(((unsigned short) (65535 + 1)) == 0);
-  assert(((unsigned short) (0 - 1)) == 65535);
+  __VERIFIER_assert(((unsigned short) (65535 + 1)) == 0);
+  __VERIFIER_assert(((unsigned short) (0 - 1)) == 65535);
 
   unsigned short nondet_ushort = __VERIFIER_nondet_ushort();
-  assert(nondet_ushort != 65536); // Your analysis is unsound if this fails
-  assert(nondet_ushort != -1); // Your analysis is unsound if this fails
-  assert(nondet_ushort < 65536); // Your analysis is unsound if this fails
-  assert(nondet_ushort > -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_ushort != 65536); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_ushort != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_ushort < 65536); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_ushort > -1); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_ushort() != 65536); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_ushort() != -1); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_ushort() < 65536); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_ushort() > -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_ushort() != 65536); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_ushort() != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_ushort() < 65536); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_ushort() > -1); // Your analysis is unsound if this fails
 
   size_t nondet_size_t = __VERIFIER_nondet_size_t();
-  assert(nondet_size_t != 65536); // Your analysis is unsound if this fails
-  assert(nondet_size_t != -1); // Your analysis is unsound if this fails
-  assert(nondet_size_t < 65536); // Your analysis is unsound if this fails
-  assert(nondet_size_t > -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_size_t != 65536); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_size_t != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_size_t < 65536); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_size_t > -1); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_size_t() != 65536); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_size_t() != -1); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_size_t() < 65536); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_size_t() > -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_size_t() != 65536); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_size_t() != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_size_t() < 65536); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_size_t() > -1); // Your analysis is unsound if this fails
 
   u16 nondet_u16 = __VERIFIER_nondet_u16();
-  assert(nondet_u16 != 65536); // Your analysis is unsound if this fails
-  assert(nondet_u16 != -1); // Your analysis is unsound if this fails
-  assert(nondet_u16 < 65536); // Your analysis is unsound if this fails
-  assert(nondet_u16 > -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u16 != 65536); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u16 != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u16 < 65536); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u16 > -1); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_u16() != 65536); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_u16() != -1); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_u16() < 65536); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_u16() > -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u16() != 65536); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u16() != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u16() < 65536); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u16() > -1); // Your analysis is unsound if this fails
 
 
   // Integers
   // Establish min and max of type int, as well as correct casting for it
-  assert((int) (-2147483649ll) != 2147483648ll);
-  assert((int) (2147483648ll) != -2147483649ll);
+  __VERIFIER_assert((int) (-2147483649ll) != 2147483648ll);
+  __VERIFIER_assert((int) (2147483648ll) != -2147483649ll);
 
   int nondet_int = __VERIFIER_nondet_int();
-  assert(nondet_int != 2147483648ll); // Your analysis is unsound if this fails
-  assert(nondet_int != -2147483649ll); // Your analysis is unsound if this fails
-  assert(nondet_int < 2147483648ll); // Your analysis is unsound if this fails
-  assert(nondet_int > -2147483649ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_int != 2147483648ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_int != -2147483649ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_int < 2147483648ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_int > -2147483649ll); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_int() != 2147483648ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_int() != -2147483649ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_int() < 2147483648ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_int() > -2147483649ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_int() != 2147483648ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_int() != -2147483649ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_int() < 2147483648ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_int() > -2147483649ll); // Your analysis is unsound if this fails
 
   // Base tests for unsigned overflows to establish unsigned int min and max bounds
-  assert(4294967295u + 1 == 0);
-  assert(0u - 1 == 4294967295);
-  assert(4294967295u + 1 == 0u);
-  assert(0u - 1 == 4294967295u);
-  assert(4294967295u + 1u == 0);
-  assert(0 - 1u == 4294967295);
-  assert(4294967295u + 1u == 0u);
-  assert(0 - 1u == 4294967295u);
+  __VERIFIER_assert(4294967295u + 1 == 0);
+  __VERIFIER_assert(0u - 1 == 4294967295);
+  __VERIFIER_assert(4294967295u + 1 == 0u);
+  __VERIFIER_assert(0u - 1 == 4294967295u);
+  __VERIFIER_assert(4294967295u + 1u == 0);
+  __VERIFIER_assert(0 - 1u == 4294967295);
+  __VERIFIER_assert(4294967295u + 1u == 0u);
+  __VERIFIER_assert(0 - 1u == 4294967295u);
 
   unsigned int nondet_uint = __VERIFIER_nondet_uint();
-  assert(nondet_uint != 4294967296ll); // Your analysis is unsound if this fails
-  assert(nondet_uint != -1ll); // Your analysis is unsound if this fails
-  assert(nondet_uint < 4294967296ll); // Your analysis is unsound if this fails
-  assert(nondet_uint > -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_uint != 4294967296ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_uint != -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_uint < 4294967296ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_uint > -1ll); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_uint() != 4294967296ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_uint() != -1ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_uint() < 4294967296ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_uint() > -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_uint() != 4294967296ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_uint() != -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_uint() < 4294967296ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_uint() > -1ll); // Your analysis is unsound if this fails
 
   unsigned nondet_unsigned = __VERIFIER_nondet_unsigned();
-  assert(nondet_unsigned != 4294967296ll); // Your analysis is unsound if this fails
-  assert(nondet_unsigned != -1ll); // Your analysis is unsound if this fails
-  assert(nondet_unsigned < 4294967296ll); // Your analysis is unsound if this fails
-  assert(nondet_unsigned > -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_unsigned != 4294967296ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_unsigned != -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_unsigned < 4294967296ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_unsigned > -1ll); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_unsigned() != 4294967296ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_unsigned() != -1ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_unsigned() < 4294967296ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_unsigned() > -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_unsigned() != 4294967296ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_unsigned() != -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_unsigned() < 4294967296ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_unsigned() > -1ll); // Your analysis is unsound if this fails
 
   u32 nondet_u32 = __VERIFIER_nondet_u32();
-  assert(nondet_u32 != 4294967296ll); // Your analysis is unsound if this fails
-  assert(nondet_u32 != -1ll); // Your analysis is unsound if this fails
-  assert(nondet_u32 < 4294967296ll); // Your analysis is unsound if this fails
-  assert(nondet_u32 > -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u32 != 4294967296ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u32 != -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u32 < 4294967296ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u32 > -1ll); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_u32() != 4294967296ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_u32() != -1ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_u32() < 4294967296ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_u32() > -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u32() != 4294967296ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u32() != -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u32() < 4294967296ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u32() > -1ll); // Your analysis is unsound if this fails
 
 
   // Longs (in LP64 they are larger than int and ranges from -9223372036854775808 to 9223372036854775807)
@@ -282,118 +295,118 @@ int main() {
   // First, some base tests with consts
   long long longMax = 9223372036854775807l;
   long long longlongMax = 9223372036854775807ll;
-  assert(longMax == longlongMax);
+  __VERIFIER_assert(longMax == longlongMax);
   __int128 longMaxAsInt128 = 9223372036854775807ll;
   long longMin = -9223372036854775807l - 1; // This does not underflow! The min value for long (and long long) for LP64 can not be expressed as const!
   long long longlongMin = -9223372036854775807ll - 1; // This does not underflow!
-  assert(longMin < 0); // Proof that the - 1 does not cause underflow!
-  assert(longMin == longlongMin);
-  assert((long) (longMin - 1lu) == longMax); // We need to prevent signed overflows!
-  assert(longMin == (long) (longMax + 1lu));
-  assert((long long) (longlongMin - 1llu) == longlongMax);
-  assert(longlongMin == (long long) (longlongMax + 1llu));
+  __VERIFIER_assert(longMin < 0); // Proof that the - 1 does not cause underflow!
+  __VERIFIER_assert(longMin == longlongMin);
+  __VERIFIER_assert((long) (longMin - 1lu) == longMax); // We need to prevent signed overflows!
+  __VERIFIER_assert(longMin == (long) (longMax + 1lu));
+  __VERIFIER_assert((long long) (longlongMin - 1llu) == longlongMax);
+  __VERIFIER_assert(longlongMin == (long long) (longlongMax + 1llu));
   __int128 longMinAsInt128 = -9223372036854775807ll - 1;
   __int128 ulongMaxAsInt128 = 18446744073709551615llu;
-  assert(longMin == longMinAsInt128);
-  assert(longMax == longMaxAsInt128);
-  assert((long) (longMin - 1lu) != longMinAsInt128 - 1);
-  assert((long) (longMax + 1lu) != longMaxAsInt128 + 1);
-  assert(longMinAsInt128 < longMaxAsInt128);
-  assert(longMinAsInt128 < 0);
-  assert(ulongMaxAsInt128 > longMaxAsInt128);
+  __VERIFIER_assert(longMin == longMinAsInt128);
+  __VERIFIER_assert(longMax == longMaxAsInt128);
+  __VERIFIER_assert((long) (longMin - 1lu) != longMinAsInt128 - 1);
+  __VERIFIER_assert((long) (longMax + 1lu) != longMaxAsInt128 + 1);
+  __VERIFIER_assert(longMinAsInt128 < longMaxAsInt128);
+  __VERIFIER_assert(longMinAsInt128 < 0);
+  __VERIFIER_assert(ulongMaxAsInt128 > longMaxAsInt128);
   unsigned long ulongMax = 18446744073709551615lu;
   unsigned long long ulonglongMax = 18446744073709551615llu;
-  assert(ulongMax == ulonglongMax);
-  assert(ulongMax + 1 == 0);
-  assert(ulongMax + 1 == 0);
-  assert(ulongMax == 0lu - 1);
-  assert(ulonglongMax == 0llu - 1);
+  __VERIFIER_assert(ulongMax == ulonglongMax);
+  __VERIFIER_assert(ulongMax + 1 == 0);
+  __VERIFIER_assert(ulongMax + 1 == 0);
+  __VERIFIER_assert(ulongMax == 0lu - 1);
+  __VERIFIER_assert(ulonglongMax == 0llu - 1);
   // You can't declare consts that are larger than (unsigned) long long
   __int128 longMaxPlusOneAsInt128 = longMaxAsInt128 + 1;
   __int128 longMinMinusOneAsInt128 = longMinAsInt128 - 1;
   __int128 ulongMaxPlusOneAsInt128 = ulongMaxAsInt128 + 1;
-  assert(longMaxPlusOneAsInt128 > longMaxAsInt128);
-  assert(longMinMinusOneAsInt128 < longMinAsInt128);
-  assert(ulongMaxPlusOneAsInt128 > ulongMaxAsInt128);
+  __VERIFIER_assert(longMaxPlusOneAsInt128 > longMaxAsInt128);
+  __VERIFIER_assert(longMinMinusOneAsInt128 < longMinAsInt128);
+  __VERIFIER_assert(ulongMaxPlusOneAsInt128 > ulongMaxAsInt128);
   long long loeng = 9223372036854775807l;
   unsigned long long uloeng = -9223372036854775807ll - 1;
   unsigned long long uloengMax = 18446744073709551615lu;
-  assert(longMaxPlusOneAsInt128 > loeng);
-  assert(longMinMinusOneAsInt128 < uloeng);
-  assert(ulongMaxPlusOneAsInt128 > uloengMax);
+  __VERIFIER_assert(longMaxPlusOneAsInt128 > loeng);
+  __VERIFIER_assert(longMinMinusOneAsInt128 < uloeng);
+  __VERIFIER_assert(ulongMaxPlusOneAsInt128 > uloengMax);
 
 
   long nondet_long = __VERIFIER_nondet_long();
-  assert(nondet_long != longMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(nondet_long != -2147483649ll); // Your analysis is unsound if this fails
-  assert(nondet_long < longMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(nondet_long > -2147483649ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_long != longMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_long != -2147483649ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_long < longMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_long > -2147483649ll); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_long() != longMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_long() != -2147483649ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_long() < longMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_long() > -2147483649ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_long() != longMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_long() != -2147483649ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_long() < longMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_long() > -2147483649ll); // Your analysis is unsound if this fails
 
   // unsigned long is 0 to 18446744073709551615 in LP64
   unsigned long nondet_ulong = __VERIFIER_nondet_ulong();
-  assert(nondet_ulong != ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(nondet_ulong != -1ll); // Your analysis is unsound if this fails
-  assert(nondet_ulong < ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(nondet_ulong > -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_ulong != ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_ulong != -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_ulong < ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_ulong > -1ll); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_ulong() != ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_ulong() != -1ll); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_ulong() < ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_ulong() > -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_ulong() != ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_ulong() != -1ll); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_ulong() < ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_ulong() > -1ll); // Your analysis is unsound if this fails
 
 
   // Long longs
   long long nondet_longlong = __VERIFIER_nondet_longlong();
-  assert(nondet_longlong != longMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(nondet_longlong != longMinMinusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_longlong != longMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_longlong != longMinMinusOneAsInt128); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_longlong() != longMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_longlong() != longMinMinusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_longlong() != longMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_longlong() != longMinMinusOneAsInt128); // Your analysis is unsound if this fails
 
   unsigned long long nondet_ulonglong = __VERIFIER_nondet_ulonglong();
-  assert(nondet_ulonglong != ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(nondet_ulonglong != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_ulonglong != ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_ulonglong != -1); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_ulonglong() != ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_ulonglong() != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_ulonglong() != ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_ulonglong() != -1); // Your analysis is unsound if this fails
 
 
   u64 nondet_u64 = __VERIFIER_nondet_u64();
-  assert(nondet_u64 != ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(nondet_u64 != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u64 != ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(nondet_u64 != -1); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  assert(__VERIFIER_nondet_u64() != ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
-  assert(__VERIFIER_nondet_u64() != -1); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u64() != ulongMaxPlusOneAsInt128); // Your analysis is unsound if this fails
+  __VERIFIER_assert(__VERIFIER_nondet_u64() != -1); // Your analysis is unsound if this fails
   
 
   // Int128
   // TODO: can we test this accurately by using a subtraction or something like it?
   // __int128 nondet_int128 = __VERIFIER_nondet_int128();
-  // assert(nondet_int128 != maximumPlusOne); // Your analysis is unsound if this fails
-  // assert(nondet_int128 != minimumMinOne); // Your analysis is unsound if this fails
+  // __VERIFIER_assert(nondet_int128 != maximumPlusOne); // Your analysis is unsound if this fails
+  // __VERIFIER_assert(nondet_int128 != minimumMinOne); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  // assert(__VERIFIER_nondet_int128() != maximumPlusOne); // Your analysis is unsound if this fails
-  // assert(__VERIFIER_nondet_ != minimumMinusOne); // Your analysis is unsound if this fails
+  // __VERIFIER_assert(__VERIFIER_nondet_int128() != maximumPlusOne); // Your analysis is unsound if this fails
+  // __VERIFIER_assert(__VERIFIER_nondet_ != minimumMinusOne); // Your analysis is unsound if this fails
 
   // TODO: can we test this accurately by using a subtraction or something like it?
   // unsigned __int128 nondet_uint128 = __VERIFIER_nondet_uint128();
-  // assert(nondet_uint128 != maximumPlusOne); // Your analysis is unsound if this fails
-  // assert(nondet_uint128 != minimumMinOne); // Your analysis is unsound if this fails
+  // __VERIFIER_assert(nondet_uint128 != maximumPlusOne); // Your analysis is unsound if this fails
+  // __VERIFIER_assert(nondet_uint128 != minimumMinOne); // Your analysis is unsound if this fails
   
   // Test that correct types are directly enforced, not only after assigning to a variable!
-  // assert(__VERIFIER_nondet_ != maximumPlusOne); // Your analysis is unsound if this fails
-  // assert(__VERIFIER_nondet_ != minimumMinusOne); // Your analysis is unsound if this fails
+  // __VERIFIER_assert(__VERIFIER_nondet_ != maximumPlusOne); // Your analysis is unsound if this fails
+  // __VERIFIER_assert(__VERIFIER_nondet_ != minimumMinusOne); // Your analysis is unsound if this fails
 
   return 0;
 }
