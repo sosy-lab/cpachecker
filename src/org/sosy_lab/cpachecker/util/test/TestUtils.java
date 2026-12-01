@@ -115,7 +115,6 @@ public class TestUtils {
    * to force disable it for test configs.
    */
   static ConfigurationBuilder disablePreprocessor(ConfigurationBuilder config) {
-    return config
-        .setOption(PREPROCESSOR_OPTION, "false");
+    return config.setOption(PREPROCESSOR_OPTION, "false");
   }
 }
