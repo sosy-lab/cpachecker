@@ -48,8 +48,6 @@ import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Point
 /** Various utilities for creating a CFA or parts of it for tests. */
 public class TestCfaUtils {
 
-  private static final String PREPROCESSOR_OPTION = "parser.usePreprocessor";
-
   /** A function that never returns, so that the branch calling it reaches no exit node. */
   private static final String ABORT_DECLARATION =
       "extern void abort(void) __attribute__((__noreturn__));\n";
@@ -84,7 +82,7 @@ public class TestCfaUtils {
       throws ParserException, InterruptedException {
     @SuppressWarnings("varargs")
     ImmutableMap<String, String> options = ImmutableMap.ofEntries(pOptions);
-    if (options.containsKey(PREPROCESSOR_OPTION)) {
+    if (options.containsKey(TestUtils.PREPROCESSOR_OPTION)) {
       throw new AssertionError(
           "JUnit tests should not rely on the preprocessor, "
               + "this breaks test execution on other OS "
@@ -92,12 +90,7 @@ public class TestCfaUtils {
     }
 
     try {
-      Configuration config =
-          TestUtils.configurationForTest()
-              .setOptions(options)
-              // Prevent using preprocessor due to auto-detection
-              .setOption(PREPROCESSOR_OPTION, "false")
-              .build();
+      Configuration config = TestUtils.configurationForTest().setOptions(options).build();
 
       CFACreator creator =
           new CFACreator(config, LogManager.createTestLogManager(), ShutdownNotifier.createDummy());

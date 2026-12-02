@@ -7,7 +7,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 
-#include <assert.h>
+extern void abort(void);
+
+void reach_error(void) {}
+void __VERIFIER_error(void) {}
+
+void __VERIFIER_assert(int cond) {
+  if (!cond) {
+    // Calls the error functions of both unreach-call variants (SV-COMP and CPAchecker tests).
+    ERROR: { reach_error(); __VERIFIER_error(); abort(); }
+  }
+}
 
 
 int fooPlus(int a, int b) {
@@ -36,12 +46,12 @@ int main() {
 
   // Function pointers without arguments
   int (*barFunctionPtrNoAddressOp)() = bar;
-  assert(barFunctionPtrNoAddressOp() == 123);
+  __VERIFIER_assert(barFunctionPtrNoAddressOp() == 123);
 
   int (*barFunctionPtrWithAddressOp)();
   barFunctionPtrWithAddressOp = &revBar;
-  assert(barFunctionPtrWithAddressOp() == 321);
-  assert(barFunctionPtrNoAddressOp() == 123); // barFunctionPtrNoAddressOp is still working and pointing to the correct function
+  __VERIFIER_assert(barFunctionPtrWithAddressOp() == 321);
+  __VERIFIER_assert(barFunctionPtrNoAddressOp() == 123); // barFunctionPtrNoAddressOp is still working and pointing to the correct function
 
 
   // Function pointers with simple arguments
@@ -49,8 +59,8 @@ int main() {
   fooFunctionPtrNoAddressOp = fooPlus;
   int (*fooFunctionPtrWithAddressOp)(int,int) = &fooMul;
 
-  assert(fooFunctionPtrNoAddressOp(1, 3) == 4);
-  assert(fooFunctionPtrWithAddressOp(1, 3) == 3);
+  __VERIFIER_assert(fooFunctionPtrNoAddressOp(1, 3) == 4);
+  __VERIFIER_assert(fooFunctionPtrWithAddressOp(1, 3) == 3);
 
   return 0;
 }

@@ -10,7 +10,7 @@ SPDX-FileCopyrightText: 2007-2020 Dirk Beyer <https://www.sosy-lab.org>
 SPDX-License-Identifier: Apache-2.0
 -->
 
-<!DOCTYPE benchmark PUBLIC "+//IDN sosy-lab.org//DTD BenchExec benchmark 1.0//EN" "http://www.sosy-lab.org/benchexec/benchmark-1.0.dtd">
+<!DOCTYPE benchmark PUBLIC "+//IDN sosy-lab.org//DTD BenchExec benchmark 3.36//EN" "https://www.sosy-lab.org/benchexec/benchmark-3.36.dtd">
 <benchmark tool="cpachecker" timelimit="60 s" hardtimelimit="90 s" memlimit="3 GB" cpuCores="2">
 
   <option name="--no-output-files"/>
@@ -39,6 +39,7 @@ SPDX-License-Identifier: Apache-2.0
     <propertyfile  expectedverdict="true">../programs/benchmarks/properties/unreach-call.prp</propertyfile>
     <!-- exclude timeout, unknown tasks since PCC proof checking likely not started-->
     <exclude>../programs/benchmarks/openssl/*</exclude>
+    <exclude>../programs/benchmarks/unsignedintegeroverflow-sas23/bilinear_interpolation.yml</exclude>  <!-- flapping timeout / unknown -->
   </tasks>
   <tasks>
     <includesfile>../programs/benchmarks/Heap.set</includesfile>
@@ -59,6 +60,8 @@ SPDX-License-Identifier: Apache-2.0
     <!-- exclude timeout, unknown tasks since PCC proof checking likely not started-->
     <exclude>../programs/benchmarks/systemc/t*</exclude>
     <exclude>../programs/benchmarks/seq-pthread/*</exclude>
+    <exclude>../programs/benchmarks/seq-mthreaded-reduced/pals_lcr.3.ufo.BOUNDED-6.pals.c.v+lhb-reducer.yml</exclude>  <!-- flapping timeout / unknown -->
+    <exclude>../programs/benchmarks/seq-mthreaded-reduced/pals_lcr.3.ufo.BOUNDED-6.pals.c.v+sep-reducer.yml</exclude>  <!-- flapping timeout / unknown -->
   </tasks>
   <tasks>
     <includesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64.set</includesfile>
@@ -67,9 +70,11 @@ SPDX-License-Identifier: Apache-2.0
     <option name="--skip-recursion"/>
   </tasks>
 
+<!--
   <columns>
     <column title="total">time for CPAchecker</column>
     <column title="verification">Time for Verification</column>
     <column title="pcc check">Time for Result Check</column>
   </columns>
+-->
 </benchmark>

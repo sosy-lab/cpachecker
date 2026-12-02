@@ -53,7 +53,7 @@ import org.sosy_lab.java_smt.api.FormulaType;
  * nested loop does not modify keep their values. Zero further iterations are the concrete iteration
  * of the ARG path. If T is empty, the state covers no other state, and the ARG path is exact.
  */
-class NestedLoopSummarizer {
+public class NestedLoopSummarizer {
 
   private static final String SUMMARY_SUFFIX = "__summary_";
 
@@ -114,15 +114,18 @@ class NestedLoopSummarizer {
    * iterated loop and the path reaches the iterated head first.
    */
   private boolean leavesLoopAfter(
-      ImmutableList<LoopHeadVisit> pVisits, int pVisit, int pLast, ImmutableList<CFANode> pPath) {
+      ImmutableList<LoopHeadVisit> pVisits, int pVisit, int pLast, PathSequence pPath) {
     LoopHeadVisit visit = pVisits.get(pVisit);
     Set<CFANode> loopNodes =
-        cfa.getLoopStructure()
-            .orElseThrow()
-            .getLoopNodesForLoopHead(visit.loopHead().location().getLocationNode());
+        from(cfa.getLoopStructure()
+                .orElseThrow()
+                .getLoopsForLoopHead(visit.loopHead().location().getLocationNode()))
+            .transformAndConcat(Loop::getLoopNodes)
+            .toSet();
     for (int i = pVisit + 1; i <= pLast; i++) {
       if (pVisits.get(i).loopHead().equals(visit.loopHead())) {
-        return !loopNodes.containsAll(pPath.subList(visit.pathIndex(), pVisits.get(i).pathIndex()));
+        return !pPath.allNodesMatch(
+            visit.pathIndex(), pVisits.get(i).pathIndex(), loopNodes::contains);
       }
     }
     return true;
@@ -199,16 +202,27 @@ class NestedLoopSummarizer {
       Set<String> pEndsInSummary,
       String pSummary) {
     ImmutableMap.Builder<String, Formula> exits = ImmutableMap.builder();
-    pModifiedVariables.forEach(
-        (variable, type) -> {
-          int endIndex = getIndex(pEnd, variable);
-          exits.put(
-              variable,
-              getIndex(pEntry, variable) == endIndex && pEndsInSummary.add(variable)
-                  ? fmgr.makeVariable(type, variable, endIndex + 1)
-                  : fmgr.makeVariable(type, getExitName(variable, pSummary)));
-        });
+    pModifiedVariables.forEach((variable, type) -> {
+      int endIndex = getIndex(pEnd, variable);
+      exits.put(
+          variable,
+          getIndex(pEntry, variable) == endIndex && pEndsInSummary.add(variable)
+              ? fmgr.makeVariable(type, variable, endIndex + 1)
+              : fmgr.makeVariable(type, getExitName(variable, pSummary)));
+    });
     return exits.buildOrThrow();
+  }
+
+  /**
+   * Returns T(s_entry, s_exit) for a transition invariant T whose variables of the previous and the
+   * current state contain {@code PREV_KEYWORD} and {@code CURR_KEYWORD}. The entry state is given
+   * by the SSA map, and the exit state by the exit variables of the modified variables. The other
+   * variables of T are existentially quantified.
+   */
+  public BooleanFormula instantiateTransitionInvariant(
+      BooleanFormula pTransitionInvariant, Map<String, Formula> pExits, SSAMap pEntry) {
+    return instantiateTransitionInvariant(
+        pTransitionInvariant, pExits, pEntry, SUMMARY_SUFFIX + summaryCounter++);
   }
 
   /**
@@ -256,9 +270,8 @@ class NestedLoopSummarizer {
       Set<String> pModifiedProgramVariables,
       String pSummary) {
     Map<Formula, Formula> entryToExit = new HashMap<>();
-    pExits.forEach(
-        (variable, exit) ->
-            entryToExit.put(makeEntryVariable(variable, fmgr.getFormulaType(exit), pEntry), exit));
+    pExits.forEach((variable, exit) ->
+        entryToExit.put(makeEntryVariable(variable, fmgr.getFormulaType(exit), pEntry), exit));
     // The substitution covers only variables, so UFs, e.g., of a heap without SMT arrays, are
     // renamed
     return fmgr.renameFreeVariablesAndUFs(
@@ -319,14 +332,11 @@ class NestedLoopSummarizer {
 
   /**
    * Checks whether a loop that assigns the given program variables may modify the given formula
-   * variable. The heap and the variables of the formula encoding, e.g., for the results of memory
-   * allocations, are always considered modified.
+   * variable. The heap and the variables of the formula encoding, e.g., for the fields of structs
+   * or the results of memory allocations, are always considered modified.
    */
   private boolean isModified(String pVariable, Set<String> pModifiedProgramVariables) {
-    // The fields of structs that are not on the heap are encoded as variables "struct$field"
-    int fieldSeparator = pVariable.indexOf('$');
-    String variable = fieldSeparator < 0 ? pVariable : pVariable.substring(0, fieldSeparator);
-    return !programVariables.contains(variable) || pModifiedProgramVariables.contains(variable);
+    return !programVariables.contains(pVariable) || pModifiedProgramVariables.contains(pVariable);
   }
 
   private static ImmutableSet<String> collectProgramVariables(CFA pCfa) {

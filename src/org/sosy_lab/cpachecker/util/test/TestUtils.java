@@ -80,7 +80,7 @@ public class TestUtils {
    */
   public static ConfigurationBuilder configurationForTest() throws InvalidConfigurationException {
     Configuration typeConverterConfig =
-        Configuration.builder().setOption("output.disable", "true").build();
+        disablePreprocessor(Configuration.builder()).setOption("output.disable", "true").build();
     FileTypeConverter fileTypeConverter = FileTypeConverter.create(typeConverterConfig);
     Configuration.getDefaultConverters().put(FileOption.class, fileTypeConverter);
     return Configuration.builder().addConverter(FileOption.class, fileTypeConverter);
@@ -97,11 +97,24 @@ public class TestUtils {
   public static ConfigurationBuilder configurationForTestWithOutput(TemporaryFolder rootDirectory)
       throws InvalidConfigurationException {
     Configuration typeConverterConfig =
-        Configuration.builder()
+        disablePreprocessor(Configuration.builder())
             .setOption("rootDirectory", rootDirectory.getRoot().toString())
             .build();
     FileTypeConverter fileTypeConverter = FileTypeConverter.create(typeConverterConfig);
     Configuration.getDefaultConverters().put(FileOption.class, fileTypeConverter);
     return Configuration.builder().addConverter(FileOption.class, fileTypeConverter);
+  }
+
+  static final String PREPROCESSOR_OPTION = "parser.usePreprocessor";
+
+  /**
+   * Internal utility for disabling preprocessor usage in a config. Preprocessor usage in tests is
+   * problematic because it makes the tests depend on the system headers (which can vary depening on
+   * distribution, platform, and version), and it also makes it impossible or hard to run the tests
+   * on non-Linux OS. Because the preprocessor is used automatically in the default config we want
+   * to force disable it for test configs.
+   */
+  static ConfigurationBuilder disablePreprocessor(ConfigurationBuilder config) {
+    return config.setOption(PREPROCESSOR_OPTION, "false");
   }
 }

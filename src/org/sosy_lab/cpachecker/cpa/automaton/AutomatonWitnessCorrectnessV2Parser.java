@@ -51,7 +51,7 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.AbstractEntry;
  * href="https://gitlab.com/sosy-lab/benchmarking/sv-witnesses/-/blob/main/user-guide/Witness-Format.md">Witnesses
  * Format</a>.
  */
-class AutomatonWitnessCorrectnessV2Parser extends AutomatonWitnessV2ParserCommon {
+final class AutomatonWitnessCorrectnessV2Parser extends AutomatonWitnessV2ParserCommon {
 
   private static final String ENTRY_STATE_ID = "singleState";
 
@@ -92,8 +92,7 @@ class AutomatonWitnessCorrectnessV2Parser extends AutomatonWitnessV2ParserCommon
 
     List<AutomatonInternalState> automatonStates =
         ImmutableList.of(
-            new AutomatonInternalState(
-                ENTRY_STATE_ID, createTransitions(contents), false, true, true),
+            new AutomatonInternalState(ENTRY_STATE_ID, createTransitions(contents), false, true),
             AutomatonInternalState.ERROR);
 
     Automaton automaton;
@@ -148,12 +147,11 @@ class AutomatonWitnessCorrectnessV2Parser extends AutomatonWitnessV2ParserCommon
 
       WitnessInvariantType invariantType =
           WitnessInvariantType.of(invariant.type())
-              .orElseThrow(
-                  () ->
-                      new WitnessParseException(
-                          "The witness contains an invariant of the unsupported type "
-                              + invariant.entry().getType()
-                              + "!"));
+              .orElseThrow(() ->
+                  new WitnessParseException(
+                      "The witness contains an invariant of the unsupported type "
+                          + invariant.entry().getType()
+                          + "!"));
       checkSupported(invariantType);
 
       // Where in the program the invariant has to hold

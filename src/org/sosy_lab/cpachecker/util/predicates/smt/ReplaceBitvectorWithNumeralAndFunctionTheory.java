@@ -41,8 +41,8 @@ import org.sosy_lab.java_smt.api.NumeralFormulaManager;
 import org.sosy_lab.java_smt.api.UFManager;
 
 @Options(prefix = "cpa.predicate")
-class ReplaceBitvectorWithNumeralAndFunctionTheory<T extends NumeralFormula> extends BaseManagerView
-    implements BitvectorFormulaManager {
+final class ReplaceBitvectorWithNumeralAndFunctionTheory<T extends NumeralFormula>
+    extends BaseManagerView implements BitvectorFormulaManager {
 
   private final BooleanFormulaManager booleanFormulaManager;
   private final NumeralFormulaManager<? super T, T> numericFormulaManager;
@@ -419,10 +419,9 @@ class ReplaceBitvectorWithNumeralAndFunctionTheory<T extends NumeralFormula> ext
       return booleanFormulaManager.makeTrue();
     }
     int bitsize = getLength(pBits.getFirst());
-    pBits.forEach(
-        bit ->
-            Preconditions.checkArgument(
-                bitsize == getLength(bit), "Expect operators to have the same size"));
+    pBits.forEach(bit ->
+        Preconditions.checkArgument(
+            bitsize == getLength(bit), "Expect operators to have the same size"));
     return numericFormulaManager.distinct(Lists.transform(pBits, this::unwrap));
   }
 }

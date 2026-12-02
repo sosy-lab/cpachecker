@@ -8,13 +8,16 @@
 
 package org.sosy_lab.cpachecker.cpa.terminationviamemory;
 
-import com.google.common.collect.ImmutableList;
+import static com.google.common.collect.FluentIterable.from;
+
+import com.google.common.collect.ImmutableSet;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractDomain;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
 import org.sosy_lab.cpachecker.util.AbstractStates;
 import org.sosy_lab.cpachecker.util.LoopStructure;
+import org.sosy_lab.cpachecker.util.LoopStructure.Loop;
 
 public class TerminationToReachAbstractDomain implements AbstractDomain {
 
@@ -56,25 +59,26 @@ public class TerminationToReachAbstractDomain implements AbstractDomain {
             newTerminationState.getPathSequence(), reachedTerminationState.getPathSequence());
   }
 
-  private boolean isSubsequence(
-      ImmutableList<CFANode> newPath, ImmutableList<CFANode> reachedPath) {
-    if (newPath.size() < reachedPath.size()) {
+  private boolean isSubsequence(PathSequence newPath, PathSequence reachedPath) {
+    if (newPath.size() <= reachedPath.size()
+        || !newPath.prefix(reachedPath.size()).equals(reachedPath)) {
       return false;
     }
-    // Taking one more state away with reachPath.size() instead of reachedPath.size() - 1, because
-    // the previous loop head is included twice at the end.
-    ImmutableList<CFANode> lastIterationOfTheBranch =
-        newPath.subList(reachedPath.size(), newPath.size());
 
     // Only cover the state by the abstract state of the previous visit of its loop head, i.e., the
     // path between them is exactly one iteration of the loop. It may contain iterations of
     // nested loops, but it must not leave the loop, e.g., through the head of an outer loop.
-    return newPath.subList(0, reachedPath.size()).equals(reachedPath)
-        && !lastIterationOfTheBranch.isEmpty()
-        && lastIterationOfTheBranch.indexOf(newPath.getLast())
-            == lastIterationOfTheBranch.size() - 1
-        && loopStructure
-            .getLoopNodesForLoopHead(newPath.getLast())
-            .containsAll(lastIterationOfTheBranch);
+    CFANode loopHead = newPath.getLast();
+    ImmutableSet<CFANode> loopNodes =
+        from(loopStructure.getLoopsForLoopHead(loopHead))
+            .transformAndConcat(Loop::getLoopNodes)
+            .toSet();
+    // Taking one more state away with reachPath.size() instead of reachedPath.size() - 1, because
+    // the previous loop head is included twice at the end.
+    return loopNodes.contains(loopHead)
+        && newPath.allNodesMatch(
+            reachedPath.size(),
+            newPath.size() - 1,
+            node -> !node.equals(loopHead) && loopNodes.contains(node));
   }
 }
