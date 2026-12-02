@@ -136,6 +136,30 @@ public final class AutomatonWitnessV2ValidationViolationIntegrationTest {
         inputFilePath, Result.FALSE, specificationFilePath, witnessFilePath);
   }
 
+  /** The assumption at {@code return nondet();} is passed in the next call to {@code get}. */
+  @Test(timeout = 3000)
+  public void validate_assumption_at_statement_with_call_in_next_call() throws Exception {
+    Path specificationFilePath = Path.of(SPECIFICATION_PATH, "unreach-call.prp");
+    Path inputFilePath = Path.of(PROGRAMS_PATH, "assumption-at-return-of-call.c");
+    Path witnessFilePath =
+        Path.of(UNREACH_CALL_TEST_DIR_PATH, "assumption-at-return-of-call.witness-2.0.yml");
+    WitnessV2ValidationTestUtils.performValidationTest(
+        inputFilePath, Result.FALSE, specificationFilePath, witnessFilePath);
+  }
+
+  /** The next call to {@code get} is in the second iteration, which takes the branch. */
+  @Test(timeout = 3000)
+  public void reject_wrong_branch_after_assumption_at_statement_with_call() throws Exception {
+    Path specificationFilePath = Path.of(SPECIFICATION_PATH, "unreach-call.prp");
+    Path inputFilePath = Path.of(PROGRAMS_PATH, "assumption-at-return-of-call.c");
+    Path witnessFilePath =
+        Path.of(
+            UNREACH_CALL_TEST_DIR_PATH,
+            "assumption-at-return-of-call.wrong-branch.witness-2.0.yml");
+    WitnessV2ValidationTestUtils.performValidationTest(
+        inputFilePath, Result.TRUE, specificationFilePath, witnessFilePath);
+  }
+
   /** The exported assumption names the inner of two variables as in the input program. */
   @Test(timeout = 9000)
   public void validate_shadowed_variable_roundtrip() throws Exception {

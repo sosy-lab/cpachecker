@@ -276,6 +276,8 @@ non-sealed interface AutomatonBoolExpr extends AutomatonExpression<Boolean> {
                 transformedImmutableSetCopy(pElement.edges(), CFAEdge::getSuccessor)))
         .transformAndConcat(CFANode::getAllLeavingEdges)
         .filter(edge -> pElement.edges().contains(edge))
+        // The predecessor of a return edge is in the called function
+        .filter(edge -> !(edge instanceof FunctionReturnEdge))
         .toSet();
   }
 
@@ -291,11 +293,7 @@ non-sealed interface AutomatonBoolExpr extends AutomatonExpression<Boolean> {
 
     public CheckEntersElement(ASTElement pElement) {
       elementToEnter = pElement;
-      // The predecessor of a return edge is in the called function
-      ImmutableSet<CFAEdge> frontierEdges =
-          FluentIterable.from(getIncomingFrontierEdges(pElement))
-              .filter(edge -> !(edge instanceof FunctionReturnEdge))
-              .toSet();
+      ImmutableSet<CFAEdge> frontierEdges = getIncomingFrontierEdges(pElement);
       firstEdges = frontierEdges.isEmpty() ? pElement.edges() : frontierEdges;
     }
 

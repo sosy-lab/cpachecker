@@ -1,0 +1,69 @@
+# This file is part of CPAchecker,
+# a tool for configurable software verification:
+# https://cpachecker.sosy-lab.org
+#
+# SPDX-FileCopyrightText: 2007-2026 Dirk Beyer <https://www.sosy-lab.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+- entry_type: "violation_sequence"
+  metadata:
+    format_version: "2.0"
+    uuid: "a8c41e27-9d3b-4f62-b5e0-7c19f3d82a46"
+    creation_time: "2026-12-02T12:00:00+01:00"
+    producer:
+      name: "Handcrafted"
+      version: "1"
+    task:
+      input_files:
+        - "../../simple/witness_validation/assumption-at-return-of-call.c"
+      input_file_hashes:
+        "../../simple/witness_validation/assumption-at-return-of-call.c": "9c6be8aaed424a590d060a8e2aa1728f65408759edabb95117d3cef7e5279b3b"
+      specification: "G ! call(reach_error())"
+      data_model: "ILP32"
+      language: "C"
+  content:
+    - segment:
+        - waypoint:
+            type: "assumption"
+            action: "follow"
+            constraint:
+              value: "1"
+              format: "c_expression"
+            location:
+              file_name: "../../simple/witness_validation/assumption-at-return-of-call.c"
+              line: 15
+              column: 3
+              function: "nondet"
+    - segment:
+        - waypoint:
+            type: "assumption"
+            action: "follow"
+            constraint:
+              value: "1"
+              format: "c_expression"
+            location:
+              file_name: "../../simple/witness_validation/assumption-at-return-of-call.c"
+              line: 19
+              column: 3
+              function: "get"
+    - segment:
+        - waypoint:
+            type: "branching"
+            action: "follow"
+            constraint:
+              value: "false"
+            location:
+              file_name: "../../simple/witness_validation/assumption-at-return-of-call.c"
+              line: 25
+              column: 5
+              function: "main"
+    - segment:
+        - waypoint:
+            type: "target"
+            action: "follow"
+            location:
+              file_name: "../../simple/witness_validation/assumption-at-return-of-call.c"
+              line: 26
+              column: 7
+              function: "main"
