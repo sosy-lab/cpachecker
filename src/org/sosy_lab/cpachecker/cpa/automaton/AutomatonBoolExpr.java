@@ -374,66 +374,6 @@ non-sealed interface AutomatonBoolExpr extends AutomatonExpression<Boolean> {
     }
   }
 
-  /**
-   * Checks if the current edge begins or ends at the given line and the column lies between the
-   * starting column of the edge and the column at which the edge ends.
-   */
-  public static final class CheckCoversColumnAndLine implements AutomatonBoolExpr {
-    private final int columnToReach;
-    private final int lineNumber;
-
-    public CheckCoversColumnAndLine(int pColumn, int pLineNumber) {
-      columnToReach = pColumn;
-      lineNumber = pLineNumber;
-    }
-
-    @Override
-    public ResultValue<Boolean> eval(AutomatonExpressionArguments pArgs) {
-      CFAEdge edge = pArgs.getCfaEdge();
-
-      FileLocation edgeLocation = edge.getFileLocation();
-      int edgeNodeStartingColumn = edgeLocation.getStartColumnInLine();
-      int edgeNodeEndColumn = edgeLocation.getEndColumnInLine();
-
-      if (edgeLocation.getStartingLineInOrigin() == lineNumber
-          && edgeLocation.getEndingLineNumber() > lineNumber
-          && edgeNodeStartingColumn <= columnToReach) {
-        return CONST_TRUE;
-      } else if (edgeLocation.getEndingLineInOrigin() == lineNumber
-          && edgeLocation.getStartingLineNumber() < lineNumber
-          && edgeNodeEndColumn >= columnToReach) {
-        return CONST_TRUE;
-      } else if (edgeLocation.getStartingLineInOrigin() == lineNumber
-          && edgeLocation.getEndingLineNumber() == lineNumber
-          && edgeNodeStartingColumn <= columnToReach
-          && edgeNodeEndColumn >= columnToReach) {
-        return CONST_TRUE;
-      } else if (edgeLocation.getStartingLineInOrigin() < lineNumber
-          && edgeLocation.getEndingLineNumber() > lineNumber) {
-        return CONST_TRUE;
-      }
-
-      return CONST_FALSE;
-    }
-
-    @Override
-    public String toString() {
-      return "COVERS_COLUMN_AND_LINE(line = " + lineNumber + ", column = " + columnToReach + ")";
-    }
-
-    @Override
-    public int hashCode() {
-      return columnToReach;
-    }
-
-    @Override
-    public boolean equals(Object o) {
-      return o instanceof CheckCoversColumnAndLine c
-          && columnToReach == c.columnToReach
-          && lineNumber == c.lineNumber;
-    }
-  }
-
   /** Checks if the current edge begins at the given line and column. */
   public static final class CheckMatchesColumnAndLine implements AutomatonBoolExpr {
     private final int columnToReach;

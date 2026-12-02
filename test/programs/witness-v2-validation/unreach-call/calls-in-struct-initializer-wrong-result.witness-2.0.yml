@@ -1,0 +1,46 @@
+# This file is part of CPAchecker,
+# a tool for configurable software verification:
+# https://cpachecker.sosy-lab.org
+#
+# SPDX-FileCopyrightText: 2007-2026 Dirk Beyer <https://www.sosy-lab.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+- entry_type: "violation_sequence"
+  metadata:
+    format_version: "2.0"
+    uuid: "5a7e2b10-3c4d-4e5f-8a9b-0c1d2e3f4a51"
+    creation_time: "2026-12-02T12:00:00+01:00"
+    producer:
+      name: "Handcrafted"
+      version: "1"
+    task:
+      input_files:
+        - "../../simple/witness_validation/calls-in-struct-initializer.c"
+      input_file_hashes:
+        "../../simple/witness_validation/calls-in-struct-initializer.c": "e8bd3908221b6d054079c2b6e5e9cfefef6000028d9c2340bf849b9f778c1aed"
+      specification: "G ! call(reach_error())"
+      data_model: "ILP32"
+      language: "C"
+  content:
+    - segment:
+        - waypoint:
+            type: "function_return"
+            action: "follow"
+            constraint:
+              value: "\\result == 5"
+              format: "acsl_expression"
+            location:
+              file_name: "../../simple/witness_validation/calls-in-struct-initializer.c"
+              line: 21
+              column: 101
+              function: "main"
+    - segment:
+        - waypoint:
+            type: "target"
+            action: "follow"
+            location:
+              file_name: "../../simple/witness_validation/calls-in-struct-initializer.c"
+              line: 23
+              column: 5
+              function: "main"

@@ -15,18 +15,14 @@ import static org.sosy_lab.cpachecker.cpa.automaton.AutomatonGraphmlParser.getTh
 import com.google.common.base.Verify;
 import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
-import com.google.common.collect.Multimap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.logging.Level;
-import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.common.Optionals;
 import org.sosy_lab.common.ShutdownNotifier;
@@ -37,18 +33,16 @@ import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.CParser;
 import org.sosy_lab.cpachecker.cfa.CProgramScope;
 import org.sosy_lab.cpachecker.cfa.DummyScope;
-import org.sosy_lab.cpachecker.cfa.ast.AExpression;
 import org.sosy_lab.cpachecker.cfa.ast.AFunctionCallAssignmentStatement;
-import org.sosy_lab.cpachecker.cfa.ast.AStatement;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
 import org.sosy_lab.cpachecker.cfa.model.AStatementEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
+import org.sosy_lab.cpachecker.cfa.model.FunctionCallEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CAssumeEdge;
 import org.sosy_lab.cpachecker.cfa.parser.Scope;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonBoolExpr.And;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonBoolExpr.CheckClosestFullExpressionMatchesColumnAndLine;
-import org.sosy_lab.cpachecker.cpa.automaton.AutomatonBoolExpr.CheckCoversColumnAndLine;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonBoolExpr.CheckCurrentThreadId;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonBoolExpr.CheckEndsAtNodes;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonBoolExpr.CheckEntersElement;
@@ -639,8 +633,8 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
    * @param pDistanceToViolation the distance to the violation
    * @param constraint the constraint on the return value of the function. It can be null, which
    *     means that returning from the function is the relevant aspect
-   * @param startLineToCFAEdge a mapping from the start line to the CFA edge
    * @throws InterruptedException if the function call is interrupted
+   * @throws WitnessParseException if no call matches the location of the waypoint
    */
   void handleFunctionReturn(
       String nextStateId,
@@ -649,7 +643,6 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
       OptionalInt threadId,
       Integer pDistanceToViolation,
       @Nullable String constraint,
-      Multimap<Integer, CFAEdge> startLineToCFAEdge,
       ImmutableList.Builder<AutomatonTransition> transitions)
       throws InterruptedException, WitnessParseException {
     if (followColumn.isEmpty()) {
@@ -660,14 +653,36 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
       }
     }
 
+    FluentIterable<CFAEdge> callEdges =
+        FluentIterable.from(
+            cfa.getAstCfaRelation()
+                .getEdgesOfCallsWithClosingParenthesisAt(followLine, followColumn));
+    if (callEdges.isEmpty()) {
+      throw new WitnessParseException(
+          "No function call for the function return waypoint in line "
+              + followLine
+              + " and column "
+              + followColumn.orElseThrow());
+    }
+
+    // A call of an undefined function returns on its statement edge, a call of a defined function
+    // via a function-return edge to the node after the call.
+    ImmutableSet<CFAEdge> statementEdges =
+        callEdges.filter(edge -> !(edge instanceof FunctionCallEdge)).toSet();
+    ImmutableSet<CFANode> returnNodes =
+        callEdges
+            .filter(FunctionCallEdge.class)
+            .transform(edge -> edge.getSummaryEdge().getSuccessor())
+            .toSet();
     AutomatonBoolExpr expr =
         restrictToThread(
-            new And(
-                new CheckCoversColumnAndLine(followColumn.orElseThrow(), followLine),
-                // Edges which correspond to blocks in the code, like function declaration edges and
-                // iteration statement edges may fulfill the condition, but are not always desired.
-                // A call of a defined function returns via a function-return edge.
-                new Or(new IsStatementEdge(), new CheckIsFunctionReturnEdge())),
+            new Or(
+                new And(
+                    new IsStatementEdge(),
+                    new CheckPassesThroughNodes(
+                        transformedImmutableSetCopy(statementEdges, CFAEdge::getPredecessor),
+                        transformedImmutableSetCopy(statementEdges, CFAEdge::getSuccessor))),
+                new And(new CheckIsFunctionReturnEdge(), new CheckEndsAtNodes(returnNodes))),
             threadId);
 
     AutomatonTransition.Builder transitionBuilder =
@@ -675,52 +690,36 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
     transitionBuilder = distanceToViolation(transitionBuilder, pDistanceToViolation);
 
     // This is basically a special case of an assumption waypoint.
-    for (AStatementEdge edge :
-        FluentIterable.from(startLineToCFAEdge.get(followLine)).filter(AStatementEdge.class)) {
-      // The syntax of the witness V2 describes that the return statement must point to the
-      // closing bracket of the function whose return statement is being considered
-      AStatement statement = edge.getStatement();
-      FileLocation statementLocation = statement.getFileLocation();
-      int columnOfClosingBracketInFunctionCall = statementLocation.getEndColumnInLine() - 1;
-      if (columnOfClosingBracketInFunctionCall != followColumn.orElseThrow()
-          || statement.getFileLocation().getEndingLineInOrigin() != followLine) {
-        continue;
-      }
-
-      if (statement instanceof AFunctionCallAssignmentStatement functionCallStatement) {
-        Set<String> constraints = new HashSet<>();
-        if (constraint != null) {
-          constraints.add(constraint);
-        }
-
-        Scope scope =
-            switch (cfa.getLanguage()) {
-              case C -> new CProgramScope(cfa, logger);
-              default -> DummyScope.getInstance();
-            };
-
-        List<AExpression> expressions;
-        try {
-          expressions =
-              CParserUtils.convertStatementsToAssumptions(
-                  CParserUtils.parseStatements(
-                      constraints,
-                      Optional.ofNullable(
-                          functionCallStatement
-                              .getRightHandSide()
-                              .getFunctionNameExpression()
-                              .toString()),
-                      cparser,
-                      scope,
-                      parserTools),
-                  cfa.getMachineModel(),
-                  logger);
-        } catch (InvalidAutomatonException e) {
-          logger.logDebugException(e, "Could not parse the constraint for the function return");
-          continue;
-        }
-        transitionBuilder.withAssumptions(expressions);
-        break;
+    Optional<AFunctionCallAssignmentStatement> assignment =
+        callEdges
+            .transform(edge ->
+                edge instanceof FunctionCallEdge callEdge
+                    ? callEdge.getFunctionCall()
+                    : ((AStatementEdge) edge).getStatement())
+            .filter(AFunctionCallAssignmentStatement.class)
+            .first()
+            .toJavaUtil();
+    if (constraint != null && assignment.isPresent()) {
+      Scope scope =
+          switch (cfa.getLanguage()) {
+            case C -> new CProgramScope(cfa, logger);
+            default -> DummyScope.getInstance();
+          };
+      String functionName =
+          assignment.orElseThrow().getRightHandSide().getFunctionNameExpression().toString();
+      try {
+        transitionBuilder.withAssumptions(
+            CParserUtils.convertStatementsToAssumptions(
+                CParserUtils.parseStatements(
+                    ImmutableSet.of(constraint),
+                    Optional.of(functionName),
+                    cparser,
+                    scope,
+                    parserTools),
+                cfa.getMachineModel(),
+                logger));
+      } catch (InvalidAutomatonException e) {
+        logger.logDebugException(e, "Could not parse the constraint for the function return");
       }
     }
 
@@ -1163,11 +1162,6 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
       String nextStateId,
       String currentStateId)
       throws InterruptedException, WitnessParseException {
-    // TODO: It may be worthwhile to refactor this into the CFA
-    ImmutableListMultimap<Integer, @NonNull CFAEdge> startLineToCFAEdge =
-        FluentIterable.from(cfa.edges())
-            .index(edge -> edge.getFileLocation().getStartingLineInOrigin());
-
     Integer followLine = follow.getLocation().getLine();
     OptionalInt followColumn = follow.getLocation().getColumn();
 
@@ -1208,7 +1202,6 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
               avoid.getThread(),
               distance,
               "!(" + avoid.getConstraint().getValue() + ")",
-              startLineToCFAEdge,
               transitions);
         }
         case FUNCTION_ENTER ->
@@ -1281,7 +1274,6 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
               follow.getThread(),
               distance,
               follow.getConstraint().getValue(),
-              startLineToCFAEdge,
               transitions);
     }
     return pPthreadFunctionEnterWaypoint;

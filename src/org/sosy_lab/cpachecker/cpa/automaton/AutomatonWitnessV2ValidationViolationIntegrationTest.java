@@ -125,6 +125,28 @@ public final class AutomatonWitnessV2ValidationViolationIntegrationTest {
         inputFilePath, Result.TRUE, specificationFilePath, witnessFilePath);
   }
 
+  /** The waypoint is at the third of three calls in one initializer. */
+  @Test(timeout = 3000)
+  public void validate_function_return_at_third_call_in_line() throws Exception {
+    Path specificationFilePath = Path.of(SPECIFICATION_PATH, "unreach-call.prp");
+    Path inputFilePath = Path.of(PROGRAMS_PATH, "calls-in-struct-initializer.c");
+    Path witnessFilePath =
+        Path.of(UNREACH_CALL_TEST_DIR_PATH, "calls-in-struct-initializer.witness-2.0.yml");
+    WitnessV2ValidationTestUtils.performValidationTest(
+        inputFilePath, Result.FALSE, specificationFilePath, witnessFilePath);
+  }
+
+  @Test(timeout = 3000)
+  public void reject_function_return_at_third_call_in_line_with_wrong_result() throws Exception {
+    Path specificationFilePath = Path.of(SPECIFICATION_PATH, "unreach-call.prp");
+    Path inputFilePath = Path.of(PROGRAMS_PATH, "calls-in-struct-initializer.c");
+    Path witnessFilePath =
+        Path.of(
+            UNREACH_CALL_TEST_DIR_PATH, "calls-in-struct-initializer-wrong-result.witness-2.0.yml");
+    WitnessV2ValidationTestUtils.performValidationTest(
+        inputFilePath, Result.TRUE, specificationFilePath, witnessFilePath);
+  }
+
   /** Without a column, the waypoints refer to the first call in their line. */
   @Test(timeout = 3000)
   public void validate_function_waypoints_without_column() throws Exception {
