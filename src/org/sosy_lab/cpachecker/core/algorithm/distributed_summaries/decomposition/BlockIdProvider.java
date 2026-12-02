@@ -19,6 +19,6 @@ public final class BlockIdProvider {
   private final Map<Object, String> idOf = new ConcurrentHashMap<>();
 
   public String idFor(Object pKey) {
-    return idOf.computeIfAbsent(pKey, unused -> Integer.toString(idGenerator.getFreshId()));
+    return idOf.computeIfAbsent(pKey, _ -> Integer.toString(idGenerator.getFreshId()));
   }
 }
