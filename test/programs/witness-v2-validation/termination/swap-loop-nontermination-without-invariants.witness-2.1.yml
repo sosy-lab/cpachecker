@@ -1,0 +1,24 @@
+# This file is part of CPAchecker,
+# a tool for configurable software verification:
+# https://cpachecker.sosy-lab.org
+#
+# SPDX-FileCopyrightText: 2026 Dirk Beyer <https://www.sosy-lab.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+- entry_type: "invariant_set"
+  metadata:
+    format_version: "2.1"
+    uuid: "5e063bbf-be64-480b-8f6c-21882a0f8f28"
+    creation_time: "2026-12-02T12:00:00+01:00"
+    producer:
+      name: "Handcrafted"
+    task:
+      input_files:
+        - "../../simple/witness_validation/swap-loop-nontermination.c"
+      input_file_hashes:
+        "../../simple/witness_validation/swap-loop-nontermination.c": "19a1b9bb2b159482a1f43b08f8eb2c7e11a4bef35ff5e1d404a7c0291ebde3aa"
+      specification: "F end"
+      data_model: "ILP32"
+      language: "C"
+  content: []
