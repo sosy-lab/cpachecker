@@ -129,7 +129,8 @@ public class SequentializedCounterexampleToWitness extends CounterexampleToWitne
             steps,
             violatingStep(steps).currentThread(),
             projected.edgeToAssumptions(),
-            pWitnessVersion),
+            pWitnessVersion,
+            Optional.empty()),
         pPath);
   }
 

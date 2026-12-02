@@ -16,9 +16,11 @@ import com.google.common.collect.SetMultimap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.ast.c.CExpression;
+import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractQueryableState;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractStateWithAssumptions;
 import org.sosy_lab.cpachecker.exceptions.InvalidQueryException;
@@ -27,23 +29,38 @@ public class DataRaceState implements AbstractQueryableState, AbstractStateWithA
 
   private static final String PROPERTY_DATA_RACE = "data-race";
 
+  /** An access to memory by a thread at an edge. */
+  public record Access(CFAEdge edge, String thread) {}
+
+  /** The earlier and the later of two conflicting accesses. */
+  public record ConflictingAccesses(Access earlier, Access later) {
+
+    static ConflictingAccesses of(MemoryAccess pEarlier, MemoryAccess pLater) {
+      return new ConflictingAccesses(
+          new Access(pEarlier.getEdge(), pEarlier.getThreadId()),
+          new Access(pLater.getEdge(), pLater.getThreadId()));
+    }
+  }
+
   private final ImmutableSet<MemoryAccess> memoryAccesses;
   private final ImmutableMap<String, ThreadInfo> threadInfo;
   private final ImmutableSet<ThreadSynchronization> threadSynchronizations;
   private final ImmutableSetMultimap<String, String> heldLocks;
   private final ImmutableSet<LockRelease> lastReleases;
-  private final boolean hasDataRace;
+  // The accesses of the data race, if there is one
+  private final Optional<ConflictingAccesses> conflictingAccesses;
   // Conditions on the addresses of accesses through pointers under which this state is reached
   private final ImmutableList<CExpression> assumptions;
 
-  DataRaceState(Map<String, ThreadInfo> pThreadInfo, boolean pHasDataRace) {
+  DataRaceState(
+      Map<String, ThreadInfo> pThreadInfo, Optional<ConflictingAccesses> pConflictingAccesses) {
     this(
         ImmutableSet.of(),
         pThreadInfo,
         ImmutableSet.of(),
         ImmutableSetMultimap.of(),
         ImmutableSet.of(),
-        pHasDataRace,
+        pConflictingAccesses,
         ImmutableList.of());
   }
 
@@ -53,14 +70,14 @@ public class DataRaceState implements AbstractQueryableState, AbstractStateWithA
       Set<ThreadSynchronization> pThreadSynchronizations,
       SetMultimap<String, String> pHeldLocks,
       Set<LockRelease> pLastReleases,
-      boolean pHasDataRace,
+      Optional<ConflictingAccesses> pConflictingAccesses,
       List<CExpression> pAssumptions) {
     memoryAccesses = ImmutableSet.copyOf(pMemoryAccesses);
     threadInfo = ImmutableMap.copyOf(pThreadInfo);
     threadSynchronizations = ImmutableSet.copyOf(pThreadSynchronizations);
     heldLocks = ImmutableSetMultimap.copyOf(pHeldLocks);
     lastReleases = ImmutableSet.copyOf(pLastReleases);
-    hasDataRace = pHasDataRace;
+    conflictingAccesses = pConflictingAccesses;
     assumptions = ImmutableList.copyOf(pAssumptions);
   }
 
@@ -75,7 +92,7 @@ public class DataRaceState implements AbstractQueryableState, AbstractStateWithA
         threadSynchronizations,
         heldLocks,
         lastReleases,
-        hasDataRace,
+        conflictingAccesses,
         ImmutableList.of());
   }
 
@@ -118,7 +135,11 @@ public class DataRaceState implements AbstractQueryableState, AbstractStateWithA
   }
 
   boolean hasDataRace() {
-    return hasDataRace;
+    return conflictingAccesses.isPresent();
+  }
+
+  public Optional<ConflictingAccesses> getConflictingAccesses() {
+    return conflictingAccesses;
   }
 
   @Override
@@ -151,7 +172,7 @@ public class DataRaceState implements AbstractQueryableState, AbstractStateWithA
       return true;
     }
     return pO instanceof DataRaceState that
-        && hasDataRace == that.hasDataRace
+        && conflictingAccesses.equals(that.conflictingAccesses)
         && memoryAccesses.equals(that.memoryAccesses)
         && threadInfo.equals(that.threadInfo)
         && threadSynchronizations.equals(that.threadSynchronizations)
@@ -168,7 +189,7 @@ public class DataRaceState implements AbstractQueryableState, AbstractStateWithA
         threadSynchronizations,
         heldLocks,
         lastReleases,
-        hasDataRace,
+        conflictingAccesses,
         assumptions);
   }
 }

@@ -10,12 +10,15 @@ package org.sosy_lab.cpachecker.cpa.automaton;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import com.google.common.collect.Iterables;
+import com.google.common.collect.Lists;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.sosy_lab.cpachecker.core.CPAcheckerResult.Result;
 import org.sosy_lab.cpachecker.util.test.IntegrationTestRunner;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.ViolationSequenceEntry;
 
 /**
  * Integration tests for the violation of witness validation for witness files in version 2.*
@@ -365,5 +368,32 @@ public final class AutomatonWitnessV2ValidationViolationIntegrationTest {
     Path inputFilePath = Path.of(CONCURRENCY_TEST_DIR_PATH, "concurrent-data-race.c");
     WitnessV2ValidationTestUtils.verificationPlusValidationTest(
         inputFilePath, Result.FALSE, specificationFilePath);
+  }
+
+  /**
+   * The targets are the two writes, although the first thread reads another variable after its
+   * write before the DataRaceCPA finds the data race.
+   */
+  @Test(timeout = 9000)
+  public void validate_data_race_thread_moves_on_roundtrip() throws Exception {
+    Path specificationFilePath = Path.of(SPECIFICATION_PATH, "no-data-race.prp");
+    Path inputFilePath =
+        Path.of(CONCURRENCY_TEST_DIR_PATH, "concurrent-data-race-thread-moves-on.c");
+    Path witnessFilePath =
+        WitnessV2ValidationTestUtils.verificationPlusValidationTest(
+            inputFilePath,
+            Result.FALSE,
+            specificationFilePath,
+            "parallelAlgorithm.configFiles="
+                + "config/components/svcomp27--datarace-threading.properties");
+
+    ViolationSequenceEntry entry =
+        (ViolationSequenceEntry)
+            Iterables.getOnlyElement(AutomatonWitnessV2ParserUtils.parseYAML(witnessFilePath));
+    assertThat(
+            Lists.transform(
+                entry.getContent().getLast().getSegment(),
+                waypoint -> waypoint.getLocation().getLine()))
+        .containsExactly(34, 42);
   }
 }

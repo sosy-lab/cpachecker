@@ -10,6 +10,7 @@ package org.sosy_lab.cpachecker.cpa.automaton;
 
 import static com.google.common.truth.Truth.assertWithMessage;
 
+import com.google.common.collect.ImmutableList;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,25 +37,29 @@ public final class WitnessV2ValidationTestUtils {
    * @param pFilePath The filename of the Sourcecode to analyze
    * @param pExpectedVerdict The expected verdict of the analysis
    * @param pSpecificationFilePath The specification to use for the analysis
+   * @param pOptions Further options for the analysis, as {@code name=value}
    * @return The exported witness
    * @throws Exception Gets thrown if the test fails
    */
   @CanIgnoreReturnValue
   public static Path verificationPlusValidationTest(
-      Path pFilePath, Result pExpectedVerdict, Path pSpecificationFilePath) throws Exception {
+      Path pFilePath, Result pExpectedVerdict, Path pSpecificationFilePath, String... pOptions)
+      throws Exception {
     Path outputPath = Files.createTempDirectory("witness-v2-validation");
+    ImmutableList.Builder<String> arguments = ImmutableList.builder();
+    arguments.add(
+        "--spec",
+        pSpecificationFilePath.toString(),
+        "--config",
+        "config/svcomp27.properties",
+        "--output-path",
+        outputPath.toString());
+    for (String option : pOptions) {
+      arguments.add("--option", option);
+    }
+    arguments.add(pFilePath.toString());
     Configuration witnessGenerationConfig =
-        CPAMain.createConfiguration(
-                new String[] {
-                  "--spec",
-                  pSpecificationFilePath.toString(),
-                  "--config",
-                  "config/svcomp27.properties",
-                  "--output-path",
-                  outputPath.toString(),
-                  pFilePath.toString(),
-                })
-            .configuration();
+        CPAMain.createConfiguration(arguments.build().toArray(new String[0])).configuration();
 
     IntegrationTestResult generationResult =
         IntegrationTestRunner.run(witnessGenerationConfig, pFilePath.toString());

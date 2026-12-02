@@ -51,6 +51,7 @@ import org.sosy_lab.cpachecker.cfa.types.c.CTypes;
 import org.sosy_lab.cpachecker.core.defaults.SingleEdgeTransferRelation;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
+import org.sosy_lab.cpachecker.cpa.datarace.DataRaceState.ConflictingAccesses;
 import org.sosy_lab.cpachecker.cpa.threading.ThreadingState;
 import org.sosy_lab.cpachecker.cpa.threading.ThreadingTransferRelation;
 import org.sosy_lab.cpachecker.exceptions.CPATransferException;
@@ -108,7 +109,7 @@ public class DataRaceTransferRelation extends SingleEdgeTransferRelation {
 
     if (newThreadInfo.values().stream().filter(ThreadInfo::isRunning).count() == 1) {
       // No data race possible in sequential part
-      return ImmutableSet.of(new DataRaceState(newThreadInfo, state.hasDataRace()));
+      return ImmutableSet.of(new DataRaceState(newThreadInfo, state.getConflictingAccesses()));
     }
 
     // Update locking related info with info from ThreadingCPA
@@ -181,12 +182,14 @@ public class DataRaceTransferRelation extends SingleEdgeTransferRelation {
     }
 
     // Determine whether any of the new accesses constitutes a data race
-    boolean hasDataRace = state.hasDataRace();
+    Optional<ConflictingAccesses> conflictingAccesses = state.getConflictingAccesses();
     boolean hasUnsupportedConflict = false;
-    ImmutableSet.Builder<CExpression> aliasConditions = ImmutableSet.builder();
+    // The conditions under which accesses through pointers conflict
+    ImmutableSetMultimap.Builder<ConflictingAccesses, CExpression> aliasConditions =
+        ImmutableSetMultimap.builder();
     Set<ThreadSynchronization> threadSynchronizations = synchronizationBuilder.build();
     for (MemoryAccess access : memoryAccessBuilder.build()) {
-      if (hasDataRace) {
+      if (conflictingAccesses.isPresent()) {
         // Already found a data race, no need to continue
         break;
       }
@@ -213,27 +216,28 @@ public class DataRaceTransferRelation extends SingleEdgeTransferRelation {
           //   - Both accesses are performed through atomic operations, or
           //   - One access happens-before the other
           if (bothPrecise) {
-            hasDataRace = true;
+            conflictingAccesses = Optional.of(ConflictingAccesses.of(access, newAccess));
             break;
           }
           Optional<CExpression> aliasCondition = getAliasCondition(access, newAccess);
           if (aliasCondition.isPresent()) {
-            aliasConditions.add(aliasCondition.orElseThrow());
+            aliasConditions.put(
+                ConflictingAccesses.of(access, newAccess), aliasCondition.orElseThrow());
           } else {
             hasUnsupportedConflict = true;
           }
         }
       }
     }
-    if (!hasDataRace && hasUnsupportedConflict) {
+    if (conflictingAccesses.isEmpty() && hasUnsupportedConflict) {
       throw new CPATransferException("DataRaceCPA does not support pointer analysis");
     }
 
     Set<MemoryAccess> successorAccesses =
         determineSuccessorAccessedMemoryLocations(
             memoryAccessBuilder.build(), newMemoryAccesses, cfaEdge, activeThreadLocks);
-    ImmutableList<CExpression> conditions = aliasConditions.build().asList();
-    if (hasDataRace || conditions.isEmpty()) {
+    ImmutableSetMultimap<ConflictingAccesses, CExpression> conditions = aliasConditions.build();
+    if (conflictingAccesses.isPresent() || conditions.isEmpty()) {
       return ImmutableSet.of(
           new DataRaceState(
               successorAccesses,
@@ -241,45 +245,57 @@ public class DataRaceTransferRelation extends SingleEdgeTransferRelation {
               threadSynchronizations,
               heldLocks,
               lastReleases,
-              hasDataRace,
+              conflictingAccesses,
               ImmutableList.of()));
     }
 
     // There is a data race iff an access through a pointer refers to the location of a conflicting
-    // access, which the other CPAs check with the following assumptions.
-    CExpression raceCondition = conditions.getFirst();
-    for (CExpression condition : conditions.subList(1, conditions.size())) {
-      raceCondition =
-          expressionBuilder.buildBinaryExpression(
-              raceCondition, condition, BinaryOperator.BITWISE_OR);
-    }
-    if (!(raceCondition instanceof CBinaryExpression binaryExpression
-        && binaryExpression.getOperator().isLogicalOperator())) {
-      raceCondition =
-          expressionBuilder.buildBinaryExpression(
-              raceCondition, CIntegerLiteralExpression.ZERO, BinaryOperator.NOT_EQUALS);
+    // access, which the other CPAs check with the following assumptions. Each pair of accesses
+    // gets its own successor, so that the successor knows which accesses race.
+    ImmutableList.Builder<DataRaceState> successors = ImmutableList.builder();
+    for (ConflictingAccesses conflict : conditions.keySet()) {
+      successors.add(
+          new DataRaceState(
+              successorAccesses,
+              newThreadInfo,
+              threadSynchronizations,
+              heldLocks,
+              lastReleases,
+              Optional.of(conflict),
+              ImmutableList.of(disjunction(conditions.get(conflict).asList()))));
     }
     ImmutableList.Builder<CExpression> noRaceConditions = ImmutableList.builder();
-    for (CExpression condition : conditions) {
+    for (CExpression condition : ImmutableSet.copyOf(conditions.values())) {
       noRaceConditions.add(expressionBuilder.negateExpressionAndSimplify(condition));
     }
-    return ImmutableList.of(
-        new DataRaceState(
-            successorAccesses,
-            newThreadInfo,
-            threadSynchronizations,
-            heldLocks,
-            lastReleases,
-            true,
-            ImmutableList.of(raceCondition)),
-        new DataRaceState(
-            successorAccesses,
-            newThreadInfo,
-            threadSynchronizations,
-            heldLocks,
-            lastReleases,
-            false,
-            noRaceConditions.build()));
+    return successors
+        .add(
+            new DataRaceState(
+                successorAccesses,
+                newThreadInfo,
+                threadSynchronizations,
+                heldLocks,
+                lastReleases,
+                Optional.empty(),
+                noRaceConditions.build()))
+        .build();
+  }
+
+  /** Returns a condition that holds iff one of the given conditions holds. */
+  private CExpression disjunction(List<CExpression> pConditions) throws UnrecognizedCodeException {
+    CExpression disjunction = pConditions.getFirst();
+    for (CExpression condition : pConditions.subList(1, pConditions.size())) {
+      disjunction =
+          expressionBuilder.buildBinaryExpression(
+              disjunction, condition, BinaryOperator.BITWISE_OR);
+    }
+    if (!(disjunction instanceof CBinaryExpression binaryExpression
+        && binaryExpression.getOperator().isLogicalOperator())) {
+      disjunction =
+          expressionBuilder.buildBinaryExpression(
+              disjunction, CIntegerLiteralExpression.ZERO, BinaryOperator.NOT_EQUALS);
+    }
+    return disjunction;
   }
 
   /**

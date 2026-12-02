@@ -25,6 +25,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
@@ -67,6 +69,9 @@ import org.sosy_lab.cpachecker.cpa.arg.path.ARGPath;
 import org.sosy_lab.cpachecker.cpa.arg.path.PathIterator;
 import org.sosy_lab.cpachecker.cpa.concurrent.ConcurrentState;
 import org.sosy_lab.cpachecker.cpa.concurrent.ThreadState;
+import org.sosy_lab.cpachecker.cpa.datarace.DataRaceState;
+import org.sosy_lab.cpachecker.cpa.datarace.DataRaceState.Access;
+import org.sosy_lab.cpachecker.cpa.datarace.DataRaceState.ConflictingAccesses;
 import org.sosy_lab.cpachecker.cpa.threading.ThreadingState;
 import org.sosy_lab.cpachecker.cpa.threading.ThreadingTransferRelation;
 import org.sosy_lab.cpachecker.util.CFAUtils;
@@ -755,12 +760,14 @@ public class CounterexampleToWitness extends AbstractYAMLWitnessExporter {
    * @param pTargetThread the name of the thread that is active at the end of the counterexample
    * @param pEdgeToAssumptions the constraints that hold after executing an edge, in path order
    * @param pWitnessVersion the witness version to build the sequence for
+   * @param pConflictingAccesses the accesses of a data race, with the thread names of the steps
    */
   ViolationSequenceEntry buildViolationSequence(
       ImmutableList<WitnessPathStep> pSteps,
       Optional<String> pTargetThread,
       ImmutableListMultimap<CFAEdge, String> pEdgeToAssumptions,
-      YAMLWitnessVersion pWitnessVersion)
+      YAMLWitnessVersion pWitnessVersion,
+      Optional<ConflictingAccesses> pConflictingAccesses)
       throws IOException {
 
     AstCfaRelation pAstCfaRelation = getASTStructure();
@@ -788,11 +795,22 @@ public class CounterexampleToWitness extends AbstractYAMLWitnessExporter {
     //  The location has to point to the beginning of a statement.'
     // Therefore, an assumption waypoint needs to point to the beginning of the statement before
     // which it is valid
-    // The index of the step in `pSteps` from which each segment was created
-    ImmutableList.Builder<Integer> segmentEdgeIndices = ImmutableList.builder();
     // The target waypoint describes the violating step, so a waypoint for it, e.g., a branching
     // waypoint for a condition containing the violation, could only be passed after the target.
     int violatingStepIndex = pSteps.lastIndexOf(violatingStep(pSteps));
+    // For data races, the targets are the later and the earlier of the two conflicting accesses
+    boolean isDataRace =
+        pWitnessVersion.equals(YAMLWitnessVersion.V2d2)
+            && getSpecification().getProperties().contains(CommonVerificationProperty.DATA_RACE);
+    ImmutableList<Integer> accessSteps =
+        isDataRace
+            ? pConflictingAccesses
+                .flatMap(accesses -> stepsOfAccesses(pSteps, violatingStepIndex, accesses))
+                .orElseGet(() -> lastStepsOfTwoThreads(pSteps, violatingStepIndex))
+            : ImmutableList.of();
+    // Waypoints of the earlier access and of later steps come after it on the path, but the witness
+    // would require to pass them before both accesses
+    int segmentsEnd = isDataRace ? accessSteps.getLast() : violatingStepIndex;
     for (int i = 0; i < violatingStepIndex; i++) {
       WitnessPathStep step = pSteps.get(i);
       List<WaypointRecord> waypoints =
@@ -806,9 +824,9 @@ public class CounterexampleToWitness extends AbstractYAMLWitnessExporter {
               step.newThread(),
               pWitnessVersion);
 
-      if (!waypoints.isEmpty()) {
+      // Steps after the segments still register the threads that they create
+      if (i < segmentsEnd && !waypoints.isEmpty()) {
         segments.add(new SegmentRecord(waypoints));
-        segmentEdgeIndices.add(i);
       }
 
       edgeToCurrentExpressionIndex.compute(
@@ -824,90 +842,113 @@ public class CounterexampleToWitness extends AbstractYAMLWitnessExporter {
     WitnessPathStep lastEdge = violatingStep(pSteps);
     WaypointRecord waypointRecord = targetWaypoint(lastEdge.edge(), pAstCfaRelation);
 
-    if (pWitnessVersion.equals(YAMLWitnessVersion.V2d2)) {
-      if (getSpecification().getProperties().stream()
-          .anyMatch(pProperty -> pProperty.equals(CommonVerificationProperty.DATA_RACE))) {
-        // For data races we need to export a multi target segment which points to the last two
-        // pSteps producing the violation
-        //
-        // For this we assume that the data race violation was found immediately such that
-        // the data-race occured between the execution of the last and second to last thread. This
-        // simplifies the witness, since we do not need to figure out which of the last ARGStates
-        // actually contains the data race.
-        //
-        // For data races we can further filter the edges to not consider function calls and return
-        // edges since the race should not be possible there
-        ImmutableList<WitnessPathStep> edgesWithoutBlankEdges =
-            FluentIterable.from(pSteps)
-                .filter(step -> !(step.edge() instanceof BlankEdge))
-                .filter(edge -> !(edge.edge() instanceof CFunctionReturnEdge))
-                .filter(edge ->
-                    !(edge.edge() instanceof CReturnStatementEdge pStatementReturnEdge
-                            && (pStatementReturnEdge.getExpression().isEmpty()
-                                || hasNoVariables(
-                                    pStatementReturnEdge.getExpression().orElseThrow(),
-                                    pStatementReturnEdge.getPredecessor())))
-                        && !(edge.edge() instanceof CStatementEdge pStatementEdge
-                            && hasNoVariables(
-                                pStatementEdge.getStatement(), pStatementEdge.getPredecessor())))
-                .toList();
-
-        WitnessPathStep lastEdgeOnThread = edgesWithoutBlankEdges.getLast();
-        OptionalInt lastThreadId =
-            getThreadIdIfExists(
-                lastEdgeOnThread.currentThread(), threadNameToIdBuilder.buildOrThrow());
-        Verify.verify(lastThreadId.isPresent(), "Last thread ID should be present for data races");
-
-        OptionalInt secondToLastThreadId = OptionalInt.empty();
-        Optional<WitnessPathStep> lastEdgeOnDifferentThread = Optional.empty();
-        ImmutableMap<String, Integer> threadNameToId = threadNameToIdBuilder.buildOrThrow();
-        for (WitnessPathStep edge :
-            edgesWithoutBlankEdges.reverse().subList(1, edgesWithoutBlankEdges.size())) {
-          secondToLastThreadId = getThreadIdIfExists(edge.currentThread(), threadNameToId);
-
-          if (secondToLastThreadId.isPresent()
-              && secondToLastThreadId.orElseThrow() != lastThreadId.orElseThrow()) {
-            lastEdgeOnDifferentThread = Optional.of(edge);
-            break;
-          }
-        }
-
-        Verify.verify(
-            secondToLastThreadId.isPresent(),
-            "Second to last thread ID should be present for data races");
-
-        ImmutableList<WaypointRecord> targetWaypoints =
-            ImmutableList.of(
-                targetWaypoint(lastEdgeOnThread.edge(), pAstCfaRelation).withThreadId(lastThreadId),
-                targetWaypoint(lastEdgeOnDifferentThread.orElseThrow().edge(), pAstCfaRelation)
-                    .withThreadId(secondToLastThreadId));
-
-        // Drop waypoints of edges at or after the first access. On the path they come after this
-        // access, but the witness would require to pass them before both accesses.
-        // Steps are compared by value and may repeat in loops. All later equal steps would have
-        // been chosen above, so the last occurrence is the first access.
-        int firstAccessIndex = pSteps.lastIndexOf(lastEdgeOnDifferentThread.orElseThrow());
-        ImmutableList<SegmentRecord> allSegments = segments.build();
-        ImmutableList<Integer> allSegmentEdgeIndices = segmentEdgeIndices.build();
-        segments = ImmutableList.builder();
-        for (int i = 0; i < allSegments.size(); i++) {
-          if (allSegmentEdgeIndices.get(i) < firstAccessIndex) {
-            segments.add(allSegments.get(i));
-          }
-        }
-
-        segments.add(new SegmentRecord(targetWaypoints));
-      } else {
-        segments.add(
-            SegmentRecord.ofOnlyElement(
-                waypointRecord.withThreadId(
-                    getThreadIdIfExists(pTargetThread, threadNameToIdBuilder.buildOrThrow()))));
-      }
+    if (isDataRace) {
+      ImmutableMap<String, Integer> threadNameToId = threadNameToIdBuilder.buildOrThrow();
+      segments.add(
+          new SegmentRecord(
+              FluentIterable.from(accessSteps)
+                  .transform(pSteps::get)
+                  .transform(step ->
+                      targetWaypoint(step.edge(), pAstCfaRelation)
+                          .withThreadId(getThreadIdIfExists(step.currentThread(), threadNameToId)))
+                  .toList()));
+    } else if (pWitnessVersion.equals(YAMLWitnessVersion.V2d2)) {
+      segments.add(
+          SegmentRecord.ofOnlyElement(
+              waypointRecord.withThreadId(
+                  getThreadIdIfExists(pTargetThread, threadNameToIdBuilder.buildOrThrow()))));
     } else {
       segments.add(SegmentRecord.ofOnlyElement(waypointRecord));
     }
 
     return new ViolationSequenceEntry(getMetadata(pWitnessVersion), segments.build());
+  }
+
+  /**
+   * Returns the indices of the steps of the later and the earlier of the given accesses: the last
+   * steps up to the violating step in which their threads pass their edges.
+   */
+  private static Optional<ImmutableList<Integer>> stepsOfAccesses(
+      List<WitnessPathStep> pSteps, int pViolatingStepIndex, ConflictingAccesses pAccesses) {
+    int later = lastIndexOf(pSteps, pViolatingStepIndex + 1, performs(pAccesses.later()));
+    int earlier = lastIndexOf(pSteps, later, performs(pAccesses.earlier()));
+    return earlier < 0 ? Optional.empty() : Optional.of(ImmutableList.of(later, earlier));
+  }
+
+  /** Matches the steps in which the thread of the access passes its edge. */
+  private static Predicate<WitnessPathStep> performs(Access pAccess) {
+    return step ->
+        step.edge().equals(pAccess.edge())
+            && step.currentThread().equals(Optional.of(pAccess.thread()));
+  }
+
+  /**
+   * Returns the indices of the steps of the later and the earlier access of a data race, assuming
+   * that the race occurred between the last steps of two different threads.
+   */
+  private ImmutableList<Integer> lastStepsOfTwoThreads(
+      List<WitnessPathStep> pSteps, int pViolatingStepIndex) {
+    int later = lastIndexOf(pSteps, pViolatingStepIndex + 1, this::mayAccessMemory);
+    Optional<String> laterThread = pSteps.get(later).currentThread();
+    Verify.verify(laterThread.isPresent(), "Last thread should be present for data races");
+    int earlier =
+        lastIndexOf(
+            pSteps,
+            later,
+            step ->
+                mayAccessMemory(step)
+                    && step.currentThread().isPresent()
+                    && !step.currentThread().equals(laterThread));
+    Verify.verify(earlier >= 0, "Second to last thread should be present for data races");
+    return ImmutableList.of(later, earlier);
+  }
+
+  /**
+   * Whether the step may access memory. Blank edges, returns from functions, and statements without
+   * variables do not.
+   */
+  private boolean mayAccessMemory(WitnessPathStep pStep) {
+    return switch (pStep.edge()) {
+      case BlankEdge _, CFunctionReturnEdge _ -> false;
+      case CReturnStatementEdge returnEdge ->
+          returnEdge.getExpression().isPresent()
+              && !hasNoVariables(
+                  returnEdge.getExpression().orElseThrow(), returnEdge.getPredecessor());
+      case CStatementEdge statementEdge ->
+          !hasNoVariables(statementEdge.getStatement(), statementEdge.getPredecessor());
+      default -> true;
+    };
+  }
+
+  /** Returns the index of the last step before {@code pEnd} that matches, or -1 if none does. */
+  private static int lastIndexOf(
+      List<WitnessPathStep> pSteps, int pEnd, Predicate<WitnessPathStep> pPredicate) {
+    for (int i = pEnd - 1; i >= 0; i--) {
+      if (pPredicate.test(pSteps.get(i))) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * Returns the accesses of the data race found at the given state, if known, with the names of
+   * their threads used by {@link #getCurrentThreadNameIfExists}.
+   */
+  private static Optional<ConflictingAccesses> getConflictingAccesses(ARGState pState) {
+    DataRaceState dataRaceState = extractStateByType(pState, DataRaceState.class);
+    ThreadingState threadingState = extractStateByType(pState, ThreadingState.class);
+    if (dataRaceState == null || threadingState == null) {
+      return Optional.empty();
+    }
+    Function<Access, Access> toProgramThread =
+        access -> new Access(access.edge(), threadingState.getProgramThread(access.thread()));
+    return dataRaceState
+        .getConflictingAccesses()
+        .map(accesses ->
+            new ConflictingAccesses(
+                toProgramThread.apply(accesses.earlier()),
+                toProgramThread.apply(accesses.later())));
   }
 
   /**
@@ -1047,7 +1088,8 @@ public class CounterexampleToWitness extends AbstractYAMLWitnessExporter {
             steps,
             getCurrentThreadNameIfExists(targetPath.getLastState(), lastEdge),
             edgeToAssumptionsBuilder.build(),
-            pWitnessVersion),
+            pWitnessVersion,
+            getConflictingAccesses(targetPath.getLastState())),
         pPath);
   }
 }

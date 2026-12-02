@@ -86,6 +86,10 @@ class MemoryAccess {
     return locks;
   }
 
+  CFAEdge getEdge() {
+    return edge;
+  }
+
   int getAccessEpoch() {
     return accessEpoch;
   }

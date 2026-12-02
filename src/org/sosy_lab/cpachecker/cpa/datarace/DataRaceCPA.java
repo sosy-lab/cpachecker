@@ -11,6 +11,7 @@ package org.sosy_lab.cpachecker.cpa.datarace;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.Iterables;
+import java.util.Optional;
 import java.util.Set;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
 import org.sosy_lab.common.log.LogManager;
@@ -76,6 +77,7 @@ public class DataRaceCPA extends AbstractCPA {
   @Override
   public AbstractState getInitialState(CFANode node, StateSpacePartition partition)
       throws InterruptedException {
-    return new DataRaceState(ImmutableMap.of("main", new ThreadInfo("main", 0, true)), false);
+    return new DataRaceState(
+        ImmutableMap.of("main", new ThreadInfo("main", 0, true)), Optional.empty());
   }
 }
