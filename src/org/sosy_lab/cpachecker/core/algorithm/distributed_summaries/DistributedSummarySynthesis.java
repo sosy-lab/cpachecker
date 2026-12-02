@@ -45,6 +45,7 @@ import org.sosy_lab.cpachecker.core.interfaces.StatisticsProvider;
 import org.sosy_lab.cpachecker.core.reachedset.ReachedSet;
 import org.sosy_lab.cpachecker.core.specification.Specification;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
+import org.sosy_lab.cpachecker.util.automaton.TargetLocationProviderImpl;
 import org.sosy_lab.java_smt.api.SolverException;
 
 /**
@@ -123,9 +124,10 @@ public class DistributedSummarySynthesis implements Algorithm, StatisticsProvide
     SEQUENTIAL
   }
 
-  // Decomposition and instrumentation depend on this analysis configuration. A later restart
-  // may use the same CFA with different boundaries, so it must not reuse this cache.
-  private final Map<CFA, Modification> modifiedBlockGraphCache = new HashMap<>();
+  // Cache is static because it is shared between different instances of
+  // DistributedSummarySynthesis: node ids in the messages between blocks only match if all
+  // instances use the same instrumented copy of the CFA.
+  private static final Map<CFA, Modification> modifiedBlockGraphCache = new HashMap<>();
 
   public DistributedSummarySynthesis(
       Configuration pConfig,
@@ -176,6 +178,22 @@ public class DistributedSummarySynthesis implements Algorithm, StatisticsProvide
     dssStats.getDecompositionTimer().stop();
     blockGraph.checkConsistency(shutdownManager.getNotifier());
     return blockGraph;
+  }
+
+  private ImmutableSet<CFANode> findTargetLocations() {
+    return new TargetLocationProviderImpl(shutdownManager.getNotifier(), logger, initialCFA)
+        .tryGetAutomatonTargetLocations(initialCFA.getMainFunction(), spec);
+  }
+
+  private void logTargetBlocks(BlockGraph pBlockGraph, ImmutableSet<CFANode> pTargetLocations) {
+    long targetBlocks =
+        pBlockGraph.getNodes().stream().filter(b -> b.containsTarget(pTargetLocations)).count();
+    logger.logf(
+        Level.INFO,
+        "%d of %d blocks contain one of %d target locations.",
+        targetBlocks,
+        pBlockGraph.getNodes().size(),
+        pTargetLocations.size());
   }
 
   private Modification modifyBlockGraph(BlockGraph blockGraph) {
@@ -234,8 +252,11 @@ public class DistributedSummarySynthesis implements Algorithm, StatisticsProvide
       BlockGraph blockGraph;
       if (decompositionOptions.generateBlockGraphOnly()) {
         blockGraph = decompose(decompositionOptions.getConfiguredDecomposition());
+        ImmutableSet<CFANode> targetLocations = findTargetLocations();
+        logTargetBlocks(blockGraph, targetLocations);
         JSON.writeJSONString(
-            blockGraph.getExportData(initialCFA), decompositionOptions.getBlockCFAFile());
+            blockGraph.getExportData(initialCFA, targetLocations),
+            decompositionOptions.getBlockCFAFile());
         logger.logf(
             Level.INFO, "Block graph exported to %s.", decompositionOptions.getBlockCFAFile());
         return AlgorithmStatus.NO_PROPERTY_CHECKED;
