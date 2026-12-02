@@ -117,14 +117,14 @@ public class InliningDecomposition implements DssBlockDecomposition {
           Function<String, String> predMapper =
               predecessorMapper(scc, node, idsInScc, callingBlockId, stack, previousStack);
 
-              return copyWithMappedBlockIds(
-                  node,
-                  id -> blockId(id, stack),
-                  predecessorFilter,
-                  predMapper,
-                  successorFilter,
-                  succMapper);
-            });
+          return copyWithMappedBlockIds(
+              node,
+              id -> blockId(id, stack),
+              predecessorFilter,
+              predMapper,
+              successorFilter,
+              succMapper);
+        });
   }
 
   /**
