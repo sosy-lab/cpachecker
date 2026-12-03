@@ -308,16 +308,9 @@ public class ConfigurationFileChecks {
       checkOption(config, "analysis.machineModel");
 
       if (!configFile.toString().contains("svcomp")) {
-
         if (!configFile.toString().contains("lockator")) {
           checkOption(config, "cpa.predicate.memoryAllocationsAlwaysSucceed");
         }
-
-        // Should not be changed for SV-COMP configs, but was in 2016 and 2017
-        checkOption(config, "cpa.smg.arrayAllocationFunctions");
-        checkOption(config, "cpa.smg.deallocationFunctions");
-        checkOption(config, "cpa.smg.memoryAllocationFunctions");
-        checkOption(config, "cpa.smg.zeroingMemoryAllocation");
       }
 
       checkOption(config, "cfa.assumeFunctions");
@@ -327,7 +320,6 @@ public class ConfigurationFileChecks {
       checkOption(config, "cpa.predicate.memoryAllocationFunctions");
       checkOption(config, "cpa.predicate.memoryFreeFunctionName");
       checkOption(config, "cpa.predicate.nondetFunctionsRegexp");
-      checkOption(config, "cpa.smg.externalAllocationFunction");
     }
   }
 
