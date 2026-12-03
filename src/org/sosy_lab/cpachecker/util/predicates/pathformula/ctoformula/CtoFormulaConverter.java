@@ -49,6 +49,7 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CInitializers;
 import org.sosy_lab.cpachecker.cfa.ast.c.CIntegerLiteralExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CLeftHandSide;
 import org.sosy_lab.cpachecker.cfa.ast.c.CParameterDeclaration;
+import org.sosy_lab.cpachecker.cfa.ast.c.CPointerExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CRightHandSide;
 import org.sosy_lab.cpachecker.cfa.ast.c.CRightHandSideVisitor;
 import org.sosy_lab.cpachecker.cfa.ast.c.CSimpleDeclaration;
@@ -88,6 +89,7 @@ import org.sosy_lab.cpachecker.cpa.value.type.NumericValue;
 import org.sosy_lab.cpachecker.cpa.value.type.Value;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
 import org.sosy_lab.cpachecker.exceptions.UnsupportedCodeException;
+import org.sosy_lab.cpachecker.util.BuiltinAtomicFunctions;
 import org.sosy_lab.cpachecker.util.Pair;
 import org.sosy_lab.cpachecker.util.StandardFunctions;
 import org.sosy_lab.cpachecker.util.floatingpoint.FloatValue;
@@ -156,7 +158,12 @@ public class CtoFormulaConverter extends LanguageToSmtConverter<CType> {
           "memset", "memset");
 
   private static final ImmutableSet<String> SIDE_EFFECT_FUNCTIONS =
-      ImmutableSet.of("memcpy", "memmove", "memset");
+      ImmutableSet.<String>builder()
+          .add("memcpy", "memmove", "memset", "strcpy")
+          // the atomic builtins that write to the object their pointer argument designates,
+          // i.e. all of them except __atomic_load_n and the fences
+          .addAll(BuiltinAtomicFunctions.getSideEffectFunctionNames())
+          .build();
 
   // names for special variables needed to deal with functions
   @Deprecated
@@ -230,7 +237,7 @@ public class CtoFormulaConverter extends LanguageToSmtConverter<CType> {
         || !options.ignoreIrrelevantFields()) {
       return true;
     }
-    CCompositeType compositeType = pCompositeType.withoutQualifiers();
+    CCompositeType compositeType = pCompositeType.asUnqualified();
     return variableClassification
         .orElseThrow()
         .getRelevantFields()
@@ -314,7 +321,7 @@ public class CtoFormulaConverter extends LanguageToSmtConverter<CType> {
               // https://en.wikipedia.org/wiki/Long_double#Implementations
               // The x87 extended precision has 15+63 bits:
               // https://en.wikipedia.org/wiki/Extended_precision#x86_extended_precision_format
-              return FormulaType.getFloatingPointType(15, 63);
+              return FormulaType.getFloatingPointTypeFromSizesWithoutHiddenBit(15, 63);
             } else {
               throw new AssertionError(
                   "Missing implementation of long double for machine model " + machineModel);
@@ -323,7 +330,7 @@ public class CtoFormulaConverter extends LanguageToSmtConverter<CType> {
           return FormulaType.getDoublePrecisionFloatingPointType();
         }
         case FLOAT128 -> {
-          return FormulaType.getFloatingPointType(15, 112);
+          return FormulaType.getFloatingPointTypeFromSizesWithoutHiddenBit(15, 112);
         }
         default -> {}
       }
@@ -555,14 +562,15 @@ public class CtoFormulaConverter extends LanguageToSmtConverter<CType> {
               typeHandler.getPointerType(),
               fmgr.getIntegerFormulaManager().makeNumber(n));
       stringLitToFormula.put(literal, result);
-
-      // In principle, we could add constraints that the addresses of all these string literals
-      // are unique and do not overlap, like we do with regular allocations in the pointeraliasing
-      // package. But this is likely rarely useful in practice.
-      // But we have seen code that relies on the address being non-null, so encode that.
-      constraints.addConstraint(
-          fmgr.makeNot(fmgr.makeEqual(result, fmgr.makeNumber(typeHandler.getPointerType(), 0))));
     }
+
+    // In principle, we could add constraints that the addresses of all these string literals
+    // are unique and do not overlap, like we do with regular allocations in the pointeraliasing
+    // package. But this is likely rarely useful in practice.
+    // But we have seen code that relies on the address being non-null, so encode that.
+    // The formula is cached, but every path formula that uses it needs the constraint.
+    constraints.addConstraint(
+        fmgr.makeNot(fmgr.makeEqual(result, fmgr.makeNumber(typeHandler.getPointerType(), 0))));
 
     return result;
   }
@@ -765,15 +773,11 @@ public class CtoFormulaConverter extends LanguageToSmtConverter<CType> {
   private void addRangeConstraint(final Formula variable, CType type, Constraints constraints) {
     type = type.getCanonicalType();
     if (type instanceof CSimpleType sType && ((CSimpleType) type).getType().isIntegerType()) {
-      final FormulaType<Formula> numberType = fmgr.getFormulaType(variable);
       final boolean signed = machineModel.isSigned(sType);
-      final Formula lowerBound =
-          fmgr.makeNumber(numberType, machineModel.getMinimalIntegerValue(sType));
-      final Formula upperBound =
-          fmgr.makeNumber(numberType, machineModel.getMaximalIntegerValue(sType));
 
       constraints.addConstraint(fmgr.makeDomainRangeConstraint(variable, signed));
-      constraints.addConstraint(fmgr.makeRangeConstraint(variable, lowerBound, upperBound, signed));
+      constraints.addConstraint(
+          CtoFormulaTypeUtils.makeRangeConstraint(fmgr, variable, sType, machineModel));
     }
   }
 
@@ -996,13 +1000,14 @@ public class CtoFormulaConverter extends LanguageToSmtConverter<CType> {
       }
       Value floatValue =
           AbstractExpressionValueVisitor.castCValue(intValue, targetType, machineModel, logger);
+
       return new CFloatLiteralExpression(
           e.getFileLocation(),
           machineModel,
           targetType,
           FloatValue.fromInteger(
               FloatValue.Format.fromCType(machineModel, targetType),
-              floatValue.asNumericValue().bigIntegerValue()));
+              ((NumericValue) floatValue).bigIntegerValue()));
     }
 
     return pExp;
@@ -1715,8 +1720,22 @@ public class CtoFormulaConverter extends LanguageToSmtConverter<CType> {
       Constraints constraints,
       ErrorConditions errorConditions)
       throws UnrecognizedCodeException {
+    if (options.abortOnPointerWrites() && isPointerTarget(exp)) {
+      throw new UnsupportedCodeException("write through pointer", edge, exp);
+    }
     return exp.accept(
         new LvalueVisitor(this, edge, function, ssa, pts, constraints, errorConditions));
+  }
+
+  /** Whether the expression refers to memory through a pointer, e.g., {@code p->f[i]}. */
+  private static boolean isPointerTarget(CExpression pExp) {
+    return switch (pExp) {
+      case CFieldReference f -> f.isPointerDereference() || isPointerTarget(f.getFieldOwner());
+      case CArraySubscriptExpression a ->
+          a.getArrayExpression().getExpressionType().getCanonicalType() instanceof CPointerType
+              || isPointerTarget(a.getArrayExpression());
+      default -> pExp instanceof CPointerExpression;
+    };
   }
 
   <T extends Formula> T ifTrueThenOneElseZero(FormulaType<T> type, BooleanFormula pCond) {
@@ -1959,7 +1978,10 @@ public class CtoFormulaConverter extends LanguageToSmtConverter<CType> {
     String result = null;
     if (UNSUPPORTED_FUNCTIONS.containsKey(functionName)) {
       result = UNSUPPORTED_FUNCTIONS.get(functionName);
-    } else if (functionName.startsWith("__atomic_")) {
+    } else if (functionName.startsWith("__atomic_")
+        && !BuiltinAtomicFunctions.isBuiltinAtomicFunction(functionName)) {
+      // Atomic builtins we do not encode must be rejected rather than treated as pure external
+      // functions: silently ignoring an atomic store would yield a wrong verdict.
       result = "atomic operations";
     } else if (StandardFunctions.C11_MATH_H_FUNCTIONS.contains(functionName)) {
       // Some of these functions are actually supported, but handled before this check here.

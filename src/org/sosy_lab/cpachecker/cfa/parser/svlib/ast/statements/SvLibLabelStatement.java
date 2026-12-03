@@ -11,6 +11,7 @@ package org.sosy_lab.cpachecker.cfa.parser.svlib.ast.statements;
 import java.io.Serial;
 import java.util.List;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
+import org.sosy_lab.cpachecker.cfa.ast.svlib.SmtLibSymbols;
 import org.sosy_lab.cpachecker.cfa.ast.svlib.specification.SvLibTagProperty;
 import org.sosy_lab.cpachecker.cfa.ast.svlib.specification.SvLibTagReference;
 import org.sosy_lab.cpachecker.cfa.parser.svlib.ast.SvLibParsingAstNodeVisitor;
@@ -40,8 +41,8 @@ public final class SvLibLabelStatement extends SvLibControlFlowStatement {
   }
 
   @Override
-  public String toASTString() {
-    return "(label " + label + ")";
+  public String toASTStringWithoutTags() {
+    return "(label " + SmtLibSymbols.quoteIfNeeded(label) + ")";
   }
 
   public String getLabel() {

@@ -106,6 +106,23 @@ public class CFormulaEncodingWithPointerAliasingOptions extends CFormulaEncoding
   @Option(
       secure = true,
       description =
+          "Number of the most recently allocated zeroed blocks (e.g., by calloc) whose zero bytes"
+              + " are tracked for reads with any type. Each block adds conditions to every heap"
+              + " read. Use 0 to disable the tracking.")
+  @IntegerOption(min = 0)
+  private int maxTrackedZeroedBlocks = 5;
+
+  @Option(
+      secure = true,
+      description =
+          "Number of writes after its allocation up to which a zeroed block is tracked (see"
+              + " maxTrackedZeroedBlocks). Each write adds a condition to every heap read.")
+  @IntegerOption(min = 0)
+  private int maxWritesToZeroedBlock = 20;
+
+  @Option(
+      secure = true,
+      description =
           "When a string literal initializer is encountered, initialize the contents of the char"
               + " array with the contents of the string literal instead of just assigning a fresh"
               + " non-det address to it")
@@ -179,24 +196,16 @@ public class CFormulaEncodingWithPointerAliasingOptions extends CFormulaEncoding
   }
 
   boolean isDynamicMemoryFunction(final String name) {
-    return isSuccessfulAllocFunctionName(name)
-        || isSuccessfulZallocFunctionName(name)
-        || isMemoryAllocationFunction(name)
-        || isMemoryAllocationFunctionWithZeroing(name)
+    return isMemoryAllocationFunction(name)
         || isMemoryReallocFunction(name)
         || isMemoryFreeFunction(name);
   }
 
-  boolean isSuccessfulAllocFunctionName(final String name) {
-    return successfulAllocFunctionName.equals(name);
-  }
-
-  boolean isSuccessfulZallocFunctionName(final String name) {
-    return successfulZallocFunctionName.equals(name);
-  }
-
-  boolean isDynamicAllocVariableName(final String name) {
-    return isSuccessfulAllocFunctionName(name) || isSuccessfulZallocFunctionName(name);
+  @Override
+  public boolean isMemoryAllocationFunction(final String name) {
+    return super.isMemoryAllocationFunction(name)
+        || successfulAllocFunctionName.equals(name)
+        || successfulZallocFunctionName.equals(name);
   }
 
   String getSuccessfulAllocFunctionName() {
@@ -207,8 +216,18 @@ public class CFormulaEncodingWithPointerAliasingOptions extends CFormulaEncoding
     return successfulZallocFunctionName;
   }
 
-  boolean makeMemoryAllocationsAlwaysSucceed() {
-    return memoryAllocationsAlwaysSucceed;
+  @Override
+  public boolean isMemoryAllocationFunctionWithZeroing(final String functionName) {
+    return super.isMemoryAllocationFunctionWithZeroing(functionName)
+        || successfulZallocFunctionName.equals(functionName);
+  }
+
+  @Override
+  public boolean memoryAllocationFunctionSucceeds(String function) {
+    return memoryAllocationsAlwaysSucceed
+        || super.memoryAllocationFunctionSucceeds(function)
+        || function.equals(successfulAllocFunctionName)
+        || function.equals(successfulZallocFunctionName);
   }
 
   boolean revealAllocationTypeFromLHS() {
@@ -249,6 +268,14 @@ public class CFormulaEncodingWithPointerAliasingOptions extends CFormulaEncoding
 
   public boolean useQuantifiersOnArrays() {
     return useQuantifiersOnArrays;
+  }
+
+  int maxTrackedZeroedBlocks() {
+    return maxTrackedZeroedBlocks;
+  }
+
+  int maxWritesToZeroedBlock() {
+    return maxWritesToZeroedBlock;
   }
 
   boolean handleStringLiteralInitializers() {

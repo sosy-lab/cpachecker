@@ -8,6 +8,8 @@
 
 package org.sosy_lab.cpachecker.util.floatingpoint;
 
+import static org.sosy_lab.java_smt.api.FormulaType.getFloatingPointTypeFromSizesWithoutHiddenBit;
+
 import com.google.common.base.Ascii;
 import com.google.common.base.CharMatcher;
 import com.google.common.base.Preconditions;
@@ -172,7 +174,7 @@ public final class FloatValue extends Number implements Comparable<FloatValue> {
   private FloatValue lookupSqrtT1() {
     return CONSTANTS.computeIfAbsent(
         new ConstantsKey(format, ConstantsName.SQRT_INITIAL_T, 1),
-        (ConstantsKey val) -> fromInteger(format, 48).divideSlow(fromInteger(format, 17)));
+        _ -> fromInteger(format, 48).divideSlow(fromInteger(format, 17)));
   }
 
   /**
@@ -183,7 +185,7 @@ public final class FloatValue extends Number implements Comparable<FloatValue> {
   private FloatValue lookupSqrtT2() {
     return CONSTANTS.computeIfAbsent(
         new ConstantsKey(format, ConstantsName.SQRT_INITIAL_T, 2),
-        (ConstantsKey val) -> fromInteger(format, 32).divideSlow(fromInteger(format, 17)));
+        _ -> fromInteger(format, 32).divideSlow(fromInteger(format, 17)));
   }
 
   /**
@@ -2055,7 +2057,7 @@ public final class FloatValue extends Number implements Comparable<FloatValue> {
   private static BigInteger factorial(int k, Map<Integer, BigInteger> pFacMap) {
     return pFacMap.computeIfAbsent(
         k,
-        (Integer arg1) -> {
+        _ -> {
           if (k == 0 || k == 1) {
             return BigInteger.ONE;
           }
@@ -2588,12 +2590,11 @@ public final class FloatValue extends Number implements Comparable<FloatValue> {
       return BigInteger.ZERO;
     } else {
       return toInteger()
-          .orElseGet(
-              () -> {
-                Format extendedPrecision = new Format(format.expBits, format.sigBits + 1);
-                BigInteger infinity = maxValue(extendedPrecision).toInteger().orElseThrow();
-                return isNegative() ? infinity.negate() : infinity;
-              });
+          .orElseGet(() -> {
+            Format extendedPrecision = new Format(format.expBits, format.sigBits + 1);
+            BigInteger infinity = maxValue(extendedPrecision).toInteger().orElseThrow();
+            return isNegative() ? infinity.negate() : infinity;
+          });
     }
   }
 
@@ -2695,7 +2696,8 @@ public final class FloatValue extends Number implements Comparable<FloatValue> {
 
   /** Convert a {@link FloatingPointNumber} to {@link FloatValue} */
   public static FloatValue fromFloatingPointNumber(FloatingPointNumber pNumber) {
-    Format format = new Format(pNumber.getExponentSize(), pNumber.getMantissaSize());
+    Format format =
+        new Format(pNumber.getExponentSize(), pNumber.getMantissaSizeWithoutHiddenBit());
     long exponent = pNumber.getExponent().longValue() - format.bias();
     BigInteger significand = pNumber.getMantissa();
     if (exponent >= format.minExp() && exponent <= format.maxExp()) {
@@ -2712,8 +2714,7 @@ public final class FloatValue extends Number implements Comparable<FloatValue> {
         Sign.of(sign),
         BigInteger.valueOf(exponent + format.bias()),
         significand.clearBit(format.sigBits()),
-        format.expBits(),
-        format.sigBits());
+        getFloatingPointTypeFromSizesWithoutHiddenBit(format.expBits(), format.sigBits()));
   }
 
   /** Convert a <code>float</code> to {@link FloatValue} */

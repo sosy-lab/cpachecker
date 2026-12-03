@@ -8,13 +8,14 @@
 
 package org.sosy_lab.cpachecker.cfa.parser.svlib.ast.statements;
 
-import com.google.common.base.Joiner;
 import com.google.common.collect.ImmutableList;
 import java.io.Serial;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
 import org.sosy_lab.cpachecker.cfa.ast.svlib.specification.SvLibTagProperty;
 import org.sosy_lab.cpachecker.cfa.ast.svlib.specification.SvLibTagReference;
+import org.sosy_lab.cpachecker.cfa.parser.svlib.ast.SvLibParsingAstNode;
 import org.sosy_lab.cpachecker.cfa.parser.svlib.ast.SvLibParsingAstNodeVisitor;
 import org.sosy_lab.cpachecker.cfa.parser.svlib.ast.SvLibSimpleParsingDeclaration;
 
@@ -46,8 +47,10 @@ public final class SvLibHavocStatement extends SvLibStatement {
   }
 
   @Override
-  public String toASTString() {
-    return "(havoc (" + Joiner.on(" ").join(variables) + "))";
+  public String toASTStringWithoutTags() {
+    return variables.stream()
+        .map(SvLibParsingAstNode::toASTString)
+        .collect(Collectors.joining(" ", "(havoc ", ")"));
   }
 
   @Override

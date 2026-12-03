@@ -9,13 +9,17 @@
 package org.sosy_lab.cpachecker.core.algorithm.mpor.pthreads;
 
 import static com.google.common.base.Preconditions.checkArgument;
+import static org.sosy_lab.cpachecker.core.algorithm.mpor.pthreads.PthreadObjectSubstitution.isPthreadObjectType;
 
+import com.google.common.collect.ImmutableList;
 import java.util.Optional;
 import org.sosy_lab.cpachecker.cfa.ast.AAstNode;
+import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
 import org.sosy_lab.cpachecker.cfa.ast.c.CExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CExpressionAssignmentStatement;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFieldReference;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCall;
+import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCallExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCallStatement;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
@@ -24,10 +28,10 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CUnaryExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CDeclarationEdge;
+import org.sosy_lab.cpachecker.cfa.model.c.CFunctionSummaryEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CStatementEdge;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.MPORUtil;
-import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.strings.SeqStringUtil;
 import org.sosy_lab.cpachecker.exceptions.UnsupportedCodeException;
 
 public class PthreadUtil {
@@ -42,10 +46,15 @@ public class PthreadUtil {
         return Optional.of(functionCall);
       }
     }
+    if (pCfaEdge instanceof CFunctionSummaryEdge functionSummaryEdge) {
+      return Optional.of(functionSummaryEdge.getExpression());
+    }
     return Optional.empty();
   }
 
-  public static PthreadFunctionType getPthreadFunctionType(CFunctionCall pFunctionCall) {
+  public static PthreadFunctionType getPthreadFunctionType(CFunctionCall pFunctionCall)
+      throws UnsupportedCodeException {
+
     String functionName =
         pFunctionCall.getFunctionCallExpression().getFunctionNameExpression().toASTString();
     for (PthreadFunctionType functionType : PthreadFunctionType.values()) {
@@ -53,12 +62,13 @@ public class PthreadUtil {
         return functionType;
       }
     }
-    throw new IllegalArgumentException(
-        "could not extract any PthreadFunctionType from pFunctionCall: "
-            + pFunctionCall.toASTString());
+    throw new UnsupportedCodeException(
+        "Could not extract any PthreadFunctionType from pFunctionCall: "
+            + pFunctionCall.toASTString(),
+        null);
   }
 
-  public static CIdExpression extractPthreadObject(
+  public static CExpression getParameterExpressionAtPthreadObjectTypeIndex(
       CFunctionCall pFunctionCall, PthreadObjectType pPthreadObjectType)
       throws UnsupportedCodeException {
 
@@ -70,14 +80,23 @@ public class PthreadUtil {
 
     PthreadFunctionType functionType = getPthreadFunctionType(pFunctionCall);
     int parameterIndex = functionType.getParameterIndex(pPthreadObjectType);
+    return pFunctionCall.getFunctionCallExpression().getParameterExpressions().get(parameterIndex);
+  }
+
+  public static CIdExpression extractPthreadObject(
+      CFunctionCall pFunctionCall, PthreadObjectType pPthreadObjectType)
+      throws UnsupportedCodeException {
+
     CExpression parameterExpression =
-        pFunctionCall.getFunctionCallExpression().getParameterExpressions().get(parameterIndex);
+        getParameterExpressionAtPthreadObjectTypeIndex(pFunctionCall, pPthreadObjectType);
     CExpression expression = MPORUtil.getOperandFromUnaryExpression(parameterExpression);
     // first handle pthread_t, the only pthread object type that may not be a pointer
-    if (pPthreadObjectType.equals(PthreadObjectType.PTHREAD_T)
-        && functionType.isPthreadTPointer()) {
-      if (expression instanceof CIdExpression pthreadT) {
-        return pthreadT;
+    if (pPthreadObjectType.equals(PthreadObjectType.PTHREAD_T)) {
+      PthreadFunctionType functionType = getPthreadFunctionType(pFunctionCall);
+      if (functionType.isPthreadTPointer()) {
+        if (expression instanceof CIdExpression pthreadT) {
+          return pthreadT;
+        }
       }
     } else {
       if (expression instanceof CIdExpression idExpression) {
@@ -89,15 +108,39 @@ public class PthreadUtil {
         }
       }
     }
-    throw new IllegalArgumentException(
+    throw new UnsupportedCodeException(
         String.format(
-            "could not extract pthread object of type %s from expression %s",
-            pPthreadObjectType, parameterExpression.toASTString()));
+            "Could not extract pthread object of type %s from expression %s",
+            pPthreadObjectType, parameterExpression.toASTString()),
+        null);
   }
 
   // START_ROUTINE =================================================================================
 
-  public static CFunctionDeclaration extractStartRoutineDeclaration(CFunctionCall pFunctionCall) {
+  public static CFunctionCall createStartRoutineFunctionCall(
+      CFunctionDeclaration pStartRoutineDeclaration, Optional<CExpression> pParameter) {
+
+    if (pParameter.isPresent()) {
+      checkArgument(pStartRoutineDeclaration.getType().getParameters().size() == 1);
+    } else {
+      checkArgument(pStartRoutineDeclaration.getType().getParameters().isEmpty());
+    }
+
+    CFunctionCallExpression initRoutineCallExpression =
+        new CFunctionCallExpression(
+            FileLocation.DUMMY,
+            pStartRoutineDeclaration.getType(),
+            new CIdExpression(FileLocation.DUMMY, pStartRoutineDeclaration),
+            pParameter.isPresent()
+                ? ImmutableList.of(pParameter.orElseThrow())
+                : ImmutableList.of(),
+            pStartRoutineDeclaration);
+    return new CFunctionCallStatement(FileLocation.DUMMY, initRoutineCallExpression);
+  }
+
+  public static CFunctionDeclaration extractStartRoutineDeclaration(CFunctionCall pFunctionCall)
+      throws UnsupportedCodeException {
+
     PthreadFunctionType functionType = getPthreadFunctionType(pFunctionCall);
     int startRoutineIndex = functionType.getParameterIndex(PthreadObjectType.START_ROUTINE);
     CExpression startRoutineParameter =
@@ -114,12 +157,15 @@ public class PthreadUtil {
         }
       }
     }
-    throw new IllegalArgumentException(
-        "could not extract start_routine declaration from pFunctionCall: "
-            + pFunctionCall.toASTString());
+    throw new UnsupportedCodeException(
+        "Could not extract start_routine declaration from pFunctionCall: "
+            + pFunctionCall.toASTString(),
+        null);
   }
 
-  public static CExpression extractStartRoutineArg(CFunctionCall pFunctionCall) {
+  public static CExpression extractStartRoutineArg(CFunctionCall pFunctionCall)
+      throws UnsupportedCodeException {
+
     checkArgument(
         isCallToAnyPthreadFunctionWithObjectType(
             pFunctionCall, PthreadObjectType.START_ROUTINE_ARGUMENT),
@@ -135,7 +181,9 @@ public class PthreadUtil {
 
   // RETURN_VALUE ==================================================================================
 
-  public static CExpression extractExitReturnValue(CFunctionCall pFunctionCall) {
+  public static CExpression extractExitReturnValue(CFunctionCall pFunctionCall)
+      throws UnsupportedCodeException {
+
     checkArgument(
         isCallToAnyPthreadFunctionWithObjectType(pFunctionCall, PthreadObjectType.RETURN_VALUE),
         "pFunctionCall %s must be a call to a pthread method with a start_routine parameter",
@@ -184,7 +232,7 @@ public class PthreadUtil {
 
     // if the type yields a trailing white space (from declaration edge), we strip it
     String typeName = pVariableDeclaration.getType().toASTString("").strip();
-    if (typeName.equals(PthreadObjectType.PTHREAD_MUTEX_T.name)) {
+    if (typeName.equals(PthreadObjectType.PTHREAD_MUTEX_T.getName())) {
       // preprocessing yields initializer lists for PTHREAD_MUTEX_INITIALIZER
       // see e.g. goblint-regression/13-privatized_34-traces-minepp-L-needs-to-be-um_true
       return pVariableDeclaration.getInitializer() instanceof CInitializerList;
@@ -195,9 +243,8 @@ public class PthreadUtil {
   // boolean helpers ===============================================================================
 
   public static boolean isAnyPthreadObjectType(CType pType) {
-    String typeName = SeqStringUtil.getTypeName(pType);
-    for (PthreadObjectType pthreadObjectType : PthreadObjectType.values()) {
-      if (typeName.equals(pthreadObjectType.name)) {
+    for (PthreadObjectType objectType : PthreadObjectType.values()) {
+      if (isPthreadObjectType(pType, objectType)) {
         return true;
       }
     }
@@ -205,8 +252,25 @@ public class PthreadUtil {
   }
 
   /**
-   * Tries to extract the {@link CFunctionCallStatement} from pCfaEdge and returns true if it is a
-   * call to pFunctionType.
+   * Returns {@code true} if {@code pCfaEdge} is a call to {@code pFunctionType} and {@code false}
+   * otherwise.
+   */
+  public static boolean isCallToPthreadFunction(
+      CFAEdge pCfaEdge, PthreadFunctionType pFunctionType) {
+
+    Optional<CFunctionCall> functionCall = tryGetFunctionCallFromCfaEdge(pCfaEdge);
+    return functionCall.isPresent()
+        && functionCall
+            .orElseThrow()
+            .getFunctionCallExpression()
+            .getFunctionNameExpression()
+            .toASTString()
+            .equals(pFunctionType.name);
+  }
+
+  /**
+   * Returns {@code true} if {@code pFunctionCall} is a call to {@code pFunctionType} and {@code
+   * false} otherwise.
    */
   public static boolean isCallToPthreadFunction(
       CFunctionCall pFunctionCall, PthreadFunctionType pFunctionType) {
@@ -218,6 +282,23 @@ public class PthreadUtil {
         .equals(pFunctionType.name);
   }
 
+  /**
+   * Returns {@code true} if {@code pFunctionCallExpression} is a call to {@code pFunctionType} and
+   * {@code false} otherwise.
+   */
+  public static boolean isCallToPthreadFunction(
+      CFunctionCallExpression pFunctionCallExpression, PthreadFunctionType pFunctionType) {
+
+    return pFunctionCallExpression
+        .getFunctionNameExpression()
+        .toASTString()
+        .equals(pFunctionType.name);
+  }
+
+  /**
+   * Returns {@code true} if {@code pFunctionCall} is a call to any function in {@link
+   * PthreadFunctionType} and {@code false} otherwise.
+   */
   public static boolean isCallToAnyPthreadFunction(CFunctionCall pFunctionCall) {
     for (PthreadFunctionType functionType : PthreadFunctionType.values()) {
       if (isCallToPthreadFunction(pFunctionCall, functionType)) {
@@ -227,6 +308,10 @@ public class PthreadUtil {
     return false;
   }
 
+  /**
+   * Returns {@code true} if {@code pFunctionCall} is a call to a {@link PthreadFunctionType} that
+   * contains {@code pPthreadObjectType} as at least one parameter and {@code false} otherwise.
+   */
   public static boolean isCallToAnyPthreadFunctionWithObjectType(
       CFunctionCall pFunctionCall, PthreadObjectType pPthreadObjectType) {
 
@@ -241,11 +326,31 @@ public class PthreadUtil {
   }
 
   /**
+   * Returns {@code true} if {@code pFunctionCallExpression} is a call to a {@link
+   * PthreadFunctionType} that contains {@code pPthreadObjectType} as at least one parameter and
+   * {@code false} otherwise.
+   */
+  public static boolean isCallToAnyPthreadFunctionWithObjectType(
+      CFunctionCallExpression pFunctionCallExpression, PthreadObjectType pPthreadObjectType) {
+
+    for (PthreadFunctionType functionType : PthreadFunctionType.values()) {
+      if (functionType.isParameterPresent(pPthreadObjectType)) {
+        if (isCallToPthreadFunction(pFunctionCallExpression, functionType)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
    * Returns true if the semantics of the pthread method in pCfaEdge is considered in the
    * sequentialization, i.e. the case block contains code. A function may be supported by MPOR but
    * not considered in the sequentialization.
    */
-  public static boolean isExplicitlyHandledPthreadFunction(CFAEdge pCfaEdge) {
+  public static boolean isExplicitlyHandledPthreadFunction(CFAEdge pCfaEdge)
+      throws UnsupportedCodeException {
+
     Optional<CFunctionCall> functionCall = tryGetFunctionCallFromCfaEdge(pCfaEdge);
     if (functionCall.isPresent()) {
       if (isCallToAnyPthreadFunction(functionCall.orElseThrow())) {

@@ -12,7 +12,7 @@ import java.io.Serial;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
 import org.sosy_lab.cpachecker.cfa.ast.svlib.SvLibAstNodeVisitor;
 
-public final class SvLibCheckTrueTag implements SvLibTagProperty {
+public final class SvLibCheckTrueTag implements SvLibSafetyTag {
 
   @Serial private static final long serialVersionUID = 1135747516635566858L;
   private final SvLibRelationalTerm term;
@@ -35,12 +35,12 @@ public final class SvLibCheckTrueTag implements SvLibTagProperty {
 
   @Override
   public String toASTString(AAstNodeRepresentation pAAstNodeRepresentation) {
-    return ":assert " + term.toASTString(pAAstNodeRepresentation);
+    return ":check-true " + term.toASTString(pAAstNodeRepresentation);
   }
 
   @Override
   public String toParenthesizedASTString(AAstNodeRepresentation pAAstNodeRepresentation) {
-    return ":assert " + term.toParenthesizedASTString(pAAstNodeRepresentation);
+    return ":check-true " + term.toParenthesizedASTString(pAAstNodeRepresentation);
   }
 
   public SvLibRelationalTerm getTerm() {

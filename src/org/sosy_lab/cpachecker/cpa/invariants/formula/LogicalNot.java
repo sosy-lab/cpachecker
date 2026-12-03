@@ -11,7 +11,7 @@ package org.sosy_lab.cpachecker.cpa.invariants.formula;
 import com.google.common.base.Preconditions;
 
 /** Instances of this class represent logical negations of invariants formulae. */
-public class LogicalNot<ConstantType> implements BooleanFormula<ConstantType> {
+public final class LogicalNot<ConstantType> implements BooleanFormula<ConstantType> {
 
   /** The formula logically negated by this formula. */
   private final BooleanFormula<ConstantType> negatedFormula;
@@ -71,7 +71,7 @@ public class LogicalNot<ConstantType> implements BooleanFormula<ConstantType> {
     if (this == o) {
       return true;
     }
-    return o instanceof LogicalNot && getNegated().equals(((LogicalNot<?>) o).getNegated());
+    return o instanceof LogicalNot<?> logicalNot && getNegated().equals(logicalNot.getNegated());
   }
 
   @Override

@@ -10,7 +10,7 @@ package org.sosy_lab.cpachecker.cpa.invariants.formula;
 
 import org.sosy_lab.cpachecker.cpa.invariants.CompoundInterval;
 
-public class BooleanConstant<ConstantType> implements BooleanFormula<ConstantType> {
+public final class BooleanConstant<ConstantType> implements BooleanFormula<ConstantType> {
 
   private static final BooleanConstant<?> FALSE = new BooleanConstant<>(false);
 
@@ -30,11 +30,11 @@ public class BooleanConstant<ConstantType> implements BooleanFormula<ConstantTyp
   public boolean equals(Object pOther) {
     // Sanity check that this multiton works as expected.
     assert (this == pOther
-            && pOther instanceof BooleanConstant
-            && value == ((BooleanConstant<?>) pOther).value)
+            && pOther instanceof BooleanConstant<?> booleanConstant
+            && value == booleanConstant.value)
         || (this != pOther
-            && (!(pOther instanceof BooleanConstant)
-                || value != ((BooleanConstant<?>) pOther).value));
+            && (!(pOther instanceof BooleanConstant<?> booleanConstant)
+                || value != booleanConstant.value));
     return this == pOther;
   }
 

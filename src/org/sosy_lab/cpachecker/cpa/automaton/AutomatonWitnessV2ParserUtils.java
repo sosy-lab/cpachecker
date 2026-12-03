@@ -34,9 +34,9 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.AbstractEntry;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.InvariantSetEntry;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.ViolationSequenceEntry;
 
-public class AutomatonWitnessV2ParserUtils {
+public final class AutomatonWitnessV2ParserUtils {
 
-  public static class InvalidYAMLWitnessException extends InvalidConfigurationException {
+  public static final class InvalidYAMLWitnessException extends InvalidConfigurationException {
     @Serial private static final long serialVersionUID = -5647551194742587246L;
 
     public InvalidYAMLWitnessException(String pReason) {
@@ -55,6 +55,20 @@ public class AutomatonWitnessV2ParserUtils {
     ObjectMapper mapper = new ObjectMapper(new YAMLFactory());
     mapper.findAndRegisterModules();
     return Arrays.asList(mapper.readValue(pInputStream, AbstractEntry[].class));
+  }
+
+  /**
+   * Parses a YAML witness file and returns the entries found in the file. This handles potentially
+   * GZipped files.
+   *
+   * @param pInputFile the file to parse the YAML contents from.
+   * @return the entries found in the file.
+   * @throws IOException if there occurs an IOException while reading the file.
+   */
+  public static List<AbstractEntry> parseYAML(Path pInputFile)
+      throws IOException, InterruptedException {
+    return AutomatonGraphmlParser.handlePotentiallyGZippedInput(
+        MoreFiles.asByteSource(pInputFile), AutomatonWitnessV2ParserUtils::parseYAML, e -> e);
   }
 
   /**
@@ -128,12 +142,8 @@ public class AutomatonWitnessV2ParserUtils {
   public static Optional<WitnessType> getWitnessTypeIfYAML(Path pPath) throws InterruptedException {
     List<AbstractEntry> entries;
     try {
-      entries =
-          AutomatonGraphmlParser.handlePotentiallyGZippedInput(
-              MoreFiles.asByteSource(pPath),
-              AutomatonWitnessV2ParserUtils::parseYAML,
-              WitnessParseException::new);
-    } catch (WitnessParseException e) {
+      entries = parseYAML(pPath);
+    } catch (IOException e) {
       return Optional.empty();
     }
     return getWitnessTypeIfYAML(entries);
@@ -146,18 +156,19 @@ public class AutomatonWitnessV2ParserUtils {
       return Optional.of(YAMLWitnessVersion.V2);
     } else if (allEntriesHaveVersion("2.1", entries)) {
       return Optional.of(YAMLWitnessVersion.V2d1);
+    } else if (allEntriesHaveVersion("2.2", entries)) {
+      return Optional.of(YAMLWitnessVersion.V2d2);
     }
     return Optional.empty();
   }
 
   private static boolean allEntriesHaveVersion(String pVersion, List<AbstractEntry> entries) {
     return FluentIterable.from(entries)
-        .allMatch(
-            e ->
-                (e instanceof ViolationSequenceEntry pViolationEntry
-                        && pViolationEntry.getMetadata().getFormatVersion().equals(pVersion))
-                    || (e instanceof InvariantSetEntry pInvariantEntry
-                        && pInvariantEntry.getMetadata().getFormatVersion().equals(pVersion)));
+        .allMatch(e ->
+            (e instanceof ViolationSequenceEntry pViolationEntry
+                    && pViolationEntry.getMetadata().getFormatVersion().equals(pVersion))
+                || (e instanceof InvariantSetEntry pInvariantEntry
+                    && pInvariantEntry.getMetadata().getFormatVersion().equals(pVersion)));
   }
 
   static Optional<WitnessType> getWitnessTypeIfYAML(List<AbstractEntry> entries) {
