@@ -486,6 +486,8 @@ public class ConfigurationFileChecks {
               Path.of("craigInterpolation-violationWitness.properties"),
               Path.of("wacsl.properties"),
               Path.of("importFaults.properties"),
+              // only options for the induction step case, see bmc.overwriteStepCaseConfig
+              Path.of("kInduction-step-case-relaxed.properties"),
               Path.of("distributed-summary-synthesis"));
     }
 
