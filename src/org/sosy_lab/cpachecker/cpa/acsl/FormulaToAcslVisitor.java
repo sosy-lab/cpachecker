@@ -159,8 +159,9 @@ public class FormulaToAcslVisitor extends FormulaTransformationVisitor {
 
             BigInteger v = i;
             if (type.isBitvectorType()) {
-              // TODO this is a bad simplification, but afaik there is currently no way to really
-              // know if the bitvector used to be signed or unsigned in C
+              // TODO this is a simplification that can cause issues!
+              //  There is currently no way to know if the bitvector used to be
+              //  a signed or unsigned type in C. We assume it was signed and convert accordingly.
               int bitWidth = ((FormulaType.BitvectorType) type).getSize();
               v = toSigned(i, bitWidth);
             }
