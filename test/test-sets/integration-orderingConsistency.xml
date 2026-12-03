@@ -48,6 +48,7 @@ SPDX-License-Identifier: Apache-2.0
     <include>../programs/por/interior_pointer_unsafe.yml</include>
     <include>../programs/por/pointer_field_mutex_safe.yml</include>
     <include>../programs/por/distinct_mutexes_unsafe.yml</include>
+    <include>../programs/por/oc_pointer_self_assign_safe.yml</include>
   </tasks>
 
   <tasks name="reachability-sv-benchmarks">
@@ -72,6 +73,7 @@ SPDX-License-Identifier: Apache-2.0
     <include>../programs/por/struct_assign_datarace_safe.yml</include>
     <include>../programs/por/struct_assign_datarace_unsafe.yml</include>
     <include>../programs/por/atomic_struct_datarace_safe.yml</include>
+    <include>../programs/por/oc_pointer_self_assign_datarace_safe.yml</include>
   </tasks>
 
   <tasks name="no-overflow">
