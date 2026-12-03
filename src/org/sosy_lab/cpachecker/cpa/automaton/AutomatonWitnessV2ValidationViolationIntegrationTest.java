@@ -404,6 +404,18 @@ public final class AutomatonWitnessV2ValidationViolationIntegrationTest {
         inputFilePath, Result.NOT_YET_STARTED, specificationFilePath, witnessFilePath);
   }
 
+  /** An assumption at the closing brace of a function has no statement to be evaluated before. */
+  @Test(timeout = 9000)
+  public void invalid_assumption_at_closing_brace() throws Exception {
+    Path specificationFilePath = Path.of(SPECIFICATION_PATH, "valid-memsafety.prp");
+    Path inputFilePath = Path.of(PROGRAMS_PATH, "leak-at-closing-brace.c");
+    Path witnessFilePath =
+        Path.of(
+            MEMSAFETY_TEST_DIR_PATH, "leak-at-closing-brace.assumption-at-brace.witness-2.0.yml");
+    WitnessV2ValidationTestUtils.performValidationTest(
+        inputFilePath, Result.NOT_YET_STARTED, specificationFilePath, witnessFilePath);
+  }
+
   /** The target is the closing brace of main, which ends without a return statement. */
   @Test(timeout = 9000)
   public void validate_memcleanup_target_at_closing_brace_of_main() throws Exception {

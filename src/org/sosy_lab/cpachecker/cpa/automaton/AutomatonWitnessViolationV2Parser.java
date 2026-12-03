@@ -223,9 +223,8 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
     }
     if (statement.isEmpty()) {
       throw new WitnessParseException(
-          String.format(
-              "No statement or end of a function matches the target waypoint at line %d%s.",
-              pLine, pColumn.isPresent() ? ", column " + pColumn.getAsInt() : ""));
+          "No statement or end of a function matches the target waypoint at "
+              + describeLocation(pLine, pColumn));
     }
 
     // The violation points to the largest full expression which produces the error.
@@ -237,6 +236,24 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
             statement.orElseThrow().location().getStartColumnInLine(), pLine),
         new CheckClosestFullExpressionMatchesColumnAndLine(
             pColumn, pLine, cfa.getAstCfaRelation()));
+  }
+
+  /**
+   * The statement starting at the location of a waypoint.
+   *
+   * @throws WitnessParseException if there is none
+   */
+  private ASTElement statementStartingAt(int pLine, OptionalInt pColumn)
+      throws WitnessParseException {
+    return cfa.getAstCfaRelation()
+        .getTightestStatementForStarting(pLine, pColumn)
+        .orElseThrow(() ->
+            new WitnessParseException(
+                "No statement matches the waypoint at " + describeLocation(pLine, pColumn)));
+  }
+
+  private static String describeLocation(int pLine, OptionalInt pColumn) {
+    return "line " + pLine + (pColumn.isPresent() ? ", column " + pColumn.getAsInt() : "");
   }
 
   /** The function whose closing brace is at the location, without column the first in the line. */
@@ -998,10 +1015,8 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
     AutomatonTransition assumptionTransition =
         createAssumptionTransition(
             pStateAfterNextId,
-            cfa.getAstCfaRelation()
-                .getTightestStatementForStarting(
-                    assumption.getLocation().getLine(), assumption.getLocation().getColumn())
-                .orElseThrow(),
+            statementStartingAt(
+                assumption.getLocation().getLine(), assumption.getLocation().getColumn()),
             assumption.getLocation().getLine(),
             assumption.getThread(),
             assumption.getLocation().getFunction(),
@@ -1209,10 +1224,7 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
         case WaypointType.ASSUMPTION ->
             handleAssumption(
                 AutomatonInternalState.BOTTOM.getName(),
-                cfa.getAstCfaRelation()
-                    .getTightestStatementForStarting(
-                        avoid.getLocation().getLine(), avoid.getLocation().getColumn())
-                    .orElseThrow(),
+                statementStartingAt(avoid.getLocation().getLine(), avoid.getLocation().getColumn()),
                 avoid.getLocation().getLine(),
                 avoid.getThread(),
                 avoid.getLocation().getFunction(),
@@ -1273,9 +1285,7 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
       case WaypointType.ASSUMPTION ->
           handleAssumption(
               nextStateId,
-              cfa.getAstCfaRelation()
-                  .getTightestStatementForStarting(followLine, followColumn)
-                  .orElseThrow(),
+              statementStartingAt(followLine, followColumn),
               followLine,
               follow.getThread(),
               follow.getLocation().getFunction(),

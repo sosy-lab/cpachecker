@@ -1,0 +1,46 @@
+# This file is part of CPAchecker,
+# a tool for configurable software verification:
+# https://cpachecker.sosy-lab.org
+#
+# SPDX-FileCopyrightText: 2007-2026 Dirk Beyer <https://www.sosy-lab.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+- entry_type: "violation_sequence"
+  metadata:
+    format_version: "2.0"
+    uuid: "30e58b21-9c06-4a76-a79c-6d759b3b1fb8"
+    creation_time: "2026-12-03T12:00:00+01:00"
+    producer:
+      name: "Handcrafted"
+      version: "1"
+    task:
+      input_files:
+        - "../../simple/witness_validation/leak-at-closing-brace.c"
+      input_file_hashes:
+        "../../simple/witness_validation/leak-at-closing-brace.c": "3873484d66cccf4dc3a2d0291ef1a9857b2e5d4177741274809398089c5f2aca"
+      specification: "CHECK( init(main()), LTL(G valid-free) )\nCHECK( init(main()), LTL(G valid-deref) )\nCHECK( init(main()), LTL(G valid-memtrack) )"
+      data_model: "ILP32"
+      language: "C"
+  content:
+    - segment:
+        - waypoint:
+            type: "assumption"
+            action: "follow"
+            constraint:
+              value: "1"
+              format: "c_expression"
+            location:
+              file_name: "../../simple/witness_validation/leak-at-closing-brace.c"
+              line: 15
+              column: 1
+              function: "leak"
+    - segment:
+        - waypoint:
+            type: "target"
+            action: "follow"
+            location:
+              file_name: "../../simple/witness_validation/leak-at-closing-brace.c"
+              line: 15
+              column: 1
+              function: "leak"
