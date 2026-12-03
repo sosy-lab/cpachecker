@@ -1145,7 +1145,7 @@ bmc.kinduction.reuse.pred.strategy = GLOBAL
 # The options must not make the step case drop paths: a path that is missing
 # in the step case can hide a counterexample to induction and lead to a wrong
 # proof.
-bmc.overwriteStepCaseOptions = no default value
+bmc.overwriteStepCaseConfig = no default value
 
 # Propagates the interrupts of the invariant generator.
 bmc.propagateInvGenInterrupts = false
@@ -2527,7 +2527,7 @@ cpa.loopbound.cyclicStopModulus = -1
 # each loop, the smallest and the largest count of the merged states. A
 # merged state is cut off by the loop bound only once all of its paths exceed
 # it. Only the induction step case of k-induction takes the ranges into
-# account, so this domain is only meant for bmc.overwriteStepCaseOptions. It
+# account, so this domain is only meant for bmc.overwriteStepCaseConfig. It
 # requires trackStack=false and neither cyclicStopModulus nor
 # loopIterationsBeforeAbstraction.
 cpa.loopbound.domain = "FLAT"

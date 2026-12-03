@@ -230,9 +230,9 @@ abstract class AbstractBMCAlgorithm
               + " with cpa.loopbound.domain=RANGE, which only the step case supports. The options"
               + " must not make the step case drop paths: a path that is missing in the step case"
               + " can hide a counterexample to induction and lead to a wrong proof.",
-      name = "bmc.overwriteStepCaseOptions")
+      name = "bmc.overwriteStepCaseConfig")
   @FileOption(value = Type.OPTIONAL_INPUT_FILE)
-  private @Nullable Path overwriteStepCaseOptions = null;
+  private @Nullable Path overwriteStepCaseConfig = null;
 
   @Option(
       secure = true,
@@ -341,16 +341,16 @@ abstract class AbstractBMCAlgorithm
     if (induction) {
       LogManager stepCaseLogger = logger.withComponentName("InductionStepCase");
       Configuration stepCaseConfiguration = pConfig;
-      if (overwriteStepCaseOptions != null) {
+      if (overwriteStepCaseConfig != null) {
         try {
           stepCaseConfiguration =
               Configuration.builder()
                   .copyFrom(pConfig)
-                  .loadFromFile(overwriteStepCaseOptions)
+                  .loadFromFile(overwriteStepCaseConfig)
                   .build();
         } catch (IOException e) {
           throw new InvalidConfigurationException(
-              String.format("Cannot load configuration from file %s", overwriteStepCaseOptions), e);
+              String.format("Cannot load configuration from file %s", overwriteStepCaseConfig), e);
         }
       }
       // The reached set of the step case is created by this factory (in KInductionProver), so it
