@@ -34,6 +34,10 @@ public final class AutomatonWitnessV2ValidationViolationIntegrationTest {
 
   private String TERMINATION_TEST_DIR_PATH = "test/programs/witness-v2-validation/termination";
 
+  private String MEMSAFETY_TEST_DIR_PATH = "test/programs/witness-v2-validation/memsafety";
+
+  private String MEMCLEANUP_TEST_DIR_PATH = "test/programs/witness-v2-validation/memcleanup";
+
   private String PROGRAMS_PATH = "test/programs/simple/witness_validation";
 
   private String SPECIFICATION_PATH = "config/properties/";
@@ -365,5 +369,49 @@ public final class AutomatonWitnessV2ValidationViolationIntegrationTest {
     Path inputFilePath = Path.of(CONCURRENCY_TEST_DIR_PATH, "concurrent-data-race.c");
     WitnessV2ValidationTestUtils.verificationPlusValidationTest(
         inputFilePath, Result.FALSE, specificationFilePath);
+  }
+
+  /** The target is the closing brace of a function that leaks memory when it returns. */
+  @Test(timeout = 9000)
+  public void validate_memtrack_target_at_closing_brace() throws Exception {
+    Path specificationFilePath = Path.of(SPECIFICATION_PATH, "valid-memsafety.prp");
+    Path inputFilePath = Path.of(PROGRAMS_PATH, "leak-at-closing-brace.c");
+    Path witnessFilePath =
+        Path.of(MEMSAFETY_TEST_DIR_PATH, "leak-at-closing-brace.witness-2.0.yml");
+    WitnessV2ValidationTestUtils.performValidationTest(
+        inputFilePath, Result.FALSE, specificationFilePath, witnessFilePath);
+  }
+
+  /** The target is the closing brace of a function that frees its memory. */
+  @Test(timeout = 9000)
+  public void reject_memtrack_target_at_closing_brace_without_leak() throws Exception {
+    Path specificationFilePath = Path.of(SPECIFICATION_PATH, "valid-memsafety.prp");
+    Path inputFilePath = Path.of(PROGRAMS_PATH, "leak-at-closing-brace.c");
+    Path witnessFilePath =
+        Path.of(MEMSAFETY_TEST_DIR_PATH, "leak-at-closing-brace.no-leak.witness-2.0.yml");
+    WitnessV2ValidationTestUtils.performValidationTest(
+        inputFilePath, Result.TRUE, specificationFilePath, witnessFilePath);
+  }
+
+  /** The target is the closing brace of a block, which is neither a statement nor a function. */
+  @Test(timeout = 9000)
+  public void invalid_target_at_closing_brace_of_block() throws Exception {
+    Path specificationFilePath = Path.of(SPECIFICATION_PATH, "valid-memsafety.prp");
+    Path inputFilePath = Path.of(PROGRAMS_PATH, "leak-at-closing-brace.c");
+    Path witnessFilePath =
+        Path.of(MEMSAFETY_TEST_DIR_PATH, "leak-at-closing-brace.block.witness-2.0.yml");
+    WitnessV2ValidationTestUtils.performValidationTest(
+        inputFilePath, Result.NOT_YET_STARTED, specificationFilePath, witnessFilePath);
+  }
+
+  /** The target is the closing brace of main, which ends without a return statement. */
+  @Test(timeout = 9000)
+  public void validate_memcleanup_target_at_closing_brace_of_main() throws Exception {
+    Path specificationFilePath = Path.of(SPECIFICATION_PATH, "valid-memcleanup.prp");
+    Path inputFilePath = Path.of(PROGRAMS_PATH, "memcleanup-at-closing-brace-of-main.c");
+    Path witnessFilePath =
+        Path.of(MEMCLEANUP_TEST_DIR_PATH, "memcleanup-at-closing-brace-of-main.witness-2.0.yml");
+    WitnessV2ValidationTestUtils.performValidationTest(
+        inputFilePath, Result.FALSE, specificationFilePath, witnessFilePath);
   }
 }

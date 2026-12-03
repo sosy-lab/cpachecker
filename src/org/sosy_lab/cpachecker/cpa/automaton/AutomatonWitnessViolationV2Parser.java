@@ -20,6 +20,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Multimap;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -41,9 +42,11 @@ import org.sosy_lab.cpachecker.cfa.ast.AExpression;
 import org.sosy_lab.cpachecker.cfa.ast.AFunctionCallAssignmentStatement;
 import org.sosy_lab.cpachecker.cfa.ast.AStatement;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
+import org.sosy_lab.cpachecker.cfa.model.AReturnStatementEdge;
 import org.sosy_lab.cpachecker.cfa.model.AStatementEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
+import org.sosy_lab.cpachecker.cfa.model.FunctionEntryNode;
 import org.sosy_lab.cpachecker.cfa.model.c.CAssumeEdge;
 import org.sosy_lab.cpachecker.cfa.parser.Scope;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonBoolExpr.And;
@@ -196,6 +199,59 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
   }
 
   /**
+   * Matches the evaluation of the location of a target waypoint: the statement starting there or,
+   * at the closing brace of a function, the end of its body without an explicit return.
+   *
+   * @throws WitnessParseException if neither exists
+   */
+  private AutomatonBoolExpr matchTargetLocation(int pLine, OptionalInt pColumn)
+      throws WitnessParseException {
+    Optional<ASTElement> statement =
+        cfa.getAstCfaRelation().getTightestStatementForStarting(pLine, pColumn);
+    Optional<FunctionEntryNode> function = functionWithClosingBraceAt(pLine, pColumn);
+    if (function.isPresent() && (pColumn.isPresent() || statement.isEmpty())) {
+      // An explicit return is matched at its own location, not at the closing brace
+      ImmutableSet<CFANode> exitNode =
+          ImmutableSet.copyOf(Optionals.asSet(function.orElseThrow().getExitNode()));
+      return new CheckPassesThroughNodes(
+          FluentIterable.from(exitNode)
+              .transformAndConcat(CFANode::getEnteringEdges)
+              .filter(edge -> !(edge instanceof AReturnStatementEdge))
+              .transform(CFAEdge::getPredecessor)
+              .toSet(),
+          exitNode);
+    }
+    if (statement.isEmpty()) {
+      throw new WitnessParseException(
+          String.format(
+              "No statement or end of a function matches the target waypoint at line %d%s.",
+              pLine, pColumn.isPresent() ? ", column " + pColumn.getAsInt() : ""));
+    }
+
+    // The violation points to the largest full expression which produces the error.
+    //
+    // TODO: Currently we only deal with statements as targets. In the future we may want to
+    //  consider the full expression more closely.
+    return new Or(
+        new CheckMatchesColumnAndLine(
+            statement.orElseThrow().location().getStartColumnInLine(), pLine),
+        new CheckClosestFullExpressionMatchesColumnAndLine(
+            pColumn, pLine, cfa.getAstCfaRelation()));
+  }
+
+  /** The function whose closing brace is at the location, without column the first in the line. */
+  private Optional<FunctionEntryNode> functionWithClosingBraceAt(int pLine, OptionalInt pColumn) {
+    return cfa.getAllFunctions().values().stream()
+        .filter(entry -> {
+          FileLocation location = entry.getFileLocation();
+          // The end column is the one after the closing brace
+          return location.getEndingLineInOrigin() == pLine
+              && (pColumn.isEmpty() || location.getEndColumnInLine() - 1 == pColumn.getAsInt());
+        })
+        .min(Comparator.comparingInt(entry -> entry.getFileLocation().getEndColumnInLine()));
+  }
+
+  /**
    * Handles a target waypoint
    *
    * @param nextStateId the id of the next state in the automaton being constructed
@@ -214,23 +270,10 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
       Integer pDistanceToViolation,
       String currentStateId,
       ImmutableList.Builder<AutomatonTransition> transitions,
-      ImmutableList.Builder<AutomatonInternalState> automatonStates) {
-    // The violation points to the largest full expression which produces the error.
-    //
-    // TODO: Currently we only deal with statements as targets. In the future we may want to
-    //  consider the full expression more closely.
-    ASTElement tightestStatementForStarting =
-        cfa.getAstCfaRelation()
-            .getTightestStatementForStarting(followLine, followColumn)
-            .orElseThrow();
+      ImmutableList.Builder<AutomatonInternalState> automatonStates)
+      throws WitnessParseException {
     AutomatonBoolExpr expr =
-        restrictToThread(
-            new Or(
-                new CheckMatchesColumnAndLine(
-                    tightestStatementForStarting.location().getStartColumnInLine(), followLine),
-                new CheckClosestFullExpressionMatchesColumnAndLine(
-                    followColumn, followLine, cfa.getAstCfaRelation())),
-            threadId);
+        restrictToThread(matchTargetLocation(followLine, followColumn), threadId);
 
     AutomatonTransition.Builder transitionBuilder =
         new AutomatonTransition.Builder(expr, nextStateId);
@@ -272,24 +315,10 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
       OptionalInt followColumn,
       OptionalInt threadId,
       Integer pDistanceToViolation,
-      ImmutableList.Builder<AutomatonTransition> transitions) {
-    // The violation points to the largest full expression which produces the error.
-    //
-    // TODO: Currently we only deal with statements as targets. In the future we may want to
-    //  consider the full expression more closely.
-    ASTElement tightestStatementForStarting =
-        cfa.getAstCfaRelation()
-            .getTightestStatementForStarting(followLine, followColumn)
-            .orElseThrow();
+      ImmutableList.Builder<AutomatonTransition> transitions)
+      throws WitnessParseException {
     AutomatonBoolExpr expr =
-        restrictToThread(
-            new Or(
-                new CheckMatchesColumnAndLine(
-                    tightestStatementForStarting.location().getStartColumnInLine(), followLine),
-                new CheckClosestFullExpressionMatchesColumnAndLine(
-                    // Check the full expression location
-                    followColumn, followLine, cfa.getAstCfaRelation())),
-            threadId);
+        restrictToThread(matchTargetLocation(followLine, followColumn), threadId);
 
     AutomatonTransition.Builder transitionBuilder =
         new AutomatonTransition.Builder(expr, nextStateId);
@@ -845,7 +874,8 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
       String nextStateId,
       String currentStateId,
       Integer pDistanceToViolation,
-      ImmutableList.Builder<AutomatonInternalState> automatonStates) {
+      ImmutableList.Builder<AutomatonInternalState> automatonStates)
+      throws WitnessParseException {
     // Formally there is no ordering between the waypoints at the same segment.
     // However, since CPAchecker is an interleaving based tool, all the interleavings
     // are explicitly set in the ARG. Therefore, we can just check the multi-follow
@@ -894,7 +924,8 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
       String pIntermediateState,
       WaypointRecord firstWaypoint,
       WaypointRecord secondWaypoint,
-      ImmutableList.Builder<AutomatonTransition> currentStateTransitions) {
+      ImmutableList.Builder<AutomatonTransition> currentStateTransitions)
+      throws WitnessParseException {
 
     // The two waypoints of a multi-follow segment are unordered, so there must be no preference
     // between the two.
