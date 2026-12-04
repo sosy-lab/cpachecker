@@ -41,11 +41,14 @@ RUN pip3 install --break-system-packages webdriver-manager
 
 RUN echo test > /usr/local/bin/npx
 
-# We need to override the command "npx" with a hack
+# We needed to override the command "npx" with a hack
 # that installs chromedriver using https://pypi.org/project/webdriver-manager/
 # when called as "npx webdriver-manager update --versions.chrome $VERSION",
 # because Protractor's webdriver-manager no longer supports downloading
 # the latest chromedriver (cf. issue #1141).
+# This was replaced by a better solution in the meantime
+# and on the main branch this hack is no longer necessary,
+# but for now we keep it in order to let CI work on branches without the proper fix.
 
 RUN printf '#!/bin/bash\n\
      set -euo pipefail\n\

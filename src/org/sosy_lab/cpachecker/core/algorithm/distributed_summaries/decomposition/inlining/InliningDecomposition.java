@@ -17,6 +17,7 @@ import com.google.common.collect.Multimap;
 import java.util.Map.Entry;
 import java.util.Set;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
@@ -25,6 +26,7 @@ import org.sosy_lab.cpachecker.cfa.model.FunctionExitNode;
 import org.sosy_lab.cpachecker.cfa.model.FunctionReturnEdge;
 import org.sosy_lab.cpachecker.cfa.model.FunctionSummaryEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CFunctionSummaryEdge;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.BlockIdProvider;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.DssBlockDecomposition;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockGraph;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockNode;
@@ -32,10 +34,19 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decompositio
 
 public class InliningDecomposition implements DssBlockDecomposition {
 
-  private DssBlockDecomposition childDecomposition;
+  private record CallStackId(String nodeId, CallStack stack) {}
+
+  private final DssBlockDecomposition childDecomposition;
+  private final @Nullable BlockIdProvider idProvider;
 
   public InliningDecomposition(DssBlockDecomposition pChildDecomposition) {
+    this(pChildDecomposition, true);
+  }
+
+  public InliningDecomposition(
+      DssBlockDecomposition pChildDecomposition, boolean pUseReadableBlockIds) {
     childDecomposition = pChildDecomposition;
+    idProvider = pUseReadableBlockIds ? null : new BlockIdProvider();
   }
 
   @Override
@@ -52,6 +63,12 @@ public class InliningDecomposition implements DssBlockDecomposition {
     BlockGraph inlined = new BlockGraph(nodes);
 
     return inlined;
+  }
+
+  private String blockId(String pNodeId, CallStack pStack) {
+    return idProvider == null
+        ? pStack.toStringWithBlockId(pNodeId)
+        : idProvider.idFor(new CallStackId(pNodeId, pStack));
   }
 
   private ImmutableSet<@NonNull BlockNode> copyNodesWithCallStacks(
@@ -102,7 +119,7 @@ public class InliningDecomposition implements DssBlockDecomposition {
 
           return copyWithMappedBlockIds(
               node,
-              stack::toStringWithBlockId,
+              id -> blockId(id, stack),
               predecessorFilter,
               predMapper,
               successorFilter,
@@ -169,15 +186,15 @@ public class InliningDecomposition implements DssBlockDecomposition {
 
     return s -> {
       if (idsInScc.contains(s)) {
-        return stack.toStringWithBlockId(s);
+        return blockId(s, stack);
       } else {
         if (blocksInCallingSCC.contains(s)) {
           // The block is in the SCC that called into the current SCC
           // -> This is a return from this SCC -> successor has less stack
-          return stack.pop().toStringWithBlockId(s);
+          return blockId(s, stack.pop());
         }
         // This is a call to outside this SCC -> successor has additional stack
-        return stack.addCall(scc, node).toStringWithBlockId(s);
+        return blockId(s, stack.addCall(scc, node));
       }
     };
   }
@@ -204,10 +221,10 @@ public class InliningDecomposition implements DssBlockDecomposition {
       CallStack previousStack) {
     return s -> {
       if (idsInScc.contains(s)) {
-        return stack.toStringWithBlockId(s);
+        return blockId(s, stack);
       } else {
         if (s.equals(callingBlockId)) {
-          return previousStack.toStringWithBlockId(s);
+          return blockId(s, previousStack);
         } else {
           // This is a return from a call to outside this SCC, everything else should
           // be filtered out.
@@ -216,7 +233,7 @@ public class InliningDecomposition implements DssBlockDecomposition {
           CFANode exitNode = node.getInitialLocation();
           BlockNode callBlock = getCallBlockForExitNode(scc, node, exitNode);
 
-          return stack.addCall(scc, callBlock).toStringWithBlockId(s);
+          return blockId(s, stack.addCall(scc, callBlock));
         }
       }
     };
