@@ -13,7 +13,6 @@ import static org.sosy_lab.common.collect.Collections3.elementAndList;
 import com.google.common.collect.ImmutableList;
 import java.util.Optional;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.MPOROptions;
-import org.sosy_lab.cpachecker.core.algorithm.mpor.MPORUtil;
 import org.sosy_lab.cpachecker.util.cwriter.export.CBreakStatement;
 import org.sosy_lab.cpachecker.util.cwriter.export.CCompoundStatementElement;
 import org.sosy_lab.cpachecker.util.cwriter.export.CContinueStatement;
@@ -94,7 +93,8 @@ public final class SeqThreadStatementClause implements SeqExportStatement {
   }
 
   public ImmutableList<SeqThreadStatementBlock> getMergedBlocks() {
-    return MPORUtil.withoutElement(blocks, getFirstBlock());
+    // Exclude the first element, which is the only block which was present before merging already.
+    return blocks.subList(1, blocks.size() - 1);
   }
 
   public ImmutableList<SeqThreadStatementBlock> getBlocks() {
