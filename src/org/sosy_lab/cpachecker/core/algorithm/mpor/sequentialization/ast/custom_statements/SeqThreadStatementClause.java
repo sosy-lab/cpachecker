@@ -94,7 +94,7 @@ public final class SeqThreadStatementClause implements SeqExportStatement {
 
   public ImmutableList<SeqThreadStatementBlock> getMergedBlocks() {
     // Exclude the first element, which is the only block which was present before merging already.
-    return blocks.subList(1, blocks.size() - 1);
+    return blocks.subList(1, blocks.size());
   }
 
   public ImmutableList<SeqThreadStatementBlock> getBlocks() {
