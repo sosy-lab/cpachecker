@@ -219,6 +219,7 @@ javascript-e2e-tests:
   environment:
     name: test/github/$CI_PIPELINE_IID
     action: access
+    auto_stop_in: 0 seconds
 
 
 # Checks for Python code
