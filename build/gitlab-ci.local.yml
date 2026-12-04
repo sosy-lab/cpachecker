@@ -217,7 +217,7 @@ javascript-e2e-tests:
     when: always
   # Use an environment to get access to GH_TOKEN for avoiding rate limits
   environment:
-    name: test/github/$CI_JOB_ID
+    name: test/github/$CI_PIPELINE_IID
     action: access
 
 
