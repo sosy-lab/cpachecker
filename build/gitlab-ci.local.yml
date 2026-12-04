@@ -208,7 +208,7 @@ javascript-e2e-tests:
   script:
     - npm run e2e-test
   variables:
-    - WDM_LOCAL: 1
+    WDM_LOCAL: 1
   cache:
     paths:
     - src/org/sosy_lab/cpachecker/core/counterexample/node_modules/
