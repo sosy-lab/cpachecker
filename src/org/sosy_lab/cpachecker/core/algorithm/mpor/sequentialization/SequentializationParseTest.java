@@ -22,6 +22,7 @@ import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.MPOROptions;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.pthreads.PthreadObjectSubstitution;
 import org.sosy_lab.cpachecker.exceptions.ParserException;
 import org.sosy_lab.cpachecker.util.test.TestCfaUtils;
 import org.sosy_lab.cpachecker.util.test.TestUtils;
@@ -395,8 +396,6 @@ public class SequentializationParseTest {
     testParse(programA);
   }
 
-  public static final String ANON_TYPE_KEYWORD = "__anon_type_";
-
   private static final int FIRST_LINE = 1;
 
   /** Matches both Windows (\r\n) and Unix-like (\n) newline conventions. */
@@ -414,7 +413,8 @@ public class SequentializationParseTest {
       String lineA = linesA.get(i);
       String lineB = linesB.get(i);
       // ignore __anon_type_{count} since the static counter is not reset between CFA creation runs
-      if (!lineA.contains(ANON_TYPE_KEYWORD) && !lineB.contains(ANON_TYPE_KEYWORD)) {
+      if (!lineA.contains(PthreadObjectSubstitution.ANON_TYPE_KEYWORD)
+          && !lineB.contains(PthreadObjectSubstitution.ANON_TYPE_KEYWORD)) {
         assertWithMessage("lineA, lineB with number %s are not equal: ", (i + FIRST_LINE))
             .that(lineA)
             .isEqualTo(lineB);
