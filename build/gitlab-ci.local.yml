@@ -204,7 +204,6 @@ javascript-e2e-tests:
     - bin/cpachecker -predicateAnalysis test/programs/simple/SSAMap-bug.c
     - cd src/org/sosy_lab/cpachecker/core/counterexample/
     - npm ci
-    - "npx webdriver-manager update --versions.chrome $(dpkg-query --showformat='${Version}' --show google-chrome-stable)"
   script:
     - npm run e2e-test
   variables:
@@ -218,11 +217,6 @@ javascript-e2e-tests:
       - output/Counterexample.1.html
       - src/org/sosy_lab/cpachecker/core/counterexample/e2e-tests-report
     when: always
-  # Use an environment to get access to GH_TOKEN for avoiding rate limits
-  environment:
-    name: test/github/$CI_PIPELINE_IID
-    action: access
-    auto_stop_in: 0 seconds
 
 
 # Checks for Python code
