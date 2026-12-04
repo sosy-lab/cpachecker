@@ -28,7 +28,6 @@ import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ghost_elements.program_counter.SeqProgramCounterVariables;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.thread.MPORThread;
 import org.sosy_lab.cpachecker.exceptions.ParserException;
-import org.sosy_lab.cpachecker.util.test.TestUtils;
 
 /**
  * A class to validate specific properties that should hold on components of the sequentialization,
@@ -52,10 +51,7 @@ public class SequentializationValidator {
       try {
         // validate that the program can be parsed and a cfa can be created
         CFACreator cfaCreator =
-            new CFACreator(
-                TestUtils.configurationForTest().build(),
-                pUtils.logger(),
-                pUtils.shutdownNotifier());
+            new CFACreator(pOptions.getConfig(), pUtils.logger(), pUtils.shutdownNotifier());
         Verify.verify(cfaCreator.parseSourceAndCreateCFA(pSequentialization) != null);
       } catch (ParserException | InterruptedException | InvalidConfigurationException e) {
         throw new IllegalArgumentException(
