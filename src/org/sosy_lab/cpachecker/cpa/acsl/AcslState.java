@@ -21,7 +21,6 @@ import org.sosy_lab.cpachecker.cfa.ast.acsl.AcslPredicate;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 
-@SuppressWarnings("unused")
 public class AcslState implements AcslReportingState {
 
   private final LogManager logger;
@@ -37,10 +36,6 @@ public class AcslState implements AcslReportingState {
     this.scope = pScope;
   }
 
-  protected ImmutableSetMultimap<CFANode, AcslInvariantProvider> getInvariants() {
-    return invariants;
-  }
-
   protected <T extends AcslInvariantProvider> ImmutableSetMultimap<CFANode, T> getInvariantsOfType(
       Class<T> type) {
     ImmutableSetMultimap.Builder<CFANode, T> result = ImmutableSetMultimap.builder();
@@ -53,10 +48,6 @@ public class AcslState implements AcslReportingState {
         });
 
     return result.build();
-  }
-
-  protected ImmutableSet<AcslInvariantProvider> getInvariantsForNode(CFANode node) {
-    return invariants.get(node);
   }
 
   protected <T extends AcslInvariantProvider> ImmutableSet<T> getInvariantsForNode(
@@ -101,13 +92,6 @@ public class AcslState implements AcslReportingState {
   }
 
   @Override
-  public AcslPredicate getAcslPredicate() {
-    // TODO either implement or remove with all of the places it is called depending on the chosen
-    // communication approach between the CPAs
-    return null;
-  }
-
-  @Override
   public AcslPredicate getAcslPredicate(CFANode pNode, FileLocation pLoc) {
     return invariants.get(pNode).stream()
         .map(provider -> provider.toInvariant(scope, pLoc, logger))
@@ -125,6 +109,7 @@ public class AcslState implements AcslReportingState {
     return new AcslState(logger, newInvariants, scope);
   }
 
+  @SuppressWarnings("unused")
   public AbstractState withAddedInvariant(
       ImmutableList<CFANode> pNodes, AcslInvariantProvider pInit) {
     ImmutableSetMultimap.Builder<CFANode, AcslInvariantProvider> builder =

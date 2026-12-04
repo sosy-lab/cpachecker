@@ -146,7 +146,7 @@ class ArrayCopyDetector implements AcslLoopInvariantDetector {
       if (extractedLower.isEmpty()) {
         logger.log(
             Level.WARNING,
-            "Found Array Copy, but could not extract lower bound from loop entry" + " predicate.");
+            "Found Array Copy, but could not extract lower bound from loop entry predicate.");
         return Optional.empty();
       } else {
         return Optional.of(
