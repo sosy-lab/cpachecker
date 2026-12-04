@@ -215,6 +215,10 @@ javascript-e2e-tests:
       - output/Counterexample.1.html
       - src/org/sosy_lab/cpachecker/core/counterexample/e2e-tests-report
     when: always
+  # Use an environment to get access to GH_TOKEN for avoiding rate limits
+  environment:
+    name: test/github/$CI_JOB_ID
+    action: access
 
 
 # Checks for Python code
