@@ -253,7 +253,7 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
   }
 
   private static String describeLocation(int pLine, OptionalInt pColumn) {
-    return "line " + pLine + (pColumn.isPresent() ? ", column " + pColumn.getAsInt() : "");
+    return "line " + pLine + (pColumn.isPresent() ? ", column " + pColumn.orElseThrow() : "");
   }
 
   /** The function whose closing brace is at the location, without column the first in the line. */
@@ -263,7 +263,7 @@ public final class AutomatonWitnessViolationV2Parser extends AutomatonWitnessV2P
           FileLocation location = entry.getFileLocation();
           // The end column is the one after the closing brace
           return location.getEndingLineInOrigin() == pLine
-              && (pColumn.isEmpty() || location.getEndColumnInLine() - 1 == pColumn.getAsInt());
+              && (pColumn.isEmpty() || location.getEndColumnInLine() - 1 == pColumn.orElseThrow());
         })
         .min(Comparator.comparingInt(entry -> entry.getFileLocation().getEndColumnInLine()));
   }
