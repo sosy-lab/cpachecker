@@ -47,7 +47,14 @@ class ArrayCopyDetector implements AcslLoopInvariantDetector {
   @Override
   public Optional<? extends AcslInvariantProvider> detect(
       CFAEdge pEdge, Optional<LoopStructure> pLoopStructure, PredicateAbstractState pState) {
-    LoopStructure.Loop loop = pLoopStructure.orElseThrow().getAllLoops().asList().getFirst();
+    LoopStructure.Loop loop = null;
+    try {
+      loop = pLoopStructure.orElseThrow().getAllLoops().asList().getFirst();
+    } catch (Exception e) {
+      logger.log(
+          Level.WARNING, "Could not extract loop structure, no invariant detection possible.");
+      return Optional.empty();
+    }
 
     if (loop != null && loop.getIncomingEdges().contains(pEdge)) {
       predStateAtLoopEntry = pState;

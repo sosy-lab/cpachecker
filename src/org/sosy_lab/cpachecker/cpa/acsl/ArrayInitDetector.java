@@ -51,7 +51,14 @@ class ArrayInitDetector implements AcslLoopInvariantDetector {
   public Optional<ArrayInitialization> detect(
       CFAEdge edge, Optional<LoopStructure> loopStruct, PredicateAbstractState predState) {
 
-    LoopStructure.Loop loop = loopStruct.orElseThrow().getAllLoops().asList().getFirst();
+    LoopStructure.Loop loop = null;
+    try {
+      loop = loopStruct.orElseThrow().getAllLoops().asList().getFirst();
+    } catch (Exception e) {
+      logger.log(
+          Level.WARNING, "Could not extract loop structure, no invariant detection possible.");
+      return Optional.empty();
+    }
 
     if (loop != null && loop.getIncomingEdges().contains(edge)) {
       predStateAtLoopEntry = predState;
