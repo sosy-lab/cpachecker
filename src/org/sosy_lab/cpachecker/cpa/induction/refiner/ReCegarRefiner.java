@@ -21,7 +21,6 @@ import com.google.common.collect.LinkedHashMultimap;
 import com.google.common.collect.Multiset;
 import com.google.common.collect.SetMultimap;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.HashMap;
@@ -63,6 +62,8 @@ import org.sosy_lab.cpachecker.exceptions.RefinementFailedException;
 import org.sosy_lab.cpachecker.util.AbstractStates;
 import org.sosy_lab.cpachecker.util.LoopStructure;
 import org.sosy_lab.cpachecker.util.LoopStructure.Loop;
+import org.sosy_lab.cpachecker.util.graph.SccFinder;
+import org.sosy_lab.cpachecker.util.graph.StronglyConnectedComponent;
 import org.sosy_lab.cpachecker.util.predicates.AbstractionManager;
 import org.sosy_lab.cpachecker.util.predicates.AbstractionPredicate;
 import org.sosy_lab.cpachecker.util.predicates.regions.Region;
@@ -577,104 +578,32 @@ public final class ReCegarRefiner extends InductionRefiner {
 
   /**
    * The abstraction states that lie on a cycle of the graph whose edges lead from an abstraction to
-   * the next ones and from a covered state to the state that covers it. An abstraction on such a
-   * cycle closes its loop.
+   * the next ones and from a covered state to the abstraction that covers it. An abstraction on
+   * such a cycle closes its loop.
    */
   private static Set<ARGState> abstractionsOnCycles(UnmodifiableReachedSet pReached) {
-    Map<ARGState, List<ARGState>> successors = new HashMap<>();
-    for (ARGState state : from(pReached).filter(ARGState.class)) {
-      if (getPredicateState(state).isAbstractionState()) {
-        successors.put(state, nextAbstractions(state));
-      }
-    }
-    // the covered states are not in the reached set
-    for (List<ARGState> next : ImmutableList.copyOf(successors.values())) {
-      for (ARGState covered : next) {
-        if (covered.isCovered()) {
-          successors.put(covered, ImmutableList.of(covered.getCoveringState()));
-        }
-      }
-    }
-    return statesInNontrivialComponents(successors);
+    SetMultimap<ARGState, ARGState> next =
+        ARGUtils.projectARG(
+            (ARGState) pReached.getFirstState(),
+            ReCegarRefiner::successorsWithCoverage,
+            s -> getPredicateState(s).isAbstractionState());
+    return from(SccFinder.findSCCs(next.keySet(), next::get))
+        .filter(
+            c -> c.getNodes().size() > 1 || next.containsEntry(c.getRootNode(), c.getRootNode()))
+        .transformAndConcat(StronglyConnectedComponent::getNodes)
+        .toSet();
   }
 
-  /** The abstraction and covered states that the given state reaches without abstraction. */
-  private static List<ARGState> nextAbstractions(ARGState pAbstraction) {
-    List<ARGState> result = new ArrayList<>();
-    Deque<ARGState> waitlist = new ArrayDeque<>(pAbstraction.getChildren());
-    Set<ARGState> seen = new HashSet<>(waitlist);
-    while (!waitlist.isEmpty()) {
-      ARGState state = waitlist.pop();
-      if (state.isCovered() || getPredicateState(state).isAbstractionState()) {
-        result.add(state);
-      } else {
-        for (ARGState child : state.getChildren()) {
-          if (seen.add(child)) {
-            waitlist.push(child);
-          }
-        }
-      }
+  /** The children of a state, or the abstraction state that covers it. */
+  private static Collection<ARGState> successorsWithCoverage(ARGState pState) {
+    if (!pState.isCovered()) {
+      return pState.getChildren();
     }
-    return result;
-  }
-
-  /** The nodes of the given graph that lie in a strongly connected component with a cycle. */
-  private static Set<ARGState> statesInNontrivialComponents(
-      Map<ARGState, List<ARGState>> pSuccessors) {
-    // iterative Tarjan
-    Map<ARGState, Integer> index = new HashMap<>();
-    Map<ARGState, Integer> lowlink = new HashMap<>();
-    Deque<ARGState> stack = new ArrayDeque<>();
-    Set<ARGState> onStack = new HashSet<>();
-    Set<ARGState> result = new HashSet<>();
-    int nextIndex = 0;
-    for (ARGState start : pSuccessors.keySet()) {
-      if (index.containsKey(start)) {
-        continue;
-      }
-      Deque<Map.Entry<ARGState, Integer>> work = new ArrayDeque<>();
-      work.push(Map.entry(start, 0));
-      while (!work.isEmpty()) {
-        Map.Entry<ARGState, Integer> frame = work.pop();
-        ARGState node = frame.getKey();
-        int position = frame.getValue();
-        if (position == 0) {
-          index.put(node, nextIndex);
-          lowlink.put(node, nextIndex);
-          nextIndex++;
-          stack.push(node);
-          onStack.add(node);
-        }
-        List<ARGState> next = pSuccessors.getOrDefault(node, ImmutableList.of());
-        if (position < next.size()) {
-          work.push(Map.entry(node, position + 1));
-          ARGState successor = next.get(position);
-          if (!index.containsKey(successor)) {
-            work.push(Map.entry(successor, 0));
-          } else if (onStack.contains(successor)) {
-            lowlink.put(node, Math.min(lowlink.get(node), index.get(successor)));
-          }
-          continue;
-        }
-        if (lowlink.get(node).equals(index.get(node))) {
-          List<ARGState> component = new ArrayList<>();
-          ARGState member;
-          do {
-            member = stack.pop();
-            onStack.remove(member);
-            component.add(member);
-          } while (member != node);
-          if (component.size() > 1 || next.contains(node)) {
-            result.addAll(component);
-          }
-        }
-        if (!work.isEmpty()) {
-          ARGState parent = work.peek().getKey();
-          lowlink.put(parent, Math.min(lowlink.get(parent), lowlink.get(node)));
-        }
-      }
-    }
-    return result;
+    // projectARG visits every state once, so a state inside a block stays with its abstraction
+    ARGState covering = pState.getCoveringState();
+    return getPredicateState(covering).isAbstractionState()
+        ? ImmutableList.of(covering)
+        : ImmutableList.of();
   }
 
   @Override
