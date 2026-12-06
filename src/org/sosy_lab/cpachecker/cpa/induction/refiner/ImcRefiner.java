@@ -21,7 +21,6 @@ import com.google.common.collect.ListMultimap;
 import com.google.common.collect.Lists;
 import com.google.common.collect.SetMultimap;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -69,7 +68,7 @@ public final class ImcRefiner extends InductionRefiner {
       secure = true,
       description =
           "continue as BMC if the program has more loop heads than bmcFallbackLoopLimit or"
-              + " if an interpolation fails also in the form of native IMC, as native IMC does."
+              + " if an interpolation fails, as native IMC does."
               + " Without it, the refiner applies IMC to every loop and ignores failed"
               + " interpolations.")
   private boolean bmcFallback = true;
@@ -85,14 +84,6 @@ public final class ImcRefiner extends InductionRefiner {
   private final PredicateAbstractionManager predicateManager;
   private final LoopStructure loopStructure;
   private boolean fallenBackToBmc = false;
-
-  /**
-   * Whether an interpolation failed also in the form of native IMC, which then continues as BMC.
-   */
-  private boolean nativeInterpolationFailed = false;
-
-  /** Whether the next refinement interpolates as native IMC, after k increased for it. */
-  private boolean interpolatesAsNativeImc = false;
 
   private final StatCounter widenings = new StatCounter("Widened abstractions");
   private final StatCounter restarts = new StatCounter("Restarts with a larger k");
@@ -173,15 +164,11 @@ public final class ImcRefiner extends InductionRefiner {
         targetsBelow.put(state, target);
       }
     }
-    if (interpolatesAsNativeImc) {
-      interpolatesAsNativeImc = false;
-      refineAsNativeImc(pReached, chains, targetsBelow);
-    }
     for (ARGState target : abstractTargets) {
-      if (!nativeInterpolationFailed && !target.isDestroyed()) {
+      if (!target.isDestroyed()) {
         refine(pReached, target, chains, targetsBelow);
       }
-      if (nativeInterpolationFailed) {
+      if (bmcFallback && hasFailedInterpolation()) {
         logger.log(Level.INFO, "Falling back to BMC, because an interpolation failed");
         restartAsBmc(pReached, BOUND_OF_FIRST_INTERPOLATION + 1);
         fallenBackToBmc = true;
@@ -217,10 +204,8 @@ public final class ImcRefiner extends InductionRefiner {
           suffixes.add(suffixOf(pChains.get(target), last));
         }
       }
-      long failures = failedInterpolations();
       Optional<BooleanFormula> interpolant = interpolate(chain, last, bfmgr.or(suffixes));
-      if (bmcFallback && failedInterpolations() > failures) {
-        refineAsNativeImc(pReached, pChains, pTargetsBelow);
+      if (bmcFallback && hasFailedInterpolation()) {
         return;
       }
       if (interpolant.isPresent() && widen(pReached, abstraction, interpolant.orElseThrow())) {
@@ -228,59 +213,6 @@ public final class ImcRefiner extends InductionRefiner {
       }
     }
     restartWithLargerK(pReached, chain);
-  }
-
-  /**
-   * After a failed interpolation, interpolate as native IMC does on the path to the deepest target:
-   * the path from the start through the first loop iteration against the rest of the paths to the
-   * targets. Native IMC continues as BMC only if this interpolation fails as well, or if no block
-   * ends after the first loop iteration. If the ARG ends after the first iteration, native IMC
-   * would unroll another one, so k increases, and the next refinement interpolates in this way.
-   */
-  private void refineAsNativeImc(
-      ARGReachedSet pReached,
-      Map<ARGState, List<ARGState>> pChains,
-      ListMultimap<ARGState, ARGState> pTargetsBelow)
-      throws CPAException, InterruptedException, SolverException {
-    ARGState deepest =
-        pChains.keySet().stream()
-            .filter(t -> !t.isDestroyed())
-            .max(Comparator.comparingInt(t -> pChains.get(t).size()))
-            .orElseThrow();
-    List<ARGState> chain = pChains.get(deepest);
-    int first = chain.indexOf(firstLoopHeadAbstraction(deepest).orElseThrow());
-    int arrivalsBefore =
-        inductionStateOf(chain.get(first))
-            .getLoopPrecision()
-            .bound(/* pBeforeFirstAbstraction= */ true);
-    // the abstraction at the second arrival at the loop head
-    int position = first + 1 - arrivalsBefore;
-    if (arrivalsBefore <= 1 && position < chain.size() - 1) {
-      List<BooleanFormula> suffixes = new ArrayList<>();
-      for (ARGState target : pTargetsBelow.get(chain.get(position))) {
-        if (!target.isDestroyed()) {
-          suffixes.add(suffixOf(pChains.get(target), position));
-        }
-      }
-      long failures = failedInterpolations();
-      Optional<ImmutableList<BooleanFormula>> interpolants =
-          interpolate(
-              ImmutableList.of(
-                  bfmgr.and(blockFormulas(chain.subList(0, position + 1))), bfmgr.or(suffixes)));
-      if (interpolants.isPresent() && failedInterpolations() == failures) {
-        BooleanFormula interpolant = fmgr.uninstantiate(interpolants.orElseThrow().getFirst());
-        if (!widen(pReached, chain.get(position), interpolant)) {
-          restartWithLargerK(pReached, chain);
-        }
-        return;
-      }
-    } else if (arrivalsBefore == 0) {
-      // The second arrival is covered by the first, but native IMC interpolates only after it.
-      interpolatesAsNativeImc = true;
-      restartWithLargerK(pReached, chain);
-      return;
-    }
-    nativeInterpolationFailed = true;
   }
 
   /** The concrete path after the abstraction at the given position of the chain. */

@@ -2393,9 +2393,9 @@ cpa.induction.inductionStepCPAs = []
 cpa.induction.k = 0
 
 # continue as BMC if the program has more loop heads than
-# bmcFallbackLoopLimit or if an interpolation fails also in the form of
-# native IMC, as native IMC does. Without it, the refiner applies IMC to
-# every loop and ignores failed interpolations.
+# bmcFallbackLoopLimit or if an interpolation fails, as native IMC does.
+# Without it, the refiner applies IMC to every loop and ignores failed
+# interpolations.
 cpa.induction.refinement.imc.bmcFallback = true
 
 # the number of loop heads up to which the refiner does not fall back to BMC
