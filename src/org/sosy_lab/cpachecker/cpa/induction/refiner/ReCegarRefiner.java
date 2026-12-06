@@ -467,11 +467,7 @@ public final class ReCegarRefiner extends InductionRefiner {
         ImmutableList.of(
             Predicates.instanceOf(PredicatePrecision.class),
             Predicates.instanceOf(InductionPrecision.class));
-    if (root.getParents().isEmpty()) {
-      pReached.removeAllExceptFirstStateWithPrecision(precisions, types);
-    } else {
-      reexplore(pReached, root, precisions, types);
-    }
+    reexplore(pReached, root, precisions, types);
   }
 
   /** Whether the first abstraction state lies on the path to the second one. */

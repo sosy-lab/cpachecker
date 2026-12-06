@@ -16,13 +16,13 @@ import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getPr
 import com.google.common.base.Predicate;
 import com.google.common.base.Predicates;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import java.io.PrintStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -492,7 +492,7 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
   /**
    * Explore the given state again, together with its siblings at the same location, e.g., the
    * abstraction and the concrete continuation of an induction start. Their parents get the given
-   * precisions.
+   * precisions, or the root of the ARG gets them if it is the given state.
    */
   protected void reexplore(
       ARGReachedSet pReached,
@@ -504,17 +504,15 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
       return;
     }
     @Nullable CFANode location = AbstractStates.extractLocation(pState);
-    Set<ARGState> siblings = new LinkedHashSet<>();
-    for (ARGState parent : pState.getParents()) {
-      for (ARGState child : parent.getChildren()) {
-        if (location.equals(AbstractStates.extractLocation(child))) {
-          siblings.add(child);
-        }
-      }
-    }
+    ImmutableSet<ARGState> siblings =
+        from(pState.getParents())
+            .transformAndConcat(ARGState::getChildren)
+            .filter(child -> location.equals(AbstractStates.extractLocation(child)))
+            .append(pState) // the root has no parents
+            .toSet();
     for (ARGState sibling : siblings) {
       if (!sibling.isDestroyed()) {
-        pReached.removeSubtree(sibling, pPrecisions, pPrecisionTypes);
+        pReached.removeSubtreeOrAllExceptFirstState(sibling, pPrecisions, pPrecisionTypes);
         reexploredSubtrees.inc();
       }
     }

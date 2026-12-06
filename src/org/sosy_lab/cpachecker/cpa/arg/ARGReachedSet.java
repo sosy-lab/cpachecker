@@ -303,6 +303,21 @@ public class ARGReachedSet {
   }
 
   /**
+   * Like {@link #removeSubtree(ARGState, List, List)}, but the given state may also be the root of
+   * the ARG, which cannot be removed: then all states except the root are removed (see {@link
+   * #removeAllExceptFirstStateWithPrecision(List, List)}).
+   */
+  public void removeSubtreeOrAllExceptFirstState(
+      ARGState pState, List<Precision> pPrecisions, List<Predicate<? super Precision>> pPrecTypes)
+      throws InterruptedException {
+    if (pState.getParents().isEmpty()) {
+      removeAllExceptFirstStateWithPrecision(pPrecisions, pPrecTypes);
+    } else {
+      removeSubtree(pState, pPrecisions, pPrecTypes);
+    }
+  }
+
+  /**
    * Safely remove a part of the ARG which has been proved as completely unreachable. This method
    * takes care of the coverage relationships of the removed nodes, re-adding covered nodes to the
    * waitlist if necessary.

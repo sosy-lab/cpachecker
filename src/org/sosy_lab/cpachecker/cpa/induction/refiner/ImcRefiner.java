@@ -297,7 +297,9 @@ public final class ImcRefiner extends UnrollingRefiner {
                     /* unrolling= */ false,
                     /* concreteFirstArrival= */ true));
     recordK(precision);
-    pReached.removeAllExceptFirstStateWithPrecision(
+    reexplore(
+        pReached,
+        root,
         ImmutableList.of(precision, PredicatePrecision.empty()),
         ImmutableList.of(
             Predicates.instanceOf(InductionPrecision.class),

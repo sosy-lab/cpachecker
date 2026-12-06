@@ -175,13 +175,8 @@ final class PredicateAbstractionGlobalRefinementStrategy extends GlobalRefinemen
       precisionTypes.add(VariableTrackingPrecision.isMatchingCPAClass(ValueAnalysisCPA.class));
     }
 
-    if (pRefinementRoot.getParents().isEmpty()) {
-      // the refinement root is the root of the ARG, which cannot be removed,
-      // so we restart the exploration from it (this is the case if restartAfterRefinement is set)
-      reached.removeAllExceptFirstStateWithPrecision(precisions, precisionTypes);
-    } else {
-      reached.removeSubtree(pRefinementRoot, precisions, precisionTypes);
-    }
+    // the refinement root is the root of the ARG if restartAfterRefinement is set
+    reached.removeSubtreeOrAllExceptFirstState(pRefinementRoot, precisions, precisionTypes);
 
     if (sharePredicates) {
       reached.updatePrecisionGlobally(

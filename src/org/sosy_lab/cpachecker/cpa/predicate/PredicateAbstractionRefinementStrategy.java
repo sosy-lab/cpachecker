@@ -426,13 +426,7 @@ public class PredicateAbstractionRefinementStrategy extends RefinementStrategy
       precisionTypes.add(VariableTrackingPrecision.isMatchingCPAClass(ValueAnalysisCPA.class));
     }
 
-    if (pRefinementRoot.getParents().isEmpty()) {
-      // the refinement root is the root of the ARG, which cannot be removed,
-      // so we restart the exploration from it
-      pReached.removeAllExceptFirstStateWithPrecision(precisions, precisionTypes);
-    } else {
-      pReached.removeSubtree(pRefinementRoot, precisions, precisionTypes);
-    }
+    pReached.removeSubtreeOrAllExceptFirstState(pRefinementRoot, precisions, precisionTypes);
 
     assert (refinementCount > 0) || reached.size() == 1;
 
