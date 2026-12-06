@@ -27,7 +27,7 @@ import org.sosy_lab.java_smt.api.SolverException;
  * the bounding assertions for the cut-offs. If a cut-off is reachable, k increases by one at every
  * cut-off.
  */
-public final class BmcRefiner extends InductionRefiner {
+public final class BmcRefiner extends UnrollingRefiner {
 
   private BmcRefiner(ConfigurableProgramAnalysis pCpa, LogManager pLogger, Configuration pConfig)
       throws InvalidConfigurationException {

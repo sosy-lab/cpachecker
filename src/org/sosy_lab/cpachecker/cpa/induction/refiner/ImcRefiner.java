@@ -62,7 +62,7 @@ import org.sosy_lab.java_smt.api.SolverException;
  * algorithm does.
  */
 @Options(prefix = "cpa.induction.refinement.imc")
-public final class ImcRefiner extends InductionRefiner {
+public final class ImcRefiner extends UnrollingRefiner {
 
   @Option(
       secure = true,
@@ -83,7 +83,6 @@ public final class ImcRefiner extends InductionRefiner {
 
   private final PredicateAbstractionManager predicateManager;
   private final LoopStructure loopStructure;
-  private boolean fallenBackToBmc = false;
 
   private final StatCounter widenings = new StatCounter("Widened abstractions");
   private final StatCounter restarts = new StatCounter("Restarts with a larger k");
@@ -105,12 +104,12 @@ public final class ImcRefiner extends InductionRefiner {
   protected Optional<ARGState> refine(
       ARGReachedSet pReached, List<ARGState> pTargets, List<ARGState> pCutOffs)
       throws CPAException, InterruptedException, SolverException {
-    if (fallenBackToBmc) {
-      return refineAsBmc(pReached, pTargets, pCutOffs);
+    if (!isFallenBackToBmc() && bmcFallback && hasMoreLoopHeadsThan(bmcFallbackLoopLimit)) {
+      // the initial precision of IMC is the one of BMC
+      continueAsBmc("the program has more than " + bmcFallbackLoopLimit + " loop heads");
     }
-    fallenBackToBmc = bmcFallback && fallBackToBmcIfNecessary(pReached, bmcFallbackLoopLimit);
-    if (fallenBackToBmc) {
-      return Optional.empty();
+    if (isFallenBackToBmc()) {
+      return refineAsBmc(pReached, pTargets, pCutOffs);
     }
     if (!pCutOffs.isEmpty()) {
       // as native IMC, BMC and the forward condition for every bound before the first interpolation
@@ -169,9 +168,7 @@ public final class ImcRefiner extends InductionRefiner {
         refine(pReached, target, chains, targetsBelow);
       }
       if (bmcFallback && hasFailedInterpolation()) {
-        logger.log(Level.INFO, "Falling back to BMC, because an interpolation failed");
-        restartAsBmc(pReached, BOUND_OF_FIRST_INTERPOLATION + 1);
-        fallenBackToBmc = true;
+        fallBackToBmc(pReached, BOUND_OF_FIRST_INTERPOLATION + 1, "an interpolation failed");
         break;
       }
     }

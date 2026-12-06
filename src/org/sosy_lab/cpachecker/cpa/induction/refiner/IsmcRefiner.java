@@ -28,7 +28,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.logging.Level;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
@@ -66,7 +65,7 @@ import org.sosy_lab.java_smt.api.SolverException;
  * with bound n+1, which extends the unrolling at its cut-offs.
  */
 @Options(prefix = "cpa.induction.refinement.ismc")
-public final class IsmcRefiner extends InductionRefiner {
+public final class IsmcRefiner extends UnrollingRefiner {
 
   @Option(
       secure = true,
@@ -85,7 +84,6 @@ public final class IsmcRefiner extends InductionRefiner {
   private static final int BOUND_OF_FIRST_INTERPOLATION = 2;
 
   private final PredicateAbstractionManager predicateManager;
-  private boolean fallenBackToBmc = false;
 
   /** The reachability vector per loop head, with the frame of the i-th visit at index i-1. */
   private final Map<CFANode, List<BooleanFormula>> frames = new LinkedHashMap<>();
@@ -113,11 +111,12 @@ public final class IsmcRefiner extends InductionRefiner {
   protected Optional<ARGState> refine(
       ARGReachedSet pReached, List<ARGState> pTargets, List<ARGState> pCutOffs)
       throws CPAException, InterruptedException, SolverException {
-    if (fallenBackToBmc) {
+    if (isFallenBackToBmc()) {
       return refineAsBmc(pReached, pTargets, pCutOffs);
     }
-    fallenBackToBmc = bmcFallback && fallBackToBmcIfNecessary(pReached, bmcFallbackLoopLimit);
-    if (fallenBackToBmc) {
+    if (bmcFallback && hasMoreLoopHeadsThan(bmcFallbackLoopLimit)) {
+      fallBackToBmc(
+          pReached, 1, "the program has more than " + bmcFallbackLoopLimit + " loop heads");
       return Optional.empty();
     }
 
@@ -162,9 +161,7 @@ public final class IsmcRefiner extends InductionRefiner {
       addToFrames(searchTargets);
     }
     if (bmcFallback && hasFailedInterpolation()) {
-      logger.log(Level.INFO, "Falling back to BMC, because an interpolation failed");
-      restartAsBmc(pReached, bound + 1);
-      fallenBackToBmc = true;
+      fallBackToBmc(pReached, bound + 1, "an interpolation failed");
       return Optional.empty();
     }
     List<ARGState> searchStates =

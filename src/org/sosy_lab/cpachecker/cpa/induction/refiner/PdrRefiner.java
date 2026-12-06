@@ -22,7 +22,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.logging.Level;
 import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
 import org.sosy_lab.common.configuration.Option;
@@ -64,7 +63,7 @@ import org.sosy_lab.java_smt.api.SolverException;
  * abstraction is covered by one in front of it.
  */
 @Options(prefix = "cpa.induction.refinement.pdr")
-public final class PdrRefiner extends InductionRefiner {
+public final class PdrRefiner extends UnrollingRefiner {
 
   @Option(
       secure = true,
@@ -75,7 +74,6 @@ public final class PdrRefiner extends InductionRefiner {
 
   private final PredicateAbstractionManager predicateManager;
   private final LoopStructure loopStructure;
-  private boolean fallenBackToBmc = false;
 
   /** The frames of all loop heads, which the refinements extend. */
   private final SetMultimap<LocationInstance, AbstractionPredicate> frames =
@@ -105,7 +103,7 @@ public final class PdrRefiner extends InductionRefiner {
   protected Optional<ARGState> refine(
       ARGReachedSet pReached, List<ARGState> pTargets, List<ARGState> pCutOffs)
       throws CPAException, InterruptedException, SolverException {
-    if (fallenBackToBmc) {
+    if (isFallenBackToBmc()) {
       return refineAsBmc(pReached, pTargets, pCutOffs);
     }
     Optional<ARGState> counterexample = findFeasibleTarget(pTargets);
@@ -135,9 +133,7 @@ public final class PdrRefiner extends InductionRefiner {
     }
     if (unblocked) {
       if (bmcFallback && failedInterpolations() > failures) {
-        logger.log(Level.INFO, "Falling back to BMC, because an interpolation failed");
-        restartAsBmc(pReached, 1);
-        fallenBackToBmc = true;
+        fallBackToBmc(pReached, 1, "an interpolation failed");
         return Optional.empty();
       }
       throw new RefinementFailedException(Reason.InterpolationFailed, null);

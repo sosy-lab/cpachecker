@@ -29,7 +29,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
-import java.util.logging.Level;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
@@ -411,7 +410,8 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
       Collection<ARGState> pStates,
       Function<ARGState, BooleanFormula> pReachability)
       throws SolverException, InterruptedException {
-    BooleanFormula reachability = bfmgr.or(transformedImmutableListCopy(pStates, pReachability::apply));
+    BooleanFormula reachability =
+        bfmgr.or(transformedImmutableListCopy(pStates, pReachability::apply));
     satCheckTime.start();
     try {
       if (!isUnsat(batchProver(), reachability)) {
@@ -551,67 +551,6 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
 
   protected void recordK(InductionPrecision pPrecision) {
     pPrecision.getLoops().values().forEach(p -> maxK.setNextValue(p.k()));
-  }
-
-  /**
-   * The refinement of BMC, which IMC and ISMC fall back to: check the targets, then the bounding
-   * assertions for the cut-offs, and increment k at every reachable cut-off.
-   */
-  protected Optional<ARGState> refineAsBmc(
-      ARGReachedSet pReached, List<ARGState> pTargets, List<ARGState> pCutOffs)
-      throws InterruptedException, SolverException {
-    Optional<ARGState> counterexample = findFeasibleTarget(pTargets);
-    if (counterexample.isPresent()) {
-      return counterexample;
-    }
-    removeUnreachable(pReached, pTargets);
-    if (pCutOffs.isEmpty() || removeIfNoneReachable(pReached, pCutOffs)) {
-      return Optional.empty();
-    }
-    for (ARGState cutOff : pCutOffs) {
-      increaseK(pReached, cutOff);
-    }
-    return Optional.empty();
-  }
-
-  /** Explore again from the root with the precision of BMC with bound k, at least the given one. */
-  protected void restartAsBmc(ARGReachedSet pReached, int pMinimalK) throws InterruptedException {
-    ARGState root = (ARGState) pReached.asReachedSet().getFirstState();
-    InductionPrecision precision =
-        inductionPrecisionOf(pReached, root)
-            .withAll(p ->
-                new LoopPrecision(
-                    Math.max(p.k(), pMinimalK),
-                    /* induction= */ false,
-                    /* describedAbstractions= */ 0,
-                    /* unrolling= */ false,
-                    /* concreteFirstArrival= */ false));
-    recordK(precision);
-    pReached.removeAllExceptFirstStateWithPrecision(
-        ImmutableList.of(precision, PredicatePrecision.empty()),
-        ImmutableList.of(
-            Predicates.instanceOf(InductionPrecision.class),
-            Predicates.instanceOf(PredicatePrecision.class)));
-  }
-
-  /**
-   * Explore again as BMC if the program has more loop heads than the limit, as native IMC and ISMC
-   * do for more than one loop head.
-   *
-   * @return whether the refiner continues as BMC
-   */
-  protected boolean fallBackToBmcIfNecessary(ARGReachedSet pReached, int pLoopLimit)
-      throws InterruptedException {
-    if (predicateCpa.getCfa().getAllLoopHeads().orElseThrow().size() <= pLoopLimit) {
-      return false;
-    }
-    logger.log(
-        Level.INFO,
-        "Falling back to BMC, because the program has more than",
-        pLoopLimit,
-        "loop heads");
-    restartAsBmc(pReached, 1);
-    return true;
   }
 
   /** Whether an interpolation failed, after which native IMC and ISMC continue as BMC. */
