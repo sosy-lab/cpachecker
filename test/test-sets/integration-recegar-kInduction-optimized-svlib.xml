@@ -31,6 +31,10 @@ SPDX-License-Identifier: Apache-2.0
     <includesfile>../programs/svlib-benchmarks/CTranslated.set</includesfile>
     <includesfile>../programs/svlib-benchmarks/CoreValidation.set</includesfile>
     <includesfile>../programs/svlib-benchmarks/CoreVerification.set</includesfile>
+    <includesfile>../programs/svlib-benchmarks/Loops.set</includesfile>
+    <includesfile>../programs/svlib-benchmarks/CTranslatedInteger-Loops.set</includesfile>
+    <includesfile>../programs/svlib-benchmarks/CTranslatedInteger-ControlFlow.set</includesfile>
+    <includesfile>../programs/svlib-benchmarks/CTranslatedInteger-VerifyThis-Loops.set</includesfile>
     <propertyfile>../programs/svlib-benchmarks/properties/correct-annotations.prp</propertyfile>
   </tasks>
 </benchmark>
