@@ -297,10 +297,6 @@ public final class InductionState
     mergedInto = pOther;
   }
 
-  Kind getKind() {
-    return kind;
-  }
-
   public boolean isAbstraction() {
     return kind == Kind.ABSTRACTION || kind == Kind.INDUCTION_START;
   }

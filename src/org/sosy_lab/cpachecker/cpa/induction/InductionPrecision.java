@@ -75,11 +75,6 @@ public final class InductionPrecision implements Precision {
       return new LoopPrecision(
           k, induction, pDescribedAbstractions, unrolling, concreteFirstArrival);
     }
-
-    public LoopPrecision withUnrolling(boolean pUnrolling) {
-      return new LoopPrecision(
-          k, induction, describedAbstractions, pUnrolling, concreteFirstArrival);
-    }
   }
 
   private final ImmutableMap<Loop, LoopPrecision> loops;
