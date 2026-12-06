@@ -15,17 +15,16 @@ import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getPr
 import com.google.common.base.Predicate;
 import com.google.common.base.Predicates;
 import com.google.common.collect.HashMultimap;
-import com.google.common.collect.HashMultiset;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMultiset;
+import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.LinkedHashMultimap;
-import com.google.common.collect.Multiset;
 import com.google.common.collect.SetMultimap;
 import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -176,16 +175,14 @@ public final class ReCegarRefiner extends InductionRefiner {
     // Only induction steps are left, which are checked as k-induction does before a refinement.
     // The bounding assertion holds only after a concrete path, since an abstraction on the path
     // hides the paths that its coverage folds.
-    Set<ARGState> inductionStarts = new LinkedHashSet<>();
-    for (ARGState target : targets) {
-      ARGState inductionStart =
-          from(abstractionChain(target))
-              .firstMatch(s -> inductionStateOf(s).isInductionStart())
-              .get();
-      if (firstLoopHeadAbstraction(inductionStart).orElseThrow() == inductionStart) {
-        inductionStarts.add(inductionStart);
-      }
-    }
+    ImmutableSet<ARGState> inductionStarts =
+        from(targets)
+            .transform(t ->
+                from(abstractionChain(t))
+                    .firstMatch(s -> inductionStateOf(s).isInductionStart())
+                    .get())
+            .filter(s -> firstLoopHeadAbstraction(s).orElseThrow() == s)
+            .toSet();
     if (!inductionStarts.isEmpty() && removeIfNoneReachable(pReached, inductionStarts)) {
       return Optional.empty();
     }
@@ -213,12 +210,13 @@ public final class ReCegarRefiner extends InductionRefiner {
    */
   private void removeConcreteTargets(ARGReachedSet pReached, List<ARGState> pTargets)
       throws InterruptedException {
-    SetMultimap<ARGState, CFANode> parents = LinkedHashMultimap.create();
+    ImmutableSetMultimap.Builder<ARGState, CFANode> parentsBuilder = ImmutableSetMultimap.builder();
     for (ARGState target : pTargets) {
       for (ARGState parent : target.getParents()) {
-        parents.put(parent, AbstractStates.extractLocation(target));
+        parentsBuilder.put(parent, AbstractStates.extractLocation(target));
       }
     }
+    ImmutableSetMultimap<ARGState, CFANode> parents = parentsBuilder.build();
     removeUnreachable(pReached, pTargets);
     AbstractionPredicate falsePredicate = abstractionManager.makeFalsePredicate();
     for (Map.Entry<ARGState, Collection<CFANode>> entry : parents.asMap().entrySet()) {
@@ -372,14 +370,15 @@ public final class ReCegarRefiner extends InductionRefiner {
     Exploration exploration = new Exploration(pReached, oldInduction);
 
     InductionPrecision induction = oldInduction;
-    Set<Loop> changedLoops = new HashSet<>();
+    ImmutableSet.Builder<Loop> changedLoopsBuilder = ImmutableSet.builder();
     for (CFANode loopHead : exploration.abstractions.elementSet()) {
       for (Loop loop : loopStructure.getLoopsForLoopHead(loopHead)) {
         LoopPrecision precision = induction.get(loop);
         Set<AbstractionPredicate> predicates = pOldPrecision.getLocalPredicates().get(loopHead);
-        Multiset<AbstractionPredicate> holding = exploration.holdingAt(loopHead);
-        long aboutOneVisit = from(predicates).filter(q -> holding.count(q) == 1).size();
-        long aboutTheLoop = from(predicates).filter(q -> holding.count(q) > 1).size();
+        long aboutOneVisit =
+            from(predicates).filter(q -> exploration.holdingCount(loopHead, q) == 1).size();
+        long aboutTheLoop =
+            from(predicates).filter(q -> exploration.holdingCount(loopHead, q) > 1).size();
         int abstractions = exploration.abstractions.count(loopHead);
         int notClosing = exploration.notClosing.count(loopHead);
         boolean base = exploration.unrolledInBaseCase.contains(loopHead);
@@ -416,11 +415,12 @@ public final class ReCegarRefiner extends InductionRefiner {
             startedInductions.inc();
           }
           induction = induction.with(loop, changed);
-          changedLoops.add(loop);
+          changedLoopsBuilder.add(loop);
         }
       }
     }
     recordK(induction);
+    ImmutableSet<Loop> changedLoops = changedLoopsBuilder.build();
 
     // only a complete exploration shows which predicates hold nowhere
     PredicatePrecision predicates =
@@ -496,54 +496,69 @@ public final class ReCegarRefiner extends InductionRefiner {
   /** What the heuristic needs to know about the abstractions of the last exploration. */
   private final class Exploration {
 
-    private final Multiset<CFANode> abstractions = HashMultiset.create();
-    private final Multiset<CFANode> notClosing = HashMultiset.create();
-    private final Map<CFANode, Multiset<AbstractionPredicate>> holding = new HashMap<>();
+    private final ImmutableMultiset<CFANode> abstractions;
+    private final ImmutableMultiset<CFANode> notClosing;
+
+    /** How many abstractions of a loop head a predicate holds at. */
+    private final ImmutableMultiset<Map.Entry<CFANode, AbstractionPredicate>> holding;
 
     /** The predicates that some abstraction of a loop head was computed with. */
-    private final SetMultimap<CFANode, AbstractionPredicate> offered = LinkedHashMultimap.create();
+    private final ImmutableSetMultimap<CFANode, AbstractionPredicate> offered;
 
     /** The variables of the predicates that some abstraction depends on. */
-    private final Set<Region> usedVariables = new HashSet<>();
+    private final ImmutableSet<Region> usedVariables;
 
-    private final Set<CFANode> unrolledInBaseCase = new HashSet<>();
+    private final ImmutableSet<CFANode> unrolledInBaseCase;
 
     private Exploration(ARGReachedSet pReached, InductionPrecision pInduction)
         throws InterruptedException {
       UnmodifiableReachedSet reached = pReached.asReachedSet();
       Set<ARGState> onCycles = abstractionsOnCycles(reached);
+      ImmutableMultiset.Builder<CFANode> abstractionsBuilder = ImmutableMultiset.builder();
+      ImmutableMultiset.Builder<CFANode> notClosingBuilder = ImmutableMultiset.builder();
+      ImmutableMultiset.Builder<Map.Entry<CFANode, AbstractionPredicate>> holdingBuilder =
+          ImmutableMultiset.builder();
+      ImmutableSetMultimap.Builder<CFANode, AbstractionPredicate> offeredBuilder =
+          ImmutableSetMultimap.builder();
+      ImmutableSet.Builder<Region> variablesBuilder = ImmutableSet.builder();
+      ImmutableSet.Builder<CFANode> unrolledBuilder = ImmutableSet.builder();
       for (ARGState state : from(reached).filter(ARGState.class)) {
         InductionState inductionState = inductionStateOf(state);
         if (getPredicateState(state).isAbstractionState()) {
-          addVariables(getPredicateState(state).getAbstractionFormula().asRegion());
+          addVariables(
+              getPredicateState(state).getAbstractionFormula().asRegion(), variablesBuilder);
         }
         if (inductionState.isAbstraction()) {
           CFANode loopHead = inductionState.getLoopHead();
-          abstractions.add(loopHead);
+          abstractionsBuilder.add(loopHead);
           if (!onCycles.contains(state)) {
-            notClosing.add(loopHead);
+            notClosingBuilder.add(loopHead);
           }
-          Multiset<AbstractionPredicate> holdingHere =
-              holding.computeIfAbsent(loopHead, _ -> HashMultiset.create());
           for (AbstractionPredicate predicate :
               predicatePrecisionOf(pReached, state).getLocalPredicates().get(loopHead)) {
-            offered.put(loopHead, predicate);
+            offeredBuilder.put(loopHead, predicate);
             if (holds(state, predicate)) {
-              holdingHere.add(predicate);
+              holdingBuilder.add(Map.entry(loopHead, predicate));
             }
           }
         } else if (getPredicateState(state).getAbstractionLocationsOnPath().isEmpty()) {
           CFANode location = AbstractStates.extractLocation(state);
           for (Loop loop : loopStructure.getLoopsForLoopHead(location)) {
             if (inductionState.getIteration(loop) >= pInduction.get(loop).k()) {
-              unrolledInBaseCase.add(location);
+              unrolledBuilder.add(location);
             }
           }
         }
       }
+      abstractions = abstractionsBuilder.build();
+      notClosing = notClosingBuilder.build();
+      holding = holdingBuilder.build();
+      offered = offeredBuilder.build();
+      usedVariables = variablesBuilder.build();
+      unrolledInBaseCase = unrolledBuilder.build();
     }
 
-    private void addVariables(Region pRegion) {
+    private void addVariables(Region pRegion, ImmutableSet.Builder<Region> pVariables) {
       RegionManager regionManager = abstractionManager.getRegionCreator();
       Set<Region> visited = new HashSet<>();
       Deque<Region> waitlist = new ArrayDeque<>();
@@ -552,15 +567,16 @@ public final class ReCegarRefiner extends InductionRefiner {
         Region region = waitlist.pop();
         if (!region.isTrue() && !region.isFalse() && visited.add(region)) {
           IfThenElseParts parts = regionManager.getIfThenElse(region);
-          usedVariables.add(parts.condition());
+          pVariables.add(parts.condition());
           waitlist.push(parts.thenBranch());
           waitlist.push(parts.elseBranch());
         }
       }
     }
 
-    private Multiset<AbstractionPredicate> holdingAt(CFANode pLoopHead) {
-      return holding.getOrDefault(pLoopHead, HashMultiset.create());
+    /** At how many abstractions of the loop head the predicate holds. */
+    private int holdingCount(CFANode pLoopHead, AbstractionPredicate pPredicate) {
+      return holding.count(Map.entry(pLoopHead, pPredicate));
     }
 
     private boolean holds(ARGState pState, AbstractionPredicate pPredicate)
