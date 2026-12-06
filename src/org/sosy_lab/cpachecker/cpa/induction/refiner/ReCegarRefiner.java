@@ -234,7 +234,7 @@ public final class ReCegarRefiner extends InductionRefiner {
 
   /** Refine the path to the given target as predicate analysis does, followed by the heuristic. */
   private Optional<ARGState> refinePath(ARGReachedSet pReached, ARGState pTarget)
-      throws CPAException, InterruptedException, SolverException {
+      throws CPAException, InterruptedException {
     if (!isRealPath(pTarget)) {
       // a path formula that returns to another caller than the one of the call
       strategy.refineWithoutPredicates(pReached, pTarget);
