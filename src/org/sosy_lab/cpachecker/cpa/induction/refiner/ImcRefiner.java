@@ -12,16 +12,15 @@ import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getBl
 import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getPredicateState;
 
 import com.google.common.base.Predicates;
-import com.google.common.collect.ArrayListMultimap;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.LinkedHashMultimap;
-import com.google.common.collect.ListMultimap;
 import com.google.common.collect.Lists;
+import com.google.common.collect.Maps;
 import com.google.common.collect.SetMultimap;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -154,18 +153,11 @@ public final class ImcRefiner extends UnrollingRefiner {
       return Optional.empty();
     }
 
-    Map<ARGState, List<ARGState>> chains = new LinkedHashMap<>();
-    ListMultimap<ARGState, ARGState> targetsBelow = ArrayListMultimap.create();
-    for (ARGState target : abstractTargets) {
-      List<ARGState> chain = abstractionChain(target);
-      chains.put(target, chain);
-      for (ARGState state : chain.subList(1, chain.size() - 1)) {
-        targetsBelow.put(state, target);
-      }
-    }
+    ImmutableMap<ARGState, ImmutableList<ARGState>> chains =
+        Maps.toMap(abstractTargets, InductionRefiner::abstractionChain);
     for (ARGState target : abstractTargets) {
       if (!target.isDestroyed()) {
-        refine(pReached, target, chains, targetsBelow);
+        refine(pReached, target, chains);
       }
       if (bmcFallback && hasFailedInterpolation()) {
         fallBackToBmc(pReached, BOUND_OF_FIRST_INTERPOLATION + 1, "an interpolation failed");
@@ -182,10 +174,7 @@ public final class ImcRefiner extends UnrollingRefiner {
    * implied by φ, explore again with a larger k, which is the abort of McMillan's algorithm.
    */
   private void refine(
-      ARGReachedSet pReached,
-      ARGState pTarget,
-      Map<ARGState, List<ARGState>> pChains,
-      ListMultimap<ARGState, ARGState> pTargetsBelow)
+      ARGReachedSet pReached, ARGState pTarget, Map<ARGState, ImmutableList<ARGState>> pChains)
       throws CPAException, InterruptedException, SolverException {
     if (solver.isUnsat(lastBlockFromRegion(pTarget))) {
       removeUnreachable(pReached, ImmutableList.of(pTarget));
@@ -195,10 +184,14 @@ public final class ImcRefiner extends UnrollingRefiner {
     int last = chain.size() - 2;
     ARGState abstraction = chain.get(last);
     if (inductionStateOf(abstraction).isAbstraction()) {
+      // the targets below the abstraction, which is at the same position of their chains
       List<BooleanFormula> suffixes = new ArrayList<>();
-      for (ARGState target : pTargetsBelow.get(abstraction)) {
-        if (!target.isDestroyed()) {
-          suffixes.add(suffixOf(pChains.get(target), last));
+      for (Map.Entry<ARGState, ImmutableList<ARGState>> entry : pChains.entrySet()) {
+        List<ARGState> other = entry.getValue();
+        if (!entry.getKey().isDestroyed()
+            && other.size() > last + 1
+            && abstraction.equals(other.get(last))) {
+          suffixes.add(suffixOf(other, last));
         }
       }
       Optional<BooleanFormula> interpolant = interpolate(chain, last, bfmgr.or(suffixes));

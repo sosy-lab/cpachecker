@@ -168,8 +168,9 @@ public final class InterpolationHelper {
   }
 
   static FluentIterable<ARGState> getAbstractionStatesToRoot(AbstractState pTargetState) {
-    return from(ARGUtils.getOnePathTo((ARGState) pTargetState).asStatesList())
-        .filter(PredicateAbstractState::containsAbstractionState);
+    return from(
+        ARGUtils.getStatesOnOnePathTo(
+            (ARGState) pTargetState, PredicateAbstractState::containsAbstractionState));
   }
 
   static PathFormula getPredicateAbstractionBlockFormula(AbstractState pState) {

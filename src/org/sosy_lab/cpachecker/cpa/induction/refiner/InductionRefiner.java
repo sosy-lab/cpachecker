@@ -56,6 +56,7 @@ import org.sosy_lab.cpachecker.cpa.induction.InductionPrecision;
 import org.sosy_lab.cpachecker.cpa.induction.InductionPrecision.LoopPrecision;
 import org.sosy_lab.cpachecker.cpa.induction.InductionState;
 import org.sosy_lab.cpachecker.cpa.predicate.BlockFormulaStrategy.BlockFormulas;
+import org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState;
 import org.sosy_lab.cpachecker.cpa.predicate.PredicateCPA;
 import org.sosy_lab.cpachecker.cpa.predicate.PredicatePrecision;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
@@ -200,21 +201,10 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
 
   /**
    * The abstraction states on one path from the root of the ARG, which is the first of them, to the
-   * given state. The path follows the first parent of every state, which is cheaper than an {@link
-   * ARGPath}. Merges happen only inside blocks, so every path has the same abstractions.
+   * given state. Merges happen only inside blocks, so every path has the same abstractions.
    */
   protected static ImmutableList<ARGState> abstractionChain(ARGState pState) {
-    List<ARGState> chain = new ArrayList<>();
-    ARGState state = pState;
-    while (true) {
-      if (getPredicateState(state).isAbstractionState()) {
-        chain.add(state);
-      }
-      if (state.getParents().isEmpty()) {
-        return ImmutableList.copyOf(chain.reversed());
-      }
-      state = state.getParents().getFirst();
-    }
+    return ARGUtils.getStatesOnOnePathTo(pState, PredicateAbstractState::containsAbstractionState);
   }
 
   /** The block formulas of the abstraction states of the chain after the root. */

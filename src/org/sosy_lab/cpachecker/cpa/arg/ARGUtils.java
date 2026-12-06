@@ -218,6 +218,24 @@ public class ARGUtils {
     return getOnePathFromTo(x -> x.getParents().isEmpty(), pLastElement);
   }
 
+  /**
+   * The states with the given property on one path from the root to the given state, both included,
+   * root first. The path follows the first parent of every state, which is cheaper than {@link
+   * #getOnePathTo(ARGState)}.
+   */
+  public static ImmutableList<ARGState> getStatesOnOnePathTo(
+      ARGState pState, Predicate<? super ARGState> pProperty) {
+    List<ARGState> states = new ArrayList<>();
+    for (ARGState state = pState; ; state = state.getParents().getFirst()) {
+      if (pProperty.apply(state)) {
+        states.add(state);
+      }
+      if (state.getParents().isEmpty()) {
+        return ImmutableList.copyOf(states.reversed());
+      }
+    }
+  }
+
   public static Optional<ARGPath> getOnePathTo(
       final ARGState pEndState, final Collection<ARGPath> pOtherPathThan) {
 
