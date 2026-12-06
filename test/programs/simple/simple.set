@@ -17,6 +17,7 @@ interpreter/*.yml
 pointer_aliasing/*.yml
 arrays/*.yml
 *.yml
+recegar/*.yml
 nested_operators/*.yml
 builtin_overflow_functions/*.yml
 string_literals/*.yml

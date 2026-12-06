@@ -8,8 +8,8 @@
 
 format_version: '1.0'
 
-input_files: 'fragtest_simple.safe.svlib'
+input_files: 'array-2.unsafe.svlib'
 
 properties:
-  - property_file: ../../config/properties/correct-annotations.prp
-    expected_verdict: true
+  - property_file: ../../../config/properties/correct-annotations.prp
+    expected_verdict: false

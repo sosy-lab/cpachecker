@@ -8,8 +8,8 @@
 
 format_version: '1.0'
 
-input_files: 'while_infinite_loop_3.safe.svlib'
+input_files: 'loop-in-function-with-two-callers-1.c'
 
 properties:
-  - property_file: ../../config/properties/correct-annotations.prp
+  - property_file: ../../../config/properties/unreach-call.prp
     expected_verdict: true

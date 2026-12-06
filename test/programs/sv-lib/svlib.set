@@ -8,3 +8,4 @@
 
 *.yml
 */*.yml
+../simple/recegar-sv-lib/*.yml

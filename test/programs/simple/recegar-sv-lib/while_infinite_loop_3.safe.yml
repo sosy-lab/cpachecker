@@ -8,8 +8,8 @@
 
 format_version: '1.0'
 
-input_files: 'simple_vardep_1.safe.svlib'
+input_files: 'while_infinite_loop_3.safe.svlib'
 
 properties:
-  - property_file: ../../config/properties/correct-annotations.prp
+  - property_file: ../../../config/properties/correct-annotations.prp
     expected_verdict: true

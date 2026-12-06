@@ -8,8 +8,8 @@
 
 format_version: '1.0'
 
-input_files: 'half.safe.svlib'
+input_files: 'nested_1-2-small.unsafe.svlib'
 
 properties:
-  - property_file: ../../config/properties/correct-annotations.prp
-    expected_verdict: true
+  - property_file: ../../../config/properties/correct-annotations.prp
+    expected_verdict: false

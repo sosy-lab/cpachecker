@@ -8,8 +8,8 @@
 
 format_version: '1.0'
 
-input_files: 'loop-in-function-with-two-callers-1.c'
+input_files: 'id_build.safe.svlib'
 
 properties:
-  - property_file: ../../config/properties/unreach-call.prp
+  - property_file: ../../../config/properties/correct-annotations.prp
     expected_verdict: true

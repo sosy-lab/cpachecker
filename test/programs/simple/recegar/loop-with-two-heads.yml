@@ -8,8 +8,8 @@
 
 format_version: '1.0'
 
-input_files: 'recegar-error-after-unentered-loop.unsafe.svlib'
+input_files: 'loop-with-two-heads.c'
 
 properties:
-  - property_file: ../../config/properties/correct-annotations.prp
+  - property_file: ../../../config/properties/unreach-call.prp
     expected_verdict: false
