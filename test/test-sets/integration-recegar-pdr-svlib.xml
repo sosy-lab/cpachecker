@@ -18,7 +18,7 @@ SPDX-License-Identifier: Apache-2.0
   <option name="--heap">2000M</option>
 
   <rundefinition>
-    <option name="--recegar-pdr-svlib"/>
+    <option name="--config">config/recegar/pdr-svlib.properties</option>
   </rundefinition>
 
   <tasks name="SV-LIB.Simple">

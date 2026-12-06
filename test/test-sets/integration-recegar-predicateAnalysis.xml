@@ -18,7 +18,7 @@ SPDX-License-Identifier: Apache-2.0
   <option name="--heap">2000M</option>
 
   <rundefinition>
-    <option name="--recegar-predicateAnalysis"/>
+    <option name="--config">config/recegar/predicateAnalysis.properties</option>
   </rundefinition>
 
   <tasks>
