@@ -37,7 +37,6 @@ import org.sosy_lab.cpachecker.core.interfaces.StatisticsProvider;
 import org.sosy_lab.cpachecker.core.reachedset.UnmodifiableReachedSet;
 import org.sosy_lab.cpachecker.core.specification.Specification;
 import org.sosy_lab.cpachecker.cpa.induction.InductionPrecision.LoopPrecision;
-import org.sosy_lab.cpachecker.cpa.induction.InductionState.AbstractedCpas;
 import org.sosy_lab.cpachecker.util.LoopStructure;
 import org.sosy_lab.cpachecker.util.automaton.TargetLocationProviderImpl;
 import org.sosy_lab.cpachecker.util.statistics.StatisticsWriter;
@@ -97,11 +96,10 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
           "CPAs (as in CompositeCPA.cpas) that every abstraction in an induction step also"
               + " abstracts to top, e.g., the callstack for an arbitrary calling context")
   @ClassOption(packagePrefix = "org.sosy_lab.cpachecker")
-  private List<Class<? extends ConfigurableProgramAnalysis>> inductionStepCPAs =
-      ImmutableList.of();
+  private List<Class<? extends ConfigurableProgramAnalysis>> inductionStepCPAs = ImmutableList.of();
 
   private final LoopStructure loopStructure;
-  private final AbstractedCpas abstractedCpas;
+  private final TopAbstraction topAbstraction;
   private final InductionTransferRelation transferRelation;
 
   public static CPAFactory factory() {
@@ -124,8 +122,8 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
                 .tryGetAutomatonTargetLocations(pCfa.getMainFunction(), pSpecification)
                 .isEmpty();
     transferRelation = new InductionTransferRelation(loopStructure, exploresNothing);
-    abstractedCpas =
-        new AbstractedCpas(
+    topAbstraction =
+        new TopAbstraction(
             ImmutableSet.copyOf(abstractedCPAs), ImmutableSet.copyOf(inductionStepCPAs));
   }
 
@@ -160,7 +158,7 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
 
   @Override
   public AbstractState getInitialState(CFANode pNode, StateSpacePartition pPartition) {
-    return InductionState.initial(abstractedCpas);
+    return InductionState.initial(topAbstraction);
   }
 
   @Override

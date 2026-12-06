@@ -8,6 +8,9 @@
 
 package org.sosy_lab.cpachecker.core.interfaces;
 
+import java.util.Optional;
+import org.sosy_lab.cpachecker.cfa.model.CFANode;
+
 /**
  * A component state of a composite state that lets the composite analysis abstract other components
  * to top. The top state of a CPA at a location is its initial state there, which describes every
@@ -15,6 +18,7 @@ package org.sosy_lab.cpachecker.core.interfaces;
  */
 public interface TopAbstractingState extends AbstractState {
 
-  /** Whether the component of the given CPA is abstracted to top. */
-  boolean abstractsToTop(ConfigurableProgramAnalysis pCpa);
+  /** The top state of the given CPA at the given location, or empty to keep its component. */
+  Optional<AbstractState> topStateOf(ConfigurableProgramAnalysis pCpa, CFANode pLocation)
+      throws InterruptedException;
 }

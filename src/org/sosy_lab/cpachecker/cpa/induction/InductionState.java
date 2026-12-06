@@ -21,11 +21,12 @@ import org.sosy_lab.common.collect.PathCopyingPersistentTreeMap;
 import org.sosy_lab.common.collect.PersistentSortedMap;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.defaults.SimpleTargetInformation;
-import org.sosy_lab.cpachecker.core.interfaces.TopAbstractingState;
+import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.interfaces.Graphable;
 import org.sosy_lab.cpachecker.core.interfaces.LoopIterationReportingState;
 import org.sosy_lab.cpachecker.core.interfaces.Targetable;
+import org.sosy_lab.cpachecker.core.interfaces.TopAbstractingState;
 import org.sosy_lab.cpachecker.cpa.induction.InductionPrecision.LoopPrecision;
 import org.sosy_lab.cpachecker.cpa.predicate.AbstractionControllingState;
 import org.sosy_lab.cpachecker.util.LoopStructure.Loop;
@@ -49,11 +50,6 @@ public final class InductionState
     CUT_OFF
   }
 
-  /** The CPAs abstracted to top at an abstraction, and those only in an induction step. */
-  record AbstractedCpas(
-      ImmutableSet<Class<? extends ConfigurableProgramAnalysis>> atAbstraction,
-      ImmutableSet<Class<? extends ConfigurableProgramAnalysis>> inInductionStep) {}
-
   private final PersistentSortedMap<Loop, Integer> arrivals;
   private final PersistentSortedMap<CFANode, Integer> abstractions;
   private final boolean inInductionStep;
@@ -67,7 +63,7 @@ public final class InductionState
 
   private final @Nullable LoopPrecision loopPrecision;
 
-  private final AbstractedCpas abstractedCpas;
+  private final TopAbstraction topAbstraction;
 
   /**
    * The state that started the block of this state, or null in the first block. Only the
@@ -118,7 +114,7 @@ public final class InductionState
       boolean pReportsTargets,
       @Nullable CFANode pLoopHead,
       @Nullable LoopPrecision pLoopPrecision,
-      AbstractedCpas pAbstractedCpas,
+      TopAbstraction pTopAbstraction,
       @Nullable InductionState pBlockStart,
       @Nullable InductionPrecision pContinuedPrecision) {
     arrivals = pArrivals;
@@ -129,12 +125,12 @@ public final class InductionState
     reportsTargets = pReportsTargets;
     loopHead = pLoopHead;
     loopPrecision = pLoopPrecision;
-    abstractedCpas = pAbstractedCpas;
+    topAbstraction = pTopAbstraction;
     blockStart = pBlockStart;
     continuedPrecision = pContinuedPrecision;
   }
 
-  static InductionState initial(AbstractedCpas pAbstractedCpas) {
+  static InductionState initial(TopAbstraction pTopAbstraction) {
     return new InductionState(
         PathCopyingPersistentTreeMap.of(),
         PathCopyingPersistentTreeMap.of(),
@@ -144,7 +140,7 @@ public final class InductionState
         true,
         null,
         null,
-        pAbstractedCpas,
+        pTopAbstraction,
         null,
         null);
   }
@@ -160,7 +156,7 @@ public final class InductionState
         pReportsTargets,
         null,
         null,
-        abstractedCpas,
+        topAbstraction,
         blockStartOfSuccessors(),
         continuedPrecision);
   }
@@ -179,7 +175,7 @@ public final class InductionState
         pReportsTargets,
         null,
         null,
-        abstractedCpas,
+        topAbstraction,
         blockStartOfSuccessors(),
         pPrecision);
   }
@@ -231,7 +227,7 @@ public final class InductionState
         pReportsTargets,
         pLoopHead,
         pLoopPrecision,
-        abstractedCpas,
+        topAbstraction,
         blockStartOfSuccessors(),
         null);
   }
@@ -250,7 +246,7 @@ public final class InductionState
         pReportsTargets,
         pLoopHead,
         pLoopPrecision,
-        abstractedCpas,
+        topAbstraction,
         blockStartOfSuccessors(),
         continuedPrecision);
   }
@@ -354,13 +350,14 @@ public final class InductionState
   }
 
   @Override
-  public boolean abstractsToTop(ConfigurableProgramAnalysis pCpa) {
-    return switch (kind) {
-      case ABSTRACTION, INDUCTION_START ->
-          abstractedCpas.atAbstraction().contains(pCpa.getClass())
-              || (inInductionStep && abstractedCpas.inInductionStep().contains(pCpa.getClass()));
-      case CONCRETE, CUT_OFF -> false;
-    };
+  public Optional<AbstractState> topStateOf(ConfigurableProgramAnalysis pCpa, CFANode pLocation)
+      throws InterruptedException {
+    boolean abstracts =
+        switch (kind) {
+          case ABSTRACTION, INDUCTION_START -> topAbstraction.abstractsToTop(pCpa, inInductionStep);
+          case CONCRETE, CUT_OFF -> false;
+        };
+    return abstracts ? Optional.of(topAbstraction.topState(pCpa, pLocation)) : Optional.empty();
   }
 
   @Override

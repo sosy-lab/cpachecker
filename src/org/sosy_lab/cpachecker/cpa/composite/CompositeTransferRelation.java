@@ -26,9 +26,8 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
@@ -36,11 +35,10 @@ import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractStateWithAssumptions;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractStateWithLocations;
-import org.sosy_lab.cpachecker.core.interfaces.TopAbstractingState;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.interfaces.FormulaReportingState;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
-import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
+import org.sosy_lab.cpachecker.core.interfaces.TopAbstractingState;
 import org.sosy_lab.cpachecker.core.interfaces.TransferRelation;
 import org.sosy_lab.cpachecker.core.interfaces.WrapperTransferRelation;
 import org.sosy_lab.cpachecker.core.interfaces.pcc.ProofChecker;
@@ -49,16 +47,11 @@ import org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState;
 import org.sosy_lab.cpachecker.cpa.predicate.PredicateTransferRelation;
 import org.sosy_lab.cpachecker.exceptions.CPATransferException;
 import org.sosy_lab.cpachecker.util.AbstractStates;
-import org.sosy_lab.cpachecker.util.Pair;
 
 final class CompositeTransferRelation implements WrapperTransferRelation {
 
   private final ImmutableList<TransferRelation> transferRelations;
   private final ImmutableList<ConfigurableProgramAnalysis> cpas;
-
-  /** One top state per component and location, since callstack states cover only themselves. */
-  private final Map<Pair<Integer, CFANode>, AbstractState> topStates =
-      new ConcurrentHashMap<>();
 
   private final int size;
   private final boolean predicatesPresent;
@@ -246,32 +239,18 @@ final class CompositeTransferRelation implements WrapperTransferRelation {
     for (AbstractState state : pStates) {
       if (state instanceof TopAbstractingState abstractingState) {
         for (int i = 0; i < size; i++) {
-          if (abstractingState.abstractsToTop(cpas.get(i))) {
+          Optional<AbstractState> top =
+              abstractingState.topStateOf(cpas.get(i), pEdge.getSuccessor());
+          if (top.isPresent()) {
             if (result == pStates) {
               result = new ArrayList<>(pStates);
             }
-            result.set(i, topState(i, pEdge.getSuccessor()));
+            result.set(i, top.orElseThrow());
           }
         }
       }
     }
     return result;
-  }
-
-  private AbstractState topState(int pComponent, CFANode pLocation)
-      throws InterruptedException {
-    Pair<Integer, CFANode> key = Pair.of(pComponent, pLocation);
-    AbstractState state = topStates.get(key);
-    if (state == null) {
-      state =
-          cpas.get(pComponent)
-              .getInitialState(pLocation, StateSpacePartition.getDefaultPartition());
-      AbstractState previous = topStates.putIfAbsent(key, state);
-      if (previous != null) {
-        state = previous;
-      }
-    }
-    return state;
   }
 
   private Collection<List<AbstractState>> callTransferRelation(
