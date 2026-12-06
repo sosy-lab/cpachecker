@@ -122,7 +122,7 @@ abstract class UnrollingRefiner extends InductionRefiner {
   }
 
   /** The first abstractions at loop heads, and the cut-offs in front of them. */
-  private static ImmutableList<ARGState> endsOfConcretePrefix(ARGState pRoot) {
+  private static List<ARGState> endsOfConcretePrefix(ARGState pRoot) {
     return from(Traverser.forGraph(
                 (ARGState s) -> endsConcretePrefix(s) ? ImmutableList.of() : s.getChildren())
             .breadthFirst(pRoot))

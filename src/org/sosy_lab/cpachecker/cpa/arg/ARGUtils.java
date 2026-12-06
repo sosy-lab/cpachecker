@@ -223,7 +223,7 @@ public class ARGUtils {
    * root first. The path follows the first parent of every state, which is cheaper than {@link
    * #getOnePathTo(ARGState)}.
    */
-  public static ImmutableList<ARGState> getStatesOnOnePathTo(
+  public static List<ARGState> getStatesOnOnePathTo(
       ARGState pState, Predicate<? super ARGState> pProperty) {
     List<ARGState> states = new ArrayList<>();
     for (ARGState state = pState; ; state = state.getParents().getFirst()) {

@@ -200,12 +200,12 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
    * The abstraction states on one path from the root of the ARG, which is the first of them, to the
    * given state. Merges happen only inside blocks, so every path has the same abstractions.
    */
-  protected static ImmutableList<ARGState> abstractionChain(ARGState pState) {
+  protected static List<ARGState> abstractionChain(ARGState pState) {
     return ARGUtils.getStatesOnOnePathTo(pState, PredicateAbstractState::containsAbstractionState);
   }
 
   /** The block formulas of the abstraction states of the chain after the root. */
-  protected static ImmutableList<BooleanFormula> blockFormulas(List<ARGState> pChain) {
+  protected static List<BooleanFormula> blockFormulas(List<ARGState> pChain) {
     return from(pChain).skip(1).transform(s -> getBlockFormula(getPredicateState(s))).toList();
   }
 
@@ -227,10 +227,10 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
   }
 
   /** The interpolants of the formulas, or nothing if they are satisfiable or the solver fails. */
-  protected Optional<ImmutableList<BooleanFormula>> interpolate(List<BooleanFormula> pFormulas)
+  protected Optional<List<BooleanFormula>> interpolate(List<BooleanFormula> pFormulas)
       throws CPAException, InterruptedException {
     try {
-      return interpolationManager.interpolate(pFormulas);
+      return interpolationManager.interpolate(pFormulas).map(interpolants -> interpolants);
     } catch (RefinementFailedException e) {
       logger.logDebugException(e, "Interpolation failed");
       interpolationFailures.inc();

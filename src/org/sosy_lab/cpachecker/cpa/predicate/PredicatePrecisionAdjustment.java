@@ -142,7 +142,7 @@ final class PredicatePrecisionAdjustment implements PrecisionAdjustment {
    * The path formulas of the ARG ancestors at the given locations inside the current block, i.e.,
    * since the last abstraction.
    */
-  private static ImmutableList<PathFormula> earlierVisitsInBlock(
+  private static List<PathFormula> earlierVisitsInBlock(
       AbstractState fullState, Collection<CFANode> pLocations) {
     ARGState argState = AbstractStates.extractStateByType(fullState, ARGState.class);
     if (argState == null) {

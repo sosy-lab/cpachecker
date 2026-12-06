@@ -9,6 +9,7 @@ package org.sosy_lab.cpachecker.cpa.induction;
 
 import com.google.common.collect.ImmutableSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
@@ -27,10 +28,10 @@ final class TopAbstraction {
   private final Map<Key, AbstractState> topStates = new ConcurrentHashMap<>();
 
   TopAbstraction(
-      ImmutableSet<Class<? extends ConfigurableProgramAnalysis>> pAtAbstraction,
-      ImmutableSet<Class<? extends ConfigurableProgramAnalysis>> pInInductionStep) {
-    atAbstraction = pAtAbstraction;
-    inInductionStep = pInInductionStep;
+      Set<Class<? extends ConfigurableProgramAnalysis>> pAtAbstraction,
+      Set<Class<? extends ConfigurableProgramAnalysis>> pInInductionStep) {
+    atAbstraction = ImmutableSet.copyOf(pAtAbstraction);
+    inInductionStep = ImmutableSet.copyOf(pInInductionStep);
   }
 
   boolean abstractsToTop(ConfigurableProgramAnalysis pCpa, boolean pInInductionStep) {

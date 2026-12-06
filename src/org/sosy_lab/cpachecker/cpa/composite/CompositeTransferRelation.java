@@ -60,11 +60,11 @@ final class CompositeTransferRelation implements WrapperTransferRelation {
 
   CompositeTransferRelation(
       ImmutableList<TransferRelation> pTransferRelations,
-      ImmutableList<ConfigurableProgramAnalysis> pCpas,
+      List<ConfigurableProgramAnalysis> pCpas,
       CFA pCFA,
       boolean pAggregateBasicBlocks) {
     transferRelations = pTransferRelations;
-    cpas = pCpas;
+    cpas = ImmutableList.copyOf(pCpas);
     size = pTransferRelations.size();
     aggregateBasicBlocks = pAggregateBasicBlocks;
     basicBlockAggregator = new StraightLineBlockAggregator(pCFA);

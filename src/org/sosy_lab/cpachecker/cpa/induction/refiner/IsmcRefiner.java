@@ -257,7 +257,7 @@ public final class IsmcRefiner extends UnrollingRefiner {
             .transform(s -> getBlockFormula(getPredicateState(s)))
             .append(bfmgr.or(Lists.transform(pTargets, t -> getBlockFormula(getPredicateState(t)))))
             .toList();
-    Optional<ImmutableList<BooleanFormula>> interpolants = interpolate(formulas);
+    Optional<List<BooleanFormula>> interpolants = interpolate(formulas);
     // a false interpolant shows an infeasible path through the loops, whose frames say nothing
     if (interpolants.isEmpty() || interpolants.orElseThrow().stream().anyMatch(bfmgr::isFalse)) {
       return;

@@ -153,7 +153,7 @@ public final class ImcRefiner extends UnrollingRefiner {
       return Optional.empty();
     }
 
-    ImmutableMap<ARGState, ImmutableList<ARGState>> chains =
+    ImmutableMap<ARGState, List<ARGState>> chains =
         Maps.toMap(abstractTargets, InductionRefiner::abstractionChain);
     for (ARGState target : abstractTargets) {
       if (!target.isDestroyed()) {
@@ -174,7 +174,7 @@ public final class ImcRefiner extends UnrollingRefiner {
    * implied by φ, explore again with a larger k, which is the abort of McMillan's algorithm.
    */
   private void refine(
-      ARGReachedSet pReached, ARGState pTarget, Map<ARGState, ImmutableList<ARGState>> pChains)
+      ARGReachedSet pReached, ARGState pTarget, Map<ARGState, List<ARGState>> pChains)
       throws CPAException, InterruptedException, SolverException {
     if (solver.isUnsat(lastBlockFromRegion(pTarget))) {
       removeUnreachable(pReached, ImmutableList.of(pTarget));
@@ -186,7 +186,7 @@ public final class ImcRefiner extends UnrollingRefiner {
     if (inductionStateOf(abstraction).isAbstraction()) {
       // the targets below the abstraction, which is at the same position of their chains
       List<BooleanFormula> suffixes = new ArrayList<>();
-      for (Map.Entry<ARGState, ImmutableList<ARGState>> entry : pChains.entrySet()) {
+      for (Map.Entry<ARGState, List<ARGState>> entry : pChains.entrySet()) {
         List<ARGState> other = entry.getValue();
         if (!entry.getKey().isDestroyed()
             && other.size() > last + 1

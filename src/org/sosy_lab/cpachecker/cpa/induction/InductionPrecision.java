@@ -13,6 +13,7 @@ import static com.google.common.base.Preconditions.checkArgument;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
 import java.util.Collection;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.UnaryOperator;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
@@ -79,8 +80,8 @@ public final class InductionPrecision implements Precision {
 
   private final ImmutableMap<Loop, LoopPrecision> loops;
 
-  private InductionPrecision(ImmutableMap<Loop, LoopPrecision> pLoops) {
-    loops = pLoops;
+  private InductionPrecision(Map<Loop, LoopPrecision> pLoops) {
+    loops = ImmutableMap.copyOf(pLoops);
   }
 
   static InductionPrecision uniform(Collection<Loop> pLoops, LoopPrecision pPrecision) {
@@ -93,7 +94,7 @@ public final class InductionPrecision implements Precision {
     return precision;
   }
 
-  public ImmutableMap<Loop, LoopPrecision> getLoops() {
+  public Map<Loop, LoopPrecision> getLoops() {
     return loops;
   }
 

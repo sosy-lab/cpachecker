@@ -219,7 +219,7 @@ public final class PdrRefiner extends UnrollingRefiner {
                 s -> getBlockFormula(getPredicateState(s))));
     // false blocks an abstraction whose block is infeasible, which an empty frame does not check
     return interpolate(ImmutableList.of(prefix, suffix))
-        .map(ImmutableList::getFirst)
+        .map(List::getFirst)
         .filter(itp -> !bfmgr.isTrue(itp));
   }
 
