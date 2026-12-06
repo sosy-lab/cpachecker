@@ -16,11 +16,12 @@ import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getPr
 import com.google.common.base.Predicate;
 import com.google.common.base.Predicates;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Maps;
 import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -249,17 +250,13 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
   }
 
   /**
-   * A target that is reachable concretely, found with one SAT query for all targets. Paths whose
-   * returns do not match their calls are ignored.
+   * A target that is reachable concretely, found with one SAT query for all targets as in native
+   * BMC. Paths whose returns do not match their calls are ignored.
    */
   protected Optional<ARGState> findFeasibleTarget(Collection<ARGState> pTargets)
       throws SolverException, InterruptedException {
-    Map<ARGState, BooleanFormula> pathFormulas = new LinkedHashMap<>();
-    for (ARGState target : pTargets) {
-      if (isRealPath(target)) {
-        pathFormulas.put(target, concretePathFormula(target));
-      }
-    }
+    ImmutableMap<ARGState, BooleanFormula> pathFormulas =
+        Maps.toMap(from(pTargets).filter(InductionRefiner::isRealPath), this::concretePathFormula);
     if (pathFormulas.isEmpty()) {
       return Optional.empty();
     }
@@ -283,23 +280,16 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
     if (pProver.isUnsat()) {
       return Optional.empty();
     }
-    try (Model model = pProver.getModel()) {
-      for (Map.Entry<ARGState, BooleanFormula> entry : pPathFormulas.entrySet()) {
-        if (evaluatesToTrue(model, entry.getValue())) {
-          ARGState target = entry.getKey();
-          @Nullable ARGPath path = pathFromModel(model, target);
-          if (path != null) {
-            // the error path of the model, as native BMC creates it without another query
-            target.addCounterexampleInformation(
-                pathChecker.handleFeasibleCounterexample(
-                    CounterexampleTraceInfo.feasible(ImmutableList.of(entry.getValue()), path),
-                    path));
-          }
-          return Optional.of(target);
-        }
-      }
+    @Nullable ARGPath path = pathFromModel(pProver, pPathFormulas.keySet());
+    if (path != null) {
+      ARGState target = path.getLastState();
+      target.addCounterexampleInformation(
+          pathChecker.handleFeasibleCounterexample(
+              CounterexampleTraceInfo.feasible(ImmutableList.of(pPathFormulas.get(target)), path),
+              path));
+      return Optional.of(target);
     }
-    // the model does not decide every path, so check one path after the other
+    // reportCounterexample creates the counterexample of this target
     for (Map.Entry<ARGState, BooleanFormula> entry : pPathFormulas.entrySet()) {
       if (!isUnsat(pProver, entry.getValue())) {
         return Optional.of(entry.getKey());
@@ -308,29 +298,27 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
     return Optional.empty();
   }
 
-  private boolean evaluatesToTrue(Model pModel, BooleanFormula pFormula) {
-    try {
-      return Boolean.TRUE.equals(pModel.evaluate(pFormula));
-    } catch (IllegalArgumentException e) {
-      // MathSAT fails to evaluate some formulas, e.g., with floats
-      logger.logDebugException(e, "Could not evaluate the model");
-      return false;
-    }
-  }
-
-  /** The path to the target that the model describes, or null if the model does not decide it. */
-  private @Nullable ARGPath pathFromModel(Model pModel, ARGState pTarget)
-      throws InterruptedException {
-    ARGState root = pTarget;
+  /**
+   * The real path to one of the targets that the model describes, as native BMC creates it, or null
+   * if there is none.
+   */
+  private @Nullable ARGPath pathFromModel(ProverEnvironment pProver, Set<ARGState> pTargets)
+      throws SolverException, InterruptedException {
+    ARGState root = pTargets.iterator().next();
     while (!root.getParents().isEmpty()) {
       root = root.getParents().getFirst();
     }
-    try {
+    try (Model model = pProver.getModel()) {
       ARGPath path =
           predicateCpa
               .getPathFormulaManager()
-              .getARGPathFromModel(pModel, root, ARGUtils.getAllStatesOnPathsTo(pTarget)::contains);
-      return path.getLastState().equals(pTarget) ? path : null;
+              .getARGPathFromModel(model, root, ARGUtils.getAllStatesOnPathsTo(pTargets)::contains);
+      ARGState target = path.getLastState();
+      return pTargets.contains(target)
+              && (!inductionStateOf(target).followsAbstractionInInductionStep()
+                  || CFAUtils.returnsMatchCalls(path.getFullPath()))
+          ? path
+          : null;
     } catch (CPATransferException | IllegalArgumentException e) {
       logger.logDebugException(e, "Could not create the error path from the model");
       return null;
