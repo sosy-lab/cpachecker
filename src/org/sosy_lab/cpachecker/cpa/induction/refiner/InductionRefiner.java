@@ -51,7 +51,6 @@ import org.sosy_lab.cpachecker.cpa.arg.ARGReachedSet;
 import org.sosy_lab.cpachecker.cpa.arg.ARGState;
 import org.sosy_lab.cpachecker.cpa.arg.ARGUtils;
 import org.sosy_lab.cpachecker.cpa.arg.path.ARGPath;
-import org.sosy_lab.cpachecker.cpa.composite.CompositeState;
 import org.sosy_lab.cpachecker.cpa.induction.InductionCPA;
 import org.sosy_lab.cpachecker.cpa.induction.InductionPrecision;
 import org.sosy_lab.cpachecker.cpa.induction.InductionPrecision.LoopPrecision;
@@ -180,7 +179,7 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
       List<ARGState> targets = new ArrayList<>();
       List<ARGState> cutOffs = new ArrayList<>();
       for (ARGState state : from(pReached).filter(ARGState.class).filter(ARGState::isTarget)) {
-        (isPropertyViolation(state) ? targets : cutOffs).add(state);
+        (inductionStateOf(state).violatesProperty() ? targets : cutOffs).add(state);
       }
 
       Optional<ARGState> counterexample = refine(reached, targets, cutOffs);
@@ -197,13 +196,6 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
     } finally {
       refinementTime.stop();
     }
-  }
-
-  /** Whether the state violates the property, in contrast to a cut-off of the InductionCPA. */
-  protected static boolean isPropertyViolation(ARGState pState) {
-    CompositeState composite = AbstractStates.extractStateByType(pState, CompositeState.class);
-    return from(composite.getWrappedStates())
-        .anyMatch(s -> !(s instanceof InductionState) && AbstractStates.isTargetState(s));
   }
 
   /**

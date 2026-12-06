@@ -84,6 +84,9 @@ public final class InductionState
    */
   private final boolean followsAbstractionInInductionStep;
 
+  /** Whether another component of the composite state violates the property. */
+  private final boolean violatesProperty;
+
   /** The state of the same block that this state was merged into, or null. */
   private @Nullable InductionState mergedInto = null;
 
@@ -123,7 +126,8 @@ public final class InductionState
       TopAbstraction pTopAbstraction,
       @Nullable InductionState pBlockStart,
       @Nullable InductionPrecision pContinuedPrecision,
-      boolean pPredecessorFollowsAbstractionInInductionStep) {
+      boolean pPredecessorFollowsAbstractionInInductionStep,
+      boolean pViolatesProperty) {
     arrivals = pArrivals;
     abstractions = pAbstractions;
     inInductionStep = pInInductionStep;
@@ -137,6 +141,7 @@ public final class InductionState
     continuedPrecision = pContinuedPrecision;
     followsAbstractionInInductionStep =
         pPredecessorFollowsAbstractionInInductionStep || (isAbstraction() && inInductionStep);
+    violatesProperty = pViolatesProperty;
   }
 
   static InductionState initial(TopAbstraction pTopAbstraction) {
@@ -152,6 +157,7 @@ public final class InductionState
         pTopAbstraction,
         null,
         null,
+        false,
         false);
   }
 
@@ -169,7 +175,8 @@ public final class InductionState
         topAbstraction,
         blockStartOfSuccessors(),
         continuedPrecision,
-        followsAbstractionInInductionStep);
+        followsAbstractionInInductionStep,
+        false);
   }
 
   /** The base case after the split at a loop head, next to the induction start. */
@@ -189,7 +196,8 @@ public final class InductionState
         topAbstraction,
         blockStartOfSuccessors(),
         pPrecision,
-        followsAbstractionInInductionStep);
+        followsAbstractionInInductionStep,
+        false);
   }
 
   /**
@@ -242,7 +250,8 @@ public final class InductionState
         topAbstraction,
         blockStartOfSuccessors(),
         null,
-        followsAbstractionInInductionStep);
+        followsAbstractionInInductionStep,
+        false);
   }
 
   InductionState cutOff(
@@ -262,7 +271,26 @@ public final class InductionState
         topAbstraction,
         blockStartOfSuccessors(),
         continuedPrecision,
-        followsAbstractionInInductionStep);
+        followsAbstractionInInductionStep,
+        false);
+  }
+
+  /** This state, marked as a violation of the property by another component. */
+  InductionState violatingProperty() {
+    return new InductionState(
+        arrivals,
+        abstractions,
+        inInductionStep,
+        kind,
+        atLoopHead,
+        reportsTargets,
+        loopHead,
+        loopPrecision,
+        topAbstraction,
+        blockStart,
+        continuedPrecision,
+        followsAbstractionInInductionStep,
+        true);
   }
 
   private @Nullable InductionState blockStartOfSuccessors() {
@@ -316,6 +344,11 @@ public final class InductionState
 
   public boolean followsAbstractionInInductionStep() {
     return followsAbstractionInInductionStep;
+  }
+
+  /** Whether the state violates the property, in contrast to a cut-off. */
+  public boolean violatesProperty() {
+    return violatesProperty;
   }
 
   boolean reportsTargets() {
@@ -461,6 +494,7 @@ public final class InductionState
         && kind == other.kind
         && atLoopHead == other.atLoopHead
         && reportsTargets == other.reportsTargets
+        && violatesProperty == other.violatesProperty
         && arrivals.equals(other.arrivals)
         && abstractions.equals(other.abstractions)
         && Objects.equals(loopHead, other.loopHead)
@@ -479,6 +513,7 @@ public final class InductionState
               kind,
               atLoopHead,
               reportsTargets,
+              violatesProperty,
               loopHead,
               loopPrecision,
               continuedPrecision);

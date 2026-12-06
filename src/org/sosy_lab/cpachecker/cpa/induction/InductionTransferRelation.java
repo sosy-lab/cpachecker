@@ -157,6 +157,6 @@ final class InductionTransferRelation extends SingleEdgeTransferRelation {
     if (target && state.isInductionStart()) {
       return ImmutableList.of();
     }
-    return ImmutableList.of(state);
+    return ImmutableList.of(target ? state.violatingProperty() : state);
   }
 }
