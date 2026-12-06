@@ -497,6 +497,7 @@ public class ConfigurationFileChecks {
           .that((Iterable<?>) configFile)
           .containsNoneOf(
               Path.of("includes"),
+              Path.of("refiners"),
               Path.of("pcc"),
               Path.of("witnessValidation.properties"),
               Path.of("craigInterpolation-violationWitness.properties"),
