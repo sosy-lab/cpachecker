@@ -52,15 +52,34 @@ import org.sosy_lab.java_smt.api.BooleanFormula;
 import org.sosy_lab.java_smt.api.SolverException;
 
 /**
- * Makes the CEGAR loop behave like PDR. Every visit of a loop head abstracts with its own frame,
- * the location-instance predicates of the visit, and the exploration cuts a path off after the last
- * frame. A spurious counterexample is blocked property-directed: the abstraction closest to the
- * error whose interpolant against the concrete suffix is new gets the interpolant, and so do the
- * frames in front of it. If the exploration reaches no target, the refiner pushes the frontier: the
- * next visit of a cut-off loop head gets a copy of the last frame, and its abstraction keeps what
- * still holds one step later, which is the clause propagation of PDR. As in PDR, the frames only
- * grow, and every exploration uses all of them up to the frontier. The loops close when an
- * abstraction is covered by one in front of it.
+ * Makes the CEGAR loop behave like PDR.
+ *
+ * <p><b>Frames.</b> The frame F<sub>i</sub> of a loop head is the precision of its i-th visit: the
+ * set of predicates that the abstraction of this visit can use, as location-instance predicates.
+ * The abstraction is Boolean or Cartesian, as the usual option of the predicate analysis selects
+ * ({@code cpa.predicate.abstraction.cartesian}). The exploration cuts a path off after the visit of
+ * the last frame, the frontier.
+ *
+ * <p><b>Blocking.</b> A spurious counterexample is blocked property-directed. The refiner takes the
+ * abstraction closest to the error whose interpolant against the concrete suffix is new. If this
+ * abstraction is the i-th visit of its loop head, R is the region of the abstraction in front of
+ * it, B the block to it, and S the concrete suffix to the error, then the interpolant I satisfies:
+ *
+ * <pre>
+ *   R ∧ B ⇒ I        I ∧ S is unsatisfiable
+ * </pre>
+ *
+ * The interpolant I becomes one predicate, which is not split into its atoms. As a lemma that is
+ * blocked at frame i, it is added to the frames F<sub>1</sub>, ..., F<sub>i</sub>, as PDR adds a
+ * blocked clause to all frames up to its level. Then the abstraction is explored again.
+ *
+ * <p><b>Propagation.</b> If the exploration reaches no target, the refiner pushes the frontier: the
+ * next visit of a cut-off loop head gets a copy of the last frame, F<sub>i+1</sub> = F<sub>i</sub>,
+ * and its abstraction keeps what still holds one step later, which is the clause propagation of
+ * PDR.
+ *
+ * <p>As in PDR, the frames only grow, and every exploration uses all of them up to the frontier.
+ * The loops close when an abstraction is covered by one in front of it.
  */
 @Options(prefix = "cpa.induction.refinement.pdr")
 public final class PdrRefiner extends UnrollingRefiner {
