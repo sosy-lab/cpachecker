@@ -18,10 +18,8 @@ import com.google.common.base.Predicates;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import java.io.PrintStream;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,10 +32,7 @@ import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
 import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.CFA;
-import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
-import org.sosy_lab.cpachecker.cfa.model.FunctionCallEdge;
-import org.sosy_lab.cpachecker.cfa.model.FunctionReturnEdge;
 import org.sosy_lab.cpachecker.core.CPAcheckerResult.Result;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
@@ -63,6 +58,7 @@ import org.sosy_lab.cpachecker.exceptions.CPAException;
 import org.sosy_lab.cpachecker.exceptions.CPATransferException;
 import org.sosy_lab.cpachecker.exceptions.RefinementFailedException;
 import org.sosy_lab.cpachecker.util.AbstractStates;
+import org.sosy_lab.cpachecker.util.CFAUtils;
 import org.sosy_lab.cpachecker.util.CPAs;
 import org.sosy_lab.cpachecker.util.Precisions;
 import org.sosy_lab.cpachecker.util.predicates.PathChecker;
@@ -249,22 +245,7 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
    */
   protected static boolean isRealPath(ARGState pState) {
     return !inductionStateOf(pState).followsAbstractionInInductionStep()
-        || returnsMatchCalls(ARGUtils.getOnePathTo(pState));
-  }
-
-  private static boolean returnsMatchCalls(ARGPath pPath) {
-    Deque<CFANode> callSites = new ArrayDeque<>();
-    for (CFAEdge edge : pPath.getFullPath()) {
-      if (edge instanceof FunctionCallEdge) {
-        callSites.push(edge.getPredecessor());
-      } else if (edge instanceof FunctionReturnEdge returnEdge) {
-        CFANode callSite = returnEdge.getSummaryEdge().getPredecessor();
-        if (callSites.isEmpty() || !callSites.pop().equals(callSite)) {
-          return false;
-        }
-      }
-    }
-    return true;
+        || CFAUtils.returnsMatchCalls(ARGUtils.getOnePathTo(pState).getFullPath());
   }
 
   /**

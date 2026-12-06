@@ -28,6 +28,7 @@ import com.google.errorprone.annotations.InlineMe;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -139,8 +140,10 @@ import org.sosy_lab.cpachecker.cfa.model.BlankEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.cfa.model.CFATerminationNode;
+import org.sosy_lab.cpachecker.cfa.model.FunctionCallEdge;
 import org.sosy_lab.cpachecker.cfa.model.FunctionEntryNode;
 import org.sosy_lab.cpachecker.cfa.model.FunctionExitNode;
+import org.sosy_lab.cpachecker.cfa.model.FunctionReturnEdge;
 import org.sosy_lab.cpachecker.cfa.model.FunctionSummaryEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CAssumeEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CCfaEdge;
@@ -407,6 +410,23 @@ public class CFAUtils {
 
   public static Map<Integer, CFANode> getMappingFromNodeIDsToCFANodes(CFA pCfa) {
     return Maps.uniqueIndex(pCfa.nodes(), CFANode::getNodeNumber);
+  }
+
+  /**
+   * Whether every function return on the given path returns to the call site of the matching
+   * function call on the path.
+   */
+  public static boolean returnsMatchCalls(Iterable<CFAEdge> pPath) {
+    Deque<CFANode> callSites = new ArrayDeque<>();
+    for (CFAEdge edge : pPath) {
+      if (edge instanceof FunctionCallEdge) {
+        callSites.push(edge.getPredecessor());
+      } else if (edge instanceof FunctionReturnEdge returnEdge
+          && (callSites.isEmpty() || !callSites.pop().equals(returnEdge.getCallNode()))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
