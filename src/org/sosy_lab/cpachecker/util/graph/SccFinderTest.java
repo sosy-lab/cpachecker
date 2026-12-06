@@ -84,6 +84,17 @@ public class SccFinderTest {
   }
 
   @Test
+  public void longCycle_doesNotOverflowStack() {
+    // 0 -> 1 -> ... -> n-1 -> 0, deeper than a recursive DFS can go
+    int n = 100_000;
+    ImmutableSet<StronglyConnectedComponent<Integer>> sccs =
+        SccFinder.findSCCs(ImmutableList.of(0), i -> ImmutableList.of((i + 1) % n));
+
+    assertThat(sccs).hasSize(1);
+    assertThat(sccs.iterator().next().getNodes()).hasSize(n);
+  }
+
+  @Test
   public void excludedNodes_areIgnoredEntirely() {
     // 1 <-> 2, but 2 is excluded -> only {1} should remain (and be its own trivial SCC)
     ImmutableListMultimap<Integer, Integer> adj = ImmutableListMultimap.of(1, 2, 2, 1);

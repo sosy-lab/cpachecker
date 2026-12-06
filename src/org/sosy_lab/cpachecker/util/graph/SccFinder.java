@@ -18,6 +18,7 @@ import java.util.Collection;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -84,7 +85,6 @@ public final class SccFinder {
     List<S> sccs = new ArrayList<>();
 
     // An array so that we can pass index by reference and not by value
-    // Otherwise, the modification in the recursive calls do not show up outside
     int[] index = {0};
 
     Deque<T> dfsStack = new ArrayDeque<>();
@@ -115,7 +115,13 @@ public final class SccFinder {
     return ImmutableSet.copyOf(sccs);
   }
 
-  /** Recursively find {@link StronglyConnectedComponent}s using DFS traversal. */
+  /** A node of the DFS together with the successors that it has not visited yet. */
+  private record DfsCall<T>(T node, Iterator<T> successors) {}
+
+  /**
+   * Find {@link StronglyConnectedComponent}s using DFS traversal. The DFS keeps its own stack,
+   * since a recursion overflows the Java stack on deep graphs.
+   */
   private static <T, S extends StronglyConnectedComponent<T>> void strongConnect(
       T pNode,
       int[] pIndex,
@@ -128,48 +134,54 @@ public final class SccFinder {
       Function<T, Collection<T>> pSuccessorFunction,
       SCCFactory<T, S> pSCCFactory) {
 
-    pNodeIndex.put(pNode, pIndex[0]);
-    pNodeLowLink.put(pNode, pIndex[0]);
-    pIndex[0]++;
-    pDfsStack.push(pNode);
-    pOnStack.add(pNode);
-
-    for (T successor : pSuccessorFunction.apply(pNode)) {
-      if (pExcludeNodes.contains(successor)) {
+    Function<T, DfsCall<T>> visit =
+        node -> {
+          pNodeIndex.put(node, pIndex[0]);
+          pNodeLowLink.put(node, pIndex[0]);
+          pIndex[0]++;
+          pDfsStack.push(node);
+          pOnStack.add(node);
+          return new DfsCall<>(node, pSuccessorFunction.apply(node).iterator());
+        };
+    Deque<DfsCall<T>> calls = new ArrayDeque<>();
+    calls.push(visit.apply(pNode));
+    while (!calls.isEmpty()) {
+      DfsCall<T> call = calls.peek();
+      T node = call.node();
+      if (call.successors().hasNext()) {
+        T successor = call.successors().next();
+        if (pExcludeNodes.contains(successor)) {
+          continue;
+        }
+        if (!pNodeIndex.containsKey(successor)) {
+          // Successor has not yet been visited; descend into it
+          calls.push(visit.apply(successor));
+        } else if (pOnStack.contains(successor)) {
+          // Successor is on the stack and hence in the current SCC.
+          // Otherwise, (node, successor) is a cross-edge (not a back edge) in the DFS tree
+          // and must be ignored.
+          pNodeLowLink.put(node, Math.min(pNodeLowLink.get(node), pNodeIndex.get(successor)));
+        }
         continue;
       }
-      if (!pNodeIndex.containsKey(successor)) {
-        // Successor has not yet been visited; recurse on it
-        strongConnect(
-            successor,
-            pIndex,
-            pNodeIndex,
-            pNodeLowLink,
-            pDfsStack,
-            pOnStack,
-            pSCCs,
-            pExcludeNodes,
-            pSuccessorFunction,
-            pSCCFactory);
-        pNodeLowLink.put(pNode, Math.min(pNodeLowLink.get(pNode), pNodeLowLink.get(successor)));
-      } else if (pOnStack.contains(successor)) {
-        // Successor is on the stack and hence in the current SCC.
-        // Otherwise, (pNode, successor) is a cross-edge (not a back edge) in the DFS tree
-        // and must be ignored.
-        pNodeLowLink.put(pNode, Math.min(pNodeLowLink.get(pNode), pNodeIndex.get(successor)));
-      }
-    }
+      calls.pop();
 
-    // If pNode is a root node, pop the stack and generate an SCC
-    if (pNodeIndex.get(pNode).intValue() == pNodeLowLink.get(pNode).intValue()) {
-      T s;
-      S scc = pSCCFactory.create(pNode);
-      do {
-        s = pDfsStack.pop();
-        pOnStack.remove(s);
-        scc.addNode(s);
-      } while (!Objects.equals(pNode, s));
-      pSCCs.add(scc);
+      // If node is a root node, pop the stack and generate an SCC
+      if (pNodeIndex.get(node).intValue() == pNodeLowLink.get(node).intValue()) {
+        T s;
+        S scc = pSCCFactory.create(node);
+        do {
+          s = pDfsStack.pop();
+          pOnStack.remove(s);
+          scc.addNode(s);
+        } while (!Objects.equals(node, s));
+        pSCCs.add(scc);
+      }
+
+      if (!calls.isEmpty()) {
+        T parent = calls.peek().node();
+        pNodeLowLink.put(parent, Math.min(pNodeLowLink.get(parent), pNodeLowLink.get(node)));
+      }
     }
   }
 }
