@@ -53,16 +53,42 @@ import org.sosy_lab.java_smt.api.BooleanFormula;
 import org.sosy_lab.java_smt.api.SolverException;
 
 /**
- * Makes the CEGAR loop behave like ISMC. The counterexample search unrolls the loops n times with
- * an abstraction to true at every visit of a loop head that covers nothing, so that every iteration
- * is one block, as in the unrolling of native ISMC. The interpolation sequences of the spurious
- * targets over these blocks are conjoined per loop head and visit into the reachability vector. If
- * the vector passes the fixpoint check of native ISMC, the frame phase abstracts every visit of a
- * loop head after the first with all frames as predicates. The first visit stays concrete, as the
- * initial states of native ISMC. The union of the frames that the check uses is inductive and
- * excludes the errors of the next iteration, and Boolean abstraction is exact on the frames, so
- * this exploration closes the loops by coverage. Otherwise, the counterexample search continues
- * with bound n+1, which extends the unrolling at its cut-offs.
+ * Makes the CEGAR loop behave like ISMC.
+ *
+ * <p><b>Counterexample search.</b> With bound n, the exploration unrolls every loop n times. Every
+ * visit L<sub>i</sub> of a loop head that covers nothing is an abstraction to true, so that every
+ * iteration is one block B<sub>i</sub>, as in the unrolling of native ISMC:
+ *
+ * <pre>{@code
+ *        B_0         B_1               B_(n-1)         B_n
+ * init ------> L_1 ------> L_2  ...  ----------> L_n ------> error
+ *              I_1         I_2                   I_n
+ * }</pre>
+ *
+ * The block B<sub>n</sub> is the disjunction of the blocks of all targets behind L<sub>n</sub>. If
+ * the path to a target is feasible, the refiner reports it. Otherwise, the interpolation sequence
+ * I<sub>1</sub>, ..., I<sub>n</sub> of B<sub>0</sub>, ..., B<sub>n</sub> describes the visits.
+ *
+ * <p><b>Reachability vector.</b> The sequences are conjoined per loop head and visit: the frame
+ * F<sub>i</sub> of a loop head is the conjunction of all I<sub>i</sub> of its i-th visit so far.
+ * Native ISMC interpolates from bound 2 and only the unrolling of the largest bound, and so does
+ * the refiner.
+ *
+ * <p><b>Fixpoint check.</b> As in native ISMC, the frames of a loop head close if
+ *
+ * <pre>
+ *   F_j  ⇒  F_2 ∨ ... ∨ F_(j-1)    for some j ≥ 3.
+ * </pre>
+ *
+ * The first frame F<sub>1</sub>, the image of the path in front of the loop, takes no part in the
+ * check. If the frames of every loop head close, the frame phase follows. Otherwise, the
+ * counterexample search continues with bound n+1, which extends the unrolling at its cut-offs.
+ *
+ * <p><b>Frame phase.</b> Every visit of a loop head after the first abstracts with the frames
+ * F<sub>2</sub>, ..., F<sub>m</sub> as predicates. The first visit stays concrete, as the initial
+ * states of native ISMC. The union F<sub>2</sub> ∨ ... ∨ F<sub>j-1</sub> is inductive and excludes
+ * the errors of the next iteration, and Boolean abstraction is exact on the frames, so this
+ * exploration closes the loops by coverage.
  */
 @Options(prefix = "cpa.induction.refinement.ismc")
 public final class IsmcRefiner extends UnrollingRefiner {
