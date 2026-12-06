@@ -2439,11 +2439,6 @@ cpa.induction.refinement.recegar.interpolateInductionSteps = true
 # predicates.
 cpa.induction.refinement.recegar.moveApartForSingleVisits = true
 
-# let the predicate analysis allocate the memory again at every abstraction
-# in an induction step, as the step case of native k-induction starts with an
-# empty memory model
-cpa.induction.resetMemoryInInductionStep = false
-
 # explore nothing if no target location of the specification is reachable, as
 # native BMC, k-induction, IMC and ISMC do
 cpa.induction.skipWithoutTargetLocations = false

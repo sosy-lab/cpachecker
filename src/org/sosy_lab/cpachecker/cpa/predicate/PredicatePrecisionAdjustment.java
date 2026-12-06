@@ -39,7 +39,6 @@ import org.sosy_lab.cpachecker.util.predicates.AbstractionPredicate;
 import org.sosy_lab.cpachecker.util.predicates.BlockOperator;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.PathFormula;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.PathFormulaManager;
-import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.PointerTargetSet;
 import org.sosy_lab.cpachecker.util.predicates.smt.FormulaManagerView;
 import org.sosy_lab.cpachecker.util.statistics.StatInt;
 import org.sosy_lab.cpachecker.util.statistics.StatKind;
@@ -259,10 +258,7 @@ final class PredicatePrecisionAdjustment implements PrecisionAdjustment {
 
     // create new empty path formula
     PathFormula newPathFormula =
-        controllingState != null && controllingState.forgetsPointerTargets()
-            ? pathFormulaManager.makeEmptyPathFormulaWithContext(
-                pathFormula.getSsa(), PointerTargetSet.emptyPointerTargetSet())
-            : pathFormulaManager.makeEmptyPathFormulaWithContextFrom(pathFormula);
+        pathFormulaManager.makeEmptyPathFormulaWithContextFrom(pathFormula);
 
     // initialize path formula with current invariants
     // we don't want to add trivially true invariants

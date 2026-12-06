@@ -49,14 +49,10 @@ public final class InductionState
     CUT_OFF
   }
 
-  /**
-   * The CPAs that restart at an abstraction, and whether the memory model of the predicate analysis
-   * restarts in an induction step.
-   */
+  /** The CPAs that restart at an abstraction, and those that restart only in an induction step. */
   record Resets(
       ImmutableSet<Class<? extends ConfigurableProgramAnalysis>> atAbstraction,
-      ImmutableSet<Class<? extends ConfigurableProgramAnalysis>> inInductionStep,
-      boolean memoryInInductionStep) {}
+      ImmutableSet<Class<? extends ConfigurableProgramAnalysis>> inInductionStep) {}
 
   private final PersistentSortedMap<Loop, Integer> arrivals;
   private final PersistentSortedMap<CFANode, Integer> abstractions;
@@ -355,11 +351,6 @@ public final class InductionState
   @Override
   public boolean mustCoverEveryVisit() {
     return kind == Kind.INDUCTION_START;
-  }
-
-  @Override
-  public boolean forgetsPointerTargets() {
-    return isAbstraction() && inInductionStep && resets.memoryInInductionStep();
   }
 
   @Override

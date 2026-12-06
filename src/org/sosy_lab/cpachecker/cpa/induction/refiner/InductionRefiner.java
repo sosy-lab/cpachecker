@@ -68,8 +68,6 @@ import org.sosy_lab.cpachecker.util.Precisions;
 import org.sosy_lab.cpachecker.util.predicates.PathChecker;
 import org.sosy_lab.cpachecker.util.predicates.interpolation.CounterexampleTraceInfo;
 import org.sosy_lab.cpachecker.util.predicates.interpolation.InterpolationManager;
-import org.sosy_lab.cpachecker.util.predicates.pathformula.PathFormula;
-import org.sosy_lab.cpachecker.util.predicates.pathformula.PathFormulaManager;
 import org.sosy_lab.cpachecker.util.predicates.smt.BooleanFormulaManagerView;
 import org.sosy_lab.cpachecker.util.predicates.smt.FormulaManagerView;
 import org.sosy_lab.cpachecker.util.predicates.smt.Solver;
@@ -345,8 +343,7 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
         if (evaluatesToTrue(model, entry.getValue())) {
           ARGState target = entry.getKey();
           @Nullable ARGPath path = pathFromModel(model, target);
-          // a path that forgot the memory model needs a replay, see replayedCounterexample
-          if (path != null && !forgetsMemory(target)) {
+          if (path != null) {
             // the error path of the model, as native BMC creates it without another query
             target.addCounterexampleInformation(
                 pathChecker.handleFeasibleCounterexample(
@@ -393,56 +390,6 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
       logger.logDebugException(e, "Could not create the error path from the model");
       return null;
     }
-  }
-
-  /**
-   * Whether an induction step on the path to the given state forgot the memory model, so that its
-   * concrete path formula does not describe the memory of the program.
-   */
-  protected static boolean forgetsMemory(ARGState pState) {
-    return from(abstractionChain(pState))
-        .anyMatch(s -> inductionStateOf(s).forgetsPointerTargets());
-  }
-
-  /**
-   * The target with a counterexample, if a path to it is feasible when it is encoded again from the
-   * start of the program: the path of a model of its concrete path formula, or else the path along
-   * the first parents. The counterexample is built from this path.
-   */
-  protected Optional<ARGState> replayedCounterexample(ARGState pTarget)
-      throws CPAException, InterruptedException, SolverException {
-    if (!isRealPath(pTarget)) {
-      return Optional.empty();
-    }
-    List<ARGPath> paths = new ArrayList<>();
-    try (ProverEnvironment ownProver = solver.newProverEnvironment(ProverOptions.GENERATE_MODELS)) {
-      ownProver.push(concretePathFormula(pTarget));
-      if (ownProver.isUnsat()) {
-        return Optional.empty();
-      }
-      try (Model model = ownProver.getModel()) {
-        @Nullable ARGPath path = pathFromModel(model, pTarget);
-        if (path != null) {
-          paths.add(path);
-        }
-      }
-    }
-    paths.add(ARGUtils.getOnePathTo(pTarget));
-    PathFormulaManager pathFormulaManager = predicateCpa.getPathFormulaManager();
-    for (ARGPath path : from(paths).filter(InductionRefiner::returnsMatchCalls)) {
-      PathFormula pathFormula = pathFormulaManager.makeEmptyPathFormula();
-      for (CFAEdge edge : path.getFullPath()) {
-        pathFormula = pathFormulaManager.makeAnd(pathFormula, edge);
-      }
-      if (!solver.isUnsat(pathFormula.getFormula())) {
-        pTarget.addCounterexampleInformation(
-            pathChecker.handleFeasibleCounterexample(
-                CounterexampleTraceInfo.feasible(ImmutableList.of(pathFormula.getFormula()), path),
-                path));
-        return Optional.of(pTarget);
-      }
-    }
-    return Optional.empty();
   }
 
   private void reportCounterexample(ARGState pTarget) throws CPAException, InterruptedException {

@@ -101,14 +101,6 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
   private List<Class<? extends ConfigurableProgramAnalysis>> inductionStepCPAs =
       ImmutableList.of();
 
-  @Option(
-      secure = true,
-      description =
-          "let the predicate analysis allocate the memory again at every abstraction in an"
-              + " induction step, as the step case of native k-induction starts with an empty"
-              + " memory model")
-  private boolean resetMemoryInInductionStep = false;
-
   private final LoopStructure loopStructure;
   private final Resets resets;
   private final InductionTransferRelation transferRelation;
@@ -133,11 +125,7 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
                 .tryGetAutomatonTargetLocations(pCfa.getMainFunction(), pSpecification)
                 .isEmpty();
     transferRelation = new InductionTransferRelation(loopStructure, exploresNothing);
-    resets =
-        new Resets(
-            ImmutableSet.copyOf(abstractedCPAs),
-            ImmutableSet.copyOf(inductionStepCPAs),
-            resetMemoryInInductionStep);
+    resets = new Resets(ImmutableSet.copyOf(abstractedCPAs), ImmutableSet.copyOf(inductionStepCPAs));
   }
 
   @Override

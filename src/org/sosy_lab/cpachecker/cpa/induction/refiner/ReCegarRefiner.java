@@ -195,9 +195,6 @@ public final class ReCegarRefiner extends InductionRefiner {
         }
         // as k-induction: a counterexample if the path is feasible, otherwise a longer step
         Optional<ARGState> counterexample = findFeasibleTarget(ImmutableList.of(target));
-        if (counterexample.isPresent() && forgetsMemory(target)) {
-          counterexample = replayedCounterexample(target);
-        }
         if (counterexample.isEmpty()) {
           strategy.refineWithoutPredicates(pReached, target);
         }
@@ -248,14 +245,6 @@ public final class ReCegarRefiner extends InductionRefiner {
   /** Refine the path to the given target as predicate analysis does, followed by the heuristic. */
   private Optional<ARGState> refinePath(ARGReachedSet pReached, ARGState pTarget)
       throws CPAException, InterruptedException, SolverException {
-    if (forgetsMemory(pTarget) && !solver.isUnsat(concretePathFormula(pTarget))) {
-      // the path formula describes no memory of the program, so it cannot be interpolated either
-      Optional<ARGState> counterexample = replayedCounterexample(pTarget);
-      if (counterexample.isEmpty()) {
-        strategy.refineWithoutPredicates(pReached, pTarget);
-      }
-      return counterexample;
-    }
     if (!isRealPath(pTarget)) {
       // a path formula that returns to another caller than the one of the call
       strategy.refineWithoutPredicates(pReached, pTarget);
