@@ -31,6 +31,7 @@ import org.sosy_lab.cpachecker.core.interfaces.CPAFactory;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.interfaces.MergeOperator;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
+import org.sosy_lab.cpachecker.core.interfaces.PrecisionAdjustment;
 import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
 import org.sosy_lab.cpachecker.core.interfaces.Statistics;
 import org.sosy_lab.cpachecker.core.interfaces.StatisticsProvider;
@@ -136,6 +137,11 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
     return pCfa.getLoopStructure()
         .orElseThrow(() ->
             new InvalidConfigurationException("InductionCPA needs the loop structure of the CFA"));
+  }
+
+  @Override
+  public PrecisionAdjustment getPrecisionAdjustment() {
+    return InductionPrecisionAdjustment.INSTANCE;
   }
 
   @Override
