@@ -78,6 +78,12 @@ public final class InductionState
    */
   private final @Nullable InductionPrecision continuedPrecision;
 
+  /**
+   * Whether an abstraction in an induction step precedes this state on its path, after which the
+   * path can return to another caller than the one of the call.
+   */
+  private final boolean followsAbstractionInInductionStep;
+
   /** The state of the same block that this state was merged into, or null. */
   private @Nullable InductionState mergedInto = null;
 
@@ -116,7 +122,8 @@ public final class InductionState
       @Nullable LoopPrecision pLoopPrecision,
       TopAbstraction pTopAbstraction,
       @Nullable InductionState pBlockStart,
-      @Nullable InductionPrecision pContinuedPrecision) {
+      @Nullable InductionPrecision pContinuedPrecision,
+      boolean pPredecessorFollowsAbstractionInInductionStep) {
     arrivals = pArrivals;
     abstractions = pAbstractions;
     inInductionStep = pInInductionStep;
@@ -128,6 +135,8 @@ public final class InductionState
     topAbstraction = pTopAbstraction;
     blockStart = pBlockStart;
     continuedPrecision = pContinuedPrecision;
+    followsAbstractionInInductionStep =
+        pPredecessorFollowsAbstractionInInductionStep || (isAbstraction() && inInductionStep);
   }
 
   static InductionState initial(TopAbstraction pTopAbstraction) {
@@ -142,7 +151,8 @@ public final class InductionState
         null,
         pTopAbstraction,
         null,
-        null);
+        null,
+        false);
   }
 
   InductionState concrete(
@@ -158,7 +168,8 @@ public final class InductionState
         null,
         topAbstraction,
         blockStartOfSuccessors(),
-        continuedPrecision);
+        continuedPrecision,
+        followsAbstractionInInductionStep);
   }
 
   /** The base case after the split at a loop head, next to the induction start. */
@@ -177,7 +188,8 @@ public final class InductionState
         null,
         topAbstraction,
         blockStartOfSuccessors(),
-        pPrecision);
+        pPrecision,
+        followsAbstractionInInductionStep);
   }
 
   /**
@@ -229,7 +241,8 @@ public final class InductionState
         pLoopPrecision,
         topAbstraction,
         blockStartOfSuccessors(),
-        null);
+        null,
+        followsAbstractionInInductionStep);
   }
 
   InductionState cutOff(
@@ -248,7 +261,8 @@ public final class InductionState
         pLoopPrecision,
         topAbstraction,
         blockStartOfSuccessors(),
-        continuedPrecision);
+        continuedPrecision,
+        followsAbstractionInInductionStep);
   }
 
   private @Nullable InductionState blockStartOfSuccessors() {
@@ -298,6 +312,10 @@ public final class InductionState
 
   public boolean isInInductionStep() {
     return inInductionStep;
+  }
+
+  public boolean followsAbstractionInInductionStep() {
+    return followsAbstractionInInductionStep;
   }
 
   boolean reportsTargets() {

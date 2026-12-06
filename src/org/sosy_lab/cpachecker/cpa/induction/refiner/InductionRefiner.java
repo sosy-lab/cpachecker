@@ -261,16 +261,13 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
   }
 
   /**
-   * Whether the concrete path formula of the given state describes a real path. After a restart of
-   * the callstack in an induction step, a path can return to another caller, which the path formula
+   * Whether the concrete path formula of the given state describes a real path. After an
+   * abstraction in an induction step, a path can return to another caller, which the path formula
    * does not show, so then every return on the path must match its call.
    */
   protected static boolean isRealPath(ARGState pState) {
-    boolean restartsCallstack =
-        from(abstractionChain(pState))
-            .transform(InductionRefiner::inductionStateOf)
-            .anyMatch(s -> s.isAbstraction() && s.isInInductionStep());
-    return !restartsCallstack || returnsMatchCalls(ARGUtils.getOnePathTo(pState));
+    return !inductionStateOf(pState).followsAbstractionInInductionStep()
+        || returnsMatchCalls(ARGUtils.getOnePathTo(pState));
   }
 
   private static boolean returnsMatchCalls(ARGPath pPath) {
