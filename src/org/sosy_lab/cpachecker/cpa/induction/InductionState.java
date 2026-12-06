@@ -50,18 +50,13 @@ public final class InductionState
   }
 
   /**
-   * The CPAs that restart at an abstraction, given by their class names, and whether the memory
-   * model of the predicate analysis restarts in an induction step.
+   * The CPAs that restart at an abstraction, and whether the memory model of the predicate analysis
+   * restarts in an induction step.
    */
   record Resets(
-      ImmutableSet<String> atAbstraction,
-      ImmutableSet<String> inInductionStep,
-      boolean memoryInInductionStep) {
-
-    private static boolean contains(ImmutableSet<String> pNames, ConfigurableProgramAnalysis pCpa) {
-      return pNames.contains(pCpa.getClass().getName());
-    }
-  }
+      ImmutableSet<Class<? extends ConfigurableProgramAnalysis>> atAbstraction,
+      ImmutableSet<Class<? extends ConfigurableProgramAnalysis>> inInductionStep,
+      boolean memoryInInductionStep) {}
 
   private final PersistentSortedMap<Loop, Integer> arrivals;
   private final PersistentSortedMap<CFANode, Integer> abstractions;
@@ -371,8 +366,8 @@ public final class InductionState
   public boolean resets(ConfigurableProgramAnalysis pCpa) {
     return switch (kind) {
       case ABSTRACTION, INDUCTION_START ->
-          Resets.contains(resets.atAbstraction(), pCpa)
-              || (inInductionStep && Resets.contains(resets.inInductionStep(), pCpa));
+          resets.atAbstraction().contains(pCpa.getClass())
+              || (inInductionStep && resets.inInductionStep().contains(pCpa.getClass()));
       case CONCRETE, CUT_OFF -> false;
     };
   }

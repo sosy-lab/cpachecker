@@ -8,8 +8,6 @@
 
 package org.sosy_lab.cpachecker.cpa.induction;
 
-import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCopy;
-
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import java.io.PrintStream;
@@ -17,6 +15,7 @@ import java.util.Collection;
 import java.util.List;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.common.ShutdownNotifier;
+import org.sosy_lab.common.configuration.ClassOption;
 import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
 import org.sosy_lab.common.configuration.Option;
@@ -29,6 +28,7 @@ import org.sosy_lab.cpachecker.core.defaults.AbstractCPA;
 import org.sosy_lab.cpachecker.core.defaults.AutomaticCPAFactory;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.core.interfaces.CPAFactory;
+import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.interfaces.MergeOperator;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
 import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
@@ -88,7 +88,8 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
       description =
           "CPAs (as in CompositeCPA.cpas) that restart from their initial state at every"
               + " abstraction at a loop head")
-  private List<String> abstractedCPAs = ImmutableList.of();
+  @ClassOption(packagePrefix = "org.sosy_lab.cpachecker")
+  private List<Class<? extends ConfigurableProgramAnalysis>> abstractedCPAs = ImmutableList.of();
 
   @Option(
       secure = true,
@@ -96,7 +97,9 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
           "CPAs (as in CompositeCPA.cpas) that also restart from their initial state at every"
               + " abstraction in an induction step, e.g., the callstack for an arbitrary calling"
               + " context")
-  private List<String> inductionStepCPAs = ImmutableList.of();
+  @ClassOption(packagePrefix = "org.sosy_lab.cpachecker")
+  private List<Class<? extends ConfigurableProgramAnalysis>> inductionStepCPAs =
+      ImmutableList.of();
 
   @Option(
       secure = true,
@@ -132,8 +135,8 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
     transferRelation = new InductionTransferRelation(loopStructure, exploresNothing);
     resets =
         new Resets(
-            toClassNames(abstractedCPAs),
-            toClassNames(inductionStepCPAs),
+            ImmutableSet.copyOf(abstractedCPAs),
+            ImmutableSet.copyOf(inductionStepCPAs),
             resetMemoryInInductionStep);
   }
 
@@ -146,11 +149,6 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
     return pCfa.getLoopStructure()
         .orElseThrow(() ->
             new InvalidConfigurationException("InductionCPA needs the loop structure of the CFA"));
-  }
-
-  private static ImmutableSet<String> toClassNames(List<String> pCpas) {
-    return transformedImmutableSetCopy(
-        pCpas, name -> name.startsWith("org.sosy_lab.") ? name : "org.sosy_lab.cpachecker." + name);
   }
 
   @Override
