@@ -406,12 +406,6 @@ public final class ImcRefiner extends InductionRefiner {
   }
 
   @Override
-  protected boolean sharesBatchProver() {
-    // native IMC creates a prover for every query
-    return false;
-  }
-
-  @Override
   protected void printRefinerStatistics(StatisticsWriter pWriter) {
     pWriter.put(widenings).put(restarts);
   }

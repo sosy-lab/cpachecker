@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -295,13 +296,6 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
 
     satCheckTime.start();
     try {
-      if (!sharesBatchProver()) {
-        try (ProverEnvironment ownProver =
-            solver.newProverEnvironment(ProverOptions.GENERATE_MODELS)) {
-          ownProver.push(bfmgr.or(pathFormulas.values()));
-          return findFeasibleTarget(ownProver, pathFormulas);
-        }
-      }
       ProverEnvironment batchProver = batchProver();
       // no pop after an exception, which ends the analysis
       batchProver.push(bfmgr.or(pathFormulas.values()));
@@ -311,14 +305,6 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
     } finally {
       satCheckTime.stop();
     }
-  }
-
-  /**
-   * Whether all queries about concrete paths share one prover, as native BMC and k-induction do.
-   * Native IMC and ISMC create a prover for every query.
-   */
-  protected boolean sharesBatchProver() {
-    return true;
   }
 
   private Optional<ARGState> findFeasibleTarget(
@@ -404,37 +390,31 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
    */
   protected boolean removeIfNoneReachable(ARGReachedSet pReached, Collection<ARGState> pStates)
       throws SolverException, InterruptedException {
-    BooleanFormula reachability =
-        bfmgr.or(transformedImmutableListCopy(pStates, this::concretePathFormula));
-    satCheckTime.start();
-    try {
-      boolean unsat =
-          sharesBatchProver() ? isUnsat(batchProver(), reachability) : solver.isUnsat(reachability);
-      if (!unsat) {
-        return false;
-      }
-    } finally {
-      satCheckTime.stop();
-    }
-    removeUnreachable(pReached, pStates);
-    return true;
+    return removeIfUnsat(pReached, pStates, this::concretePathFormula);
   }
 
   /**
    * Remove the given abstraction states with their subtrees if none of them is reachable from the
    * region of the abstraction before it, checked with one SAT query, as the step case of native
-   * k-induction. As there, the query gets a prover of its own that generates models.
+   * k-induction.
    *
    * @return whether the states were removed
    */
   protected boolean removeIfNoneReachableFromRegion(
       ARGReachedSet pReached, Collection<ARGState> pStates)
       throws SolverException, InterruptedException {
-    BooleanFormula reachability =
-        bfmgr.or(transformedImmutableListCopy(pStates, this::lastBlockFromRegion));
+    return removeIfUnsat(pReached, pStates, this::lastBlockFromRegion);
+  }
+
+  private boolean removeIfUnsat(
+      ARGReachedSet pReached,
+      Collection<ARGState> pStates,
+      Function<ARGState, BooleanFormula> pReachability)
+      throws SolverException, InterruptedException {
+    BooleanFormula reachability = bfmgr.or(transformedImmutableListCopy(pStates, pReachability::apply));
     satCheckTime.start();
-    try (ProverEnvironment ownProver = solver.newProverEnvironment(ProverOptions.GENERATE_MODELS)) {
-      if (!isUnsat(ownProver, reachability)) {
+    try {
+      if (!isUnsat(batchProver(), reachability)) {
         return false;
       }
     } finally {
@@ -444,7 +424,7 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
     return true;
   }
 
-  /** The prover for the queries about concrete paths, as native BMC has one for all bounds. */
+  /** The prover for all SAT queries, as native BMC has one for all bounds. */
   private ProverEnvironment batchProver() {
     if (prover == null) {
       prover = solver.newProverEnvironment(ProverOptions.GENERATE_MODELS);
