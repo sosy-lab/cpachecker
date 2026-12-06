@@ -206,15 +206,6 @@ public final class ReCegarRefiner extends InductionRefiner {
   }
 
   /**
-   * Whether the exception is a failure that MathSAT reports, e.g., in non-linear arithmetic, before
-   * the refinement changed anything.
-   */
-  private static boolean isSolverFailure(IllegalArgumentException pException) {
-    StackTraceElement[] trace = pException.getStackTrace();
-    return trace.length > 0 && trace[0].getClassName().startsWith("org.sosy_lab.java_smt.solvers.");
-  }
-
-  /**
    * Remove the given unreachable targets. Their parents get the predicate false at the location of
    * the target, as from the interpolants of predicate analysis, so that a parent that the
    * exploration expands again does not reach the target again.
@@ -257,13 +248,6 @@ public final class ReCegarRefiner extends InductionRefiner {
     } catch (RefinementFailedException e) {
       // the interpolation failed or learned nothing, so only the induction can make progress
       logger.logDebugException(e, "Predicate refinement failed");
-      strategy.refineWithoutPredicates(pReached, pTarget);
-      return Optional.empty();
-    } catch (IllegalArgumentException e) {
-      if (!isSolverFailure(e)) {
-        throw e;
-      }
-      logger.logDebugException(e, "Interpolation failed");
       strategy.refineWithoutPredicates(pReached, pTarget);
       return Optional.empty();
     }

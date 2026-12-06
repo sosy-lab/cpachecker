@@ -231,8 +231,7 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
       throws CPAException, InterruptedException {
     try {
       return interpolationManager.interpolate(pFormulas);
-    } catch (RefinementFailedException | IllegalArgumentException e) {
-      // MathSAT reports some failures, e.g., in non-linear arithmetic, as IllegalArgumentException
+    } catch (RefinementFailedException e) {
       logger.logDebugException(e, "Interpolation failed");
       interpolationFailures.inc();
       return Optional.empty();
@@ -320,6 +319,7 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
           ? path
           : null;
     } catch (CPATransferException | IllegalArgumentException e) {
+      // caught as by the other users of getARGPathFromModel, e.g., native BMC
       logger.logDebugException(e, "Could not create the error path from the model");
       return null;
     }
