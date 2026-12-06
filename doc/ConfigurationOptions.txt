@@ -2371,8 +2371,8 @@ cpa.functionpointer.ignoreUnknownFunctionPointerCalls = false
 # in order to find calls to such pointers
 cpa.functionpointer.trackInvalidFunctionPointers = false
 
-# CPAs (as in CompositeCPA.cpas) that restart from their initial state at
-# every abstraction at a loop head
+# CPAs (as in CompositeCPA.cpas) that every abstraction at a loop head
+# abstracts to top, i.e., to their initial state at the loop head
 cpa.induction.abstractedCPAs = []
 
 # initial number of abstractions of a loop head that the predicate precision
@@ -2384,9 +2384,8 @@ cpa.induction.describedAbstractions = LoopPrecision.ALL_ABSTRACTIONS
 # base case
 cpa.induction.induction = false
 
-# CPAs (as in CompositeCPA.cpas) that also restart from their initial state
-# at every abstraction in an induction step, e.g., the callstack for an
-# arbitrary calling context
+# CPAs (as in CompositeCPA.cpas) that every abstraction in an induction step
+# also abstracts to top, e.g., the callstack for an arbitrary calling context
 cpa.induction.inductionStepCPAs = []
 
 # initial number of arrivals at a head of a loop after which the next arrival

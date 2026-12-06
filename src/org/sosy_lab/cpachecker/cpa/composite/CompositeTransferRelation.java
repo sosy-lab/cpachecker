@@ -36,7 +36,7 @@ import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractStateWithAssumptions;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractStateWithLocations;
-import org.sosy_lab.cpachecker.core.interfaces.ComponentResettingState;
+import org.sosy_lab.cpachecker.core.interfaces.TopAbstractingState;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.interfaces.FormulaReportingState;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
@@ -56,10 +56,8 @@ final class CompositeTransferRelation implements WrapperTransferRelation {
   private final ImmutableList<TransferRelation> transferRelations;
   private final ImmutableList<ConfigurableProgramAnalysis> cpas;
 
-  /**
-   * One restarted state per component and location, since callstack states cover only themselves.
-   */
-  private final Map<Pair<Integer, CFANode>, AbstractState> restartedStates =
+  /** One top state per component and location, since callstack states cover only themselves. */
+  private final Map<Pair<Integer, CFANode>, AbstractState> topStates =
       new ConcurrentHashMap<>();
 
   private final int size;
@@ -236,23 +234,23 @@ final class CompositeTransferRelation implements WrapperTransferRelation {
 
       // finally, create a CompositeState for each result of strengthen
       for (List<AbstractState> lList : lResultingElements) {
-        compositeSuccessors.add(new CompositeState(resetComponents(lList, cfaEdge)));
+        compositeSuccessors.add(new CompositeState(abstractComponentsToTop(lList, cfaEdge)));
       }
     }
   }
 
-  /** Restart the components that a {@link ComponentResettingState} asks for. */
-  private List<AbstractState> resetComponents(List<AbstractState> pStates, CFAEdge pEdge)
+  /** Abstract the components to top that a {@link TopAbstractingState} asks for. */
+  private List<AbstractState> abstractComponentsToTop(List<AbstractState> pStates, CFAEdge pEdge)
       throws InterruptedException {
     List<AbstractState> result = pStates;
     for (AbstractState state : pStates) {
-      if (state instanceof ComponentResettingState resettingState) {
+      if (state instanceof TopAbstractingState abstractingState) {
         for (int i = 0; i < size; i++) {
-          if (resettingState.resets(cpas.get(i))) {
+          if (abstractingState.abstractsToTop(cpas.get(i))) {
             if (result == pStates) {
               result = new ArrayList<>(pStates);
             }
-            result.set(i, restartedState(i, pEdge.getSuccessor()));
+            result.set(i, topState(i, pEdge.getSuccessor()));
           }
         }
       }
@@ -260,15 +258,15 @@ final class CompositeTransferRelation implements WrapperTransferRelation {
     return result;
   }
 
-  private AbstractState restartedState(int pComponent, CFANode pLocation)
+  private AbstractState topState(int pComponent, CFANode pLocation)
       throws InterruptedException {
     Pair<Integer, CFANode> key = Pair.of(pComponent, pLocation);
-    AbstractState state = restartedStates.get(key);
+    AbstractState state = topStates.get(key);
     if (state == null) {
       state =
           cpas.get(pComponent)
               .getInitialState(pLocation, StateSpacePartition.getDefaultPartition());
-      AbstractState previous = restartedStates.putIfAbsent(key, state);
+      AbstractState previous = topStates.putIfAbsent(key, state);
       if (previous != null) {
         state = previous;
       }

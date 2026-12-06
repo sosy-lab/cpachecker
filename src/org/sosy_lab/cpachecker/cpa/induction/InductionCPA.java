@@ -37,7 +37,7 @@ import org.sosy_lab.cpachecker.core.interfaces.StatisticsProvider;
 import org.sosy_lab.cpachecker.core.reachedset.UnmodifiableReachedSet;
 import org.sosy_lab.cpachecker.core.specification.Specification;
 import org.sosy_lab.cpachecker.cpa.induction.InductionPrecision.LoopPrecision;
-import org.sosy_lab.cpachecker.cpa.induction.InductionState.Resets;
+import org.sosy_lab.cpachecker.cpa.induction.InductionState.AbstractedCpas;
 import org.sosy_lab.cpachecker.util.LoopStructure;
 import org.sosy_lab.cpachecker.util.automaton.TargetLocationProviderImpl;
 import org.sosy_lab.cpachecker.util.statistics.StatisticsWriter;
@@ -86,23 +86,22 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
   @Option(
       secure = true,
       description =
-          "CPAs (as in CompositeCPA.cpas) that restart from their initial state at every"
-              + " abstraction at a loop head")
+          "CPAs (as in CompositeCPA.cpas) that every abstraction at a loop head abstracts to top,"
+              + " i.e., to their initial state at the loop head")
   @ClassOption(packagePrefix = "org.sosy_lab.cpachecker")
   private List<Class<? extends ConfigurableProgramAnalysis>> abstractedCPAs = ImmutableList.of();
 
   @Option(
       secure = true,
       description =
-          "CPAs (as in CompositeCPA.cpas) that also restart from their initial state at every"
-              + " abstraction in an induction step, e.g., the callstack for an arbitrary calling"
-              + " context")
+          "CPAs (as in CompositeCPA.cpas) that every abstraction in an induction step also"
+              + " abstracts to top, e.g., the callstack for an arbitrary calling context")
   @ClassOption(packagePrefix = "org.sosy_lab.cpachecker")
   private List<Class<? extends ConfigurableProgramAnalysis>> inductionStepCPAs =
       ImmutableList.of();
 
   private final LoopStructure loopStructure;
-  private final Resets resets;
+  private final AbstractedCpas abstractedCpas;
   private final InductionTransferRelation transferRelation;
 
   public static CPAFactory factory() {
@@ -125,7 +124,9 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
                 .tryGetAutomatonTargetLocations(pCfa.getMainFunction(), pSpecification)
                 .isEmpty();
     transferRelation = new InductionTransferRelation(loopStructure, exploresNothing);
-    resets = new Resets(ImmutableSet.copyOf(abstractedCPAs), ImmutableSet.copyOf(inductionStepCPAs));
+    abstractedCpas =
+        new AbstractedCpas(
+            ImmutableSet.copyOf(abstractedCPAs), ImmutableSet.copyOf(inductionStepCPAs));
   }
 
   @Override
@@ -159,7 +160,7 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
 
   @Override
   public AbstractState getInitialState(CFANode pNode, StateSpacePartition pPartition) {
-    return InductionState.initial(resets);
+    return InductionState.initial(abstractedCpas);
   }
 
   @Override
