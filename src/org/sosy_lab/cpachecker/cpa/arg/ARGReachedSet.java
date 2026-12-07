@@ -28,10 +28,12 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.NavigableSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.logging.Level;
+import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
@@ -310,11 +312,47 @@ public class ARGReachedSet {
   public void removeSubtreeOrAllExceptFirstState(
       ARGState pState, List<Precision> pPrecisions, List<Predicate<? super Precision>> pPrecTypes)
       throws InterruptedException {
+    Preconditions.checkArgument(!pState.isDestroyed(), "State is not in the ARG: %s", pState);
     if (pState.getParents().isEmpty()) {
       removeAllExceptFirstStateWithPrecision(pPrecisions, pPrecTypes);
     } else {
       removeSubtree(pState, pPrecisions, pPrecTypes);
     }
+  }
+
+  /**
+   * Remove the given state, the other successors of its parents at the same location, and their
+   * subtrees, and re-add the parents to the waitlist with the given precisions. The exploration
+   * thus computes these successors again, e.g., all states that one transfer created together. If
+   * the given state is the root, remove all other states and re-add the root instead.
+   */
+  public void readdParentsOf(
+      ARGState pState, List<Precision> pPrecisions, List<Predicate<? super Precision>> pPrecTypes)
+      throws InterruptedException {
+    Preconditions.checkArgument(!pState.isDestroyed(), "State is not in the ARG: %s", pState);
+    if (pState.getParents().isEmpty()) {
+      removeAllExceptFirstStateWithPrecision(pPrecisions, pPrecTypes);
+      return;
+    }
+    CFANode location = AbstractStates.extractLocation(pState);
+    ImmutableSet<ARGState> siblings =
+        from(pState.getParents())
+            .transformAndConcat(ARGState::getChildren)
+            .filter(child -> Objects.equals(AbstractStates.extractLocation(child), location))
+            .toSet();
+    for (ARGState sibling : siblings) {
+      // a sibling disappears if it is covered by a state in the subtree of another one
+      if (!sibling.isDestroyed()) {
+        removeSubtree(sibling, pPrecisions, pPrecTypes);
+      }
+    }
+  }
+
+  /** Like {@link #readdParentsOf(ARGState, List, List)}, but with only one precision. */
+  public void readdParentsOf(
+      ARGState pState, Precision pPrecision, Predicate<? super Precision> pPrecisionType)
+      throws InterruptedException {
+    readdParentsOf(pState, ImmutableList.of(pPrecision), ImmutableList.of(pPrecisionType));
   }
 
   /**

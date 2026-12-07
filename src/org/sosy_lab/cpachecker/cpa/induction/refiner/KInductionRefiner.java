@@ -91,8 +91,15 @@ public final class KInductionRefiner extends InductionRefiner {
         return Optional.empty();
       }
       for (ARGState cutOff : pCutOffs) {
-        reexploreWith(
-            pReached, cutOff, p -> p.withDescribedAbstractions(LoopPrecision.ALL_ABSTRACTIONS));
+        if (!cutOff.isDestroyed()) {
+          pReached.readdParentsOf(
+              cutOff,
+              parentPrecisionWith(
+                  pReached,
+                  cutOff,
+                  p -> p.withDescribedAbstractions(LoopPrecision.ALL_ABSTRACTIONS)),
+              INDUCTION_PRECISION);
+        }
       }
       return Optional.empty();
     }
@@ -123,11 +130,16 @@ public final class KInductionRefiner extends InductionRefiner {
 
     int describedAbstractions = combineCases ? LoopPrecision.ALL_ABSTRACTIONS : 0;
     for (ARGState start : inductionStarts) {
-      // the base case up to the next bound, followed by the induction steps if combined
-      reexploreWith(
-          pReached,
-          start,
-          p -> p.withK(p.k() + 1).withDescribedAbstractions(describedAbstractions));
+      if (!start.isDestroyed()) {
+        // the base case up to the next bound, followed by the induction steps if combined
+        pReached.readdParentsOf(
+            start,
+            parentPrecisionWith(
+                pReached,
+                start,
+                p -> p.withK(p.k() + 1).withDescribedAbstractions(describedAbstractions)),
+            INDUCTION_PRECISION);
+      }
     }
     return Optional.empty();
   }

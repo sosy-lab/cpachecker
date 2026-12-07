@@ -11,7 +11,6 @@ package org.sosy_lab.cpachecker.cpa.induction.refiner;
 import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getBlockFormula;
 import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getPredicateState;
 
-import com.google.common.base.Predicates;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
@@ -121,8 +120,14 @@ public final class ImcRefiner extends UnrollingRefiner {
         return Optional.empty();
       }
       for (ARGState cutOff : pCutOffs) {
+        if (cutOff.isDestroyed()) {
+          continue;
+        }
         if (inductionStateOf(cutOff).getLoopPrecision().k() < BOUND_OF_FIRST_INTERPOLATION) {
-          increaseK(pReached, cutOff);
+          pReached.readdParentsOf(
+              cutOff,
+              parentPrecisionWith(pReached, cutOff, p -> p.withK(p.k() + 1)),
+              INDUCTION_PRECISION);
         } else {
           restartAsImc(pReached);
           break;
@@ -265,11 +270,7 @@ public final class ImcRefiner extends UnrollingRefiner {
             precision.getFunctionPredicates(),
             precision.getGlobalPredicates());
     logger.log(Level.FINE, "Widening the abstraction at", loopHead, "to", widened);
-    reexplore(
-        pReached,
-        pAbstraction,
-        ImmutableList.of(widenedPrecision),
-        ImmutableList.of(Predicates.instanceOf(PredicatePrecision.class)));
+    pReached.readdParentsOf(pAbstraction, widenedPrecision, PREDICATE_PRECISION);
     widenings.inc();
     return true;
   }
@@ -290,13 +291,10 @@ public final class ImcRefiner extends UnrollingRefiner {
                     /* unrolling= */ false,
                     /* concreteFirstArrival= */ true));
     recordK(precision);
-    reexplore(
-        pReached,
+    pReached.readdParentsOf(
         root,
         ImmutableList.of(precision, PredicatePrecision.empty()),
-        ImmutableList.of(
-            Predicates.instanceOf(InductionPrecision.class),
-            Predicates.instanceOf(PredicatePrecision.class)));
+        ImmutableList.of(INDUCTION_PRECISION, PREDICATE_PRECISION));
   }
 
   /**
@@ -319,13 +317,10 @@ public final class ImcRefiner extends UnrollingRefiner {
     }
     recordK(precision);
     logger.log(Level.FINE, "Restarting at", first, "with", precision);
-    reexplore(
-        pReached,
+    pReached.readdParentsOf(
         first,
         ImmutableList.of(precision, PredicatePrecision.empty()),
-        ImmutableList.of(
-            Predicates.instanceOf(InductionPrecision.class),
-            Predicates.instanceOf(PredicatePrecision.class)));
+        ImmutableList.of(INDUCTION_PRECISION, PREDICATE_PRECISION));
     restarts.inc();
   }
 

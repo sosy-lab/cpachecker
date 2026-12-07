@@ -12,7 +12,6 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getBlockFormula;
 import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getPredicateState;
 
-import com.google.common.base.Predicates;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.LinkedHashMultimap;
@@ -193,7 +192,7 @@ public final class PdrRefiner extends UnrollingRefiner {
       for (int frame = 1; frame <= visit; frame++) {
         frames.put(new LocationInstance(loopHead, frame), predicate);
       }
-      reexploreWithFrames(pReached, abstraction);
+      readdParentsWithFrames(pReached, abstraction);
       blockedCounterexamples.inc();
       return true;
     }
@@ -238,12 +237,12 @@ public final class PdrRefiner extends UnrollingRefiner {
       frontiers.merge(loop, visit, Math::max);
     }
     frameCount.setNextValue(visit);
-    reexploreWithFrames(pReached, pCutOff);
+    readdParentsWithFrames(pReached, pCutOff);
     pushedFrontiers.inc();
   }
 
-  /** Explore the given state again with all frames up to the frontiers. */
-  private void reexploreWithFrames(ARGReachedSet pReached, ARGState pState)
+  /** Re-add the parents of the given state with all frames up to the frontiers. */
+  private void readdParentsWithFrames(ARGReachedSet pReached, ARGState pState)
       throws InterruptedException {
     ARGState parent = pState.getParents().getFirst();
     InductionPrecision inductionPrecision = inductionPrecisionOf(pReached, parent);
@@ -256,14 +255,11 @@ public final class PdrRefiner extends UnrollingRefiner {
                 frontier.getKey(), loopPrecision.withDescribedAbstractions(frontier.getValue()));
       }
     }
-    reexplore(
-        pReached,
+    pReached.readdParentsOf(
         pState,
         ImmutableList.of(
             inductionPrecision, withFrames(predicatePrecisionOf(pReached, parent), frames)),
-        ImmutableList.of(
-            Predicates.instanceOf(InductionPrecision.class),
-            Predicates.instanceOf(PredicatePrecision.class)));
+        ImmutableList.of(INDUCTION_PRECISION, PREDICATE_PRECISION));
   }
 
   private static int visitOf(ARGState pAbstraction, CFANode pLoopHead) {

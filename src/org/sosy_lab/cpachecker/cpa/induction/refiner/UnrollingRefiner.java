@@ -9,7 +9,6 @@ package org.sosy_lab.cpachecker.cpa.induction.refiner;
 
 import static com.google.common.collect.FluentIterable.from;
 
-import com.google.common.base.Predicates;
 import com.google.common.collect.ImmutableList;
 import com.google.common.graph.Traverser;
 import java.util.List;
@@ -84,7 +83,12 @@ abstract class UnrollingRefiner extends InductionRefiner {
       return Optional.empty();
     }
     for (ARGState cutOff : pCutOffs) {
-      increaseK(pReached, cutOff);
+      if (!cutOff.isDestroyed()) {
+        pReached.readdParentsOf(
+            cutOff,
+            parentPrecisionWith(pReached, cutOff, p -> p.withK(p.k() + 1)),
+            INDUCTION_PRECISION);
+      }
     }
     return Optional.empty();
   }
@@ -114,10 +118,8 @@ abstract class UnrollingRefiner extends InductionRefiner {
                       /* unrolling= */ false,
                       /* concreteFirstArrival= */ false));
       recordK(precision);
-      pReached.updatePrecisionForState(
-          state, precision, Predicates.instanceOf(InductionPrecision.class));
-      pReached.updatePrecisionForState(
-          state, PredicatePrecision.empty(), Predicates.instanceOf(PredicatePrecision.class));
+      pReached.updatePrecisionForState(state, precision, INDUCTION_PRECISION);
+      pReached.updatePrecisionForState(state, PredicatePrecision.empty(), PREDICATE_PRECISION);
     }
   }
 

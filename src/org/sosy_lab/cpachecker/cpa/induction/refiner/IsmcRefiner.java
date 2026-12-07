@@ -13,7 +13,6 @@ import static com.google.common.collect.FluentIterable.from;
 import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getBlockFormula;
 import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getPredicateState;
 
-import com.google.common.base.Predicates;
 import com.google.common.collect.ArrayListMultimap;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
@@ -95,7 +94,9 @@ import org.sosy_lab.java_smt.api.SolverException;
  * F<sub>2</sub>, ..., F<sub>m</sub> as predicates. The first visit stays concrete, as the initial
  * states of native ISMC. The union F<sub>2</sub> ∨ ... ∨ F<sub>j-1</sub> is inductive and excludes
  * the errors of the next iteration, and Boolean abstraction is exact on the frames, so this
- * exploration closes the loops by coverage.
+ * exploration closes the loops by coverage. It starts again at the parents of the first visits: the
+ * states of the search abstract with fewer frames, and the refiner removed their targets with
+ * concrete checks, which is sound only as long as no state covers another.
  */
 @Options(prefix = "cpa.induction.refinement.ismc")
 public final class IsmcRefiner extends UnrollingRefiner {
@@ -205,7 +206,9 @@ public final class IsmcRefiner extends UnrollingRefiner {
     if (framePhase) {
       framePhases.inc();
       for (ARGState root : rootsOf(searchStates)) {
-        reexploreWith(pReached, root, framePrecision(pReached, root), framePredicates());
+        if (!root.isDestroyed()) {
+          readdParentsWith(pReached, root, framePrecision(pReached, root), framePredicates());
+        }
       }
     }
     if (failedFrameTargets.isEmpty() && (framePhase || searchStates.isEmpty())) {
@@ -221,12 +224,14 @@ public final class IsmcRefiner extends UnrollingRefiner {
       removeUnreachable(pReached, searchTargets);
       for (ARGState cutOff : pCutOffs) {
         if (!cutOff.isDestroyed()) {
-          reexploreWith(pReached, cutOff, searchPrecision(pReached, cutOff), predicates);
+          readdParentsWith(pReached, cutOff, searchPrecision(pReached, cutOff), predicates);
         }
       }
     }
     for (ARGState root : rootsOf(failedFrameTargets)) {
-      reexploreWith(pReached, root, searchPrecision(pReached, root), predicates);
+      if (!root.isDestroyed()) {
+        readdParentsWith(pReached, root, searchPrecision(pReached, root), predicates);
+      }
     }
     return Optional.empty();
   }
@@ -371,20 +376,17 @@ public final class IsmcRefiner extends UnrollingRefiner {
     return PredicatePrecision.empty().addLocalPredicates(predicates.entries());
   }
 
-  private void reexploreWith(
+  private void readdParentsWith(
       ARGReachedSet pReached,
-      ARGState pRoot,
+      ARGState pState,
       InductionPrecision pInductionPrecision,
       PredicatePrecision pPredicatePrecision)
       throws InterruptedException {
     recordK(pInductionPrecision);
-    reexplore(
-        pReached,
-        pRoot,
+    pReached.readdParentsOf(
+        pState,
         ImmutableList.of(pInductionPrecision, pPredicatePrecision),
-        ImmutableList.of(
-            Predicates.instanceOf(InductionPrecision.class),
-            Predicates.instanceOf(PredicatePrecision.class)));
+        ImmutableList.of(INDUCTION_PRECISION, PREDICATE_PRECISION));
   }
 
   @Override

@@ -12,8 +12,6 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.collect.FluentIterable.from;
 import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getPredicateState;
 
-import com.google.common.base.Predicate;
-import com.google.common.base.Predicates;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMultiset;
@@ -40,7 +38,6 @@ import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.counterexample.CounterexampleInfo;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
-import org.sosy_lab.cpachecker.core.interfaces.Precision;
 import org.sosy_lab.cpachecker.core.interfaces.Refiner;
 import org.sosy_lab.cpachecker.core.interfaces.Statistics;
 import org.sosy_lab.cpachecker.core.interfaces.StatisticsProvider;
@@ -227,7 +224,7 @@ public final class ReCegarRefiner extends InductionRefiner {
             predicatePrecisionOf(pReached, parent)
                 .addLocalPredicates(
                     from(entry.getValue()).transform(l -> Map.entry(l, falsePredicate))),
-            Predicates.instanceOf(PredicatePrecision.class));
+            PREDICATE_PRECISION);
       }
     }
   }
@@ -354,7 +351,7 @@ public final class ReCegarRefiner extends InductionRefiner {
 
   /**
    * Decide k and the induction of every loop head (Alg. recegar-heuristic), drop the predicates
-   * that occur in no abstraction, and explore again from the earliest state the change concerns.
+   * that occur in no abstraction, and re-add the parents of the earliest state the change concerns.
    */
   private void applyHeuristic(
       ARGReachedSet pReached,
@@ -447,12 +444,10 @@ public final class ReCegarRefiner extends InductionRefiner {
       root = (ARGState) reached.getFirstState();
     }
 
-    ImmutableList<Precision> precisions = ImmutableList.of(predicates, induction);
-    ImmutableList<Predicate<? super Precision>> types =
-        ImmutableList.of(
-            Predicates.instanceOf(PredicatePrecision.class),
-            Predicates.instanceOf(InductionPrecision.class));
-    reexplore(pReached, root, precisions, types);
+    pReached.readdParentsOf(
+        root,
+        ImmutableList.of(predicates, induction),
+        ImmutableList.of(PREDICATE_PRECISION, INDUCTION_PRECISION));
   }
 
   /** Whether the first abstraction state lies on the path to the second one. */

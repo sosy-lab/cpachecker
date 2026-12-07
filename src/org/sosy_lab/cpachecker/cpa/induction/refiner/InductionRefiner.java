@@ -17,7 +17,6 @@ import com.google.common.base.Predicate;
 import com.google.common.base.Predicates;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Maps;
 import java.io.PrintStream;
 import java.util.ArrayList;
@@ -33,10 +32,8 @@ import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
 import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.CFA;
-import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.CPAcheckerResult.Result;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
-import org.sosy_lab.cpachecker.core.interfaces.Precision;
 import org.sosy_lab.cpachecker.core.interfaces.Refiner;
 import org.sosy_lab.cpachecker.core.interfaces.Statistics;
 import org.sosy_lab.cpachecker.core.interfaces.StatisticsProvider;
@@ -87,6 +84,11 @@ import org.sosy_lab.java_smt.api.SolverException;
  */
 public abstract class InductionRefiner implements Refiner, StatisticsProvider, Statistics {
 
+  protected static final Predicate<Object> INDUCTION_PRECISION =
+      Predicates.instanceOf(InductionPrecision.class);
+  protected static final Predicate<Object> PREDICATE_PRECISION =
+      Predicates.instanceOf(PredicatePrecision.class);
+
   protected final LogManager logger;
   protected final PredicateCPA predicateCpa;
   protected final Solver solver;
@@ -106,7 +108,6 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
   private final StatTimer satCheckTime = new StatTimer("Time for batch SAT checks");
   private final StatCounter removedStates = new StatCounter("Unreachable states removed");
   private final StatCounter interpolationFailures = new StatCounter("Failed interpolations");
-  private final StatCounter reexploredSubtrees = new StatCounter("Re-explored subtrees");
   private final StatInt maxK = new StatInt(StatKind.MAX, "Maximal k");
 
   protected InductionRefiner(
@@ -449,61 +450,15 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
   }
 
   /**
-   * Explore the given state again, together with its siblings at the same location, e.g., the
-   * abstraction and the concrete continuation of an induction start. Their parents get the given
-   * precisions, or the root of the ARG gets them if it is the given state.
-   */
-  protected void reexplore(
-      ARGReachedSet pReached,
-      ARGState pState,
-      List<Precision> pPrecisions,
-      List<Predicate<? super Precision>> pPrecisionTypes)
-      throws InterruptedException {
-    if (pState.isDestroyed()) {
-      return;
-    }
-    @Nullable CFANode location = AbstractStates.extractLocation(pState);
-    ImmutableSet<ARGState> siblings =
-        from(pState.getParents())
-            .transformAndConcat(ARGState::getChildren)
-            .filter(child -> location.equals(AbstractStates.extractLocation(child)))
-            .append(pState) // the root has no parents
-            .toSet();
-    for (ARGState sibling : siblings) {
-      if (!sibling.isDestroyed()) {
-        pReached.removeSubtreeOrAllExceptFirstState(sibling, pPrecisions, pPrecisionTypes);
-        reexploredSubtrees.inc();
-      }
-    }
-  }
-
-  /**
-   * Explore the given state again, with k increased by one for all loops. The state must be a
-   * successor of a loop-head arrival, e.g., an induction start or a cut-off.
-   */
-  protected void increaseK(ARGReachedSet pReached, ARGState pState) throws InterruptedException {
-    reexploreWith(pReached, pState, p -> p.withK(p.k() + 1));
-  }
-
-  /**
-   * Explore the given state again, with the given change of the precision of all loops. The state
+   * The precision of the parent of the given state, with the given change for all loops. The state
    * must be a successor of a loop-head arrival, e.g., an induction start or a cut-off.
    */
-  protected void reexploreWith(
-      ARGReachedSet pReached, ARGState pState, UnaryOperator<LoopPrecision> pChange)
-      throws InterruptedException {
-    if (pState.isDestroyed()) {
-      // inside a subtree that is explored again anyway
-      return;
-    }
+  protected InductionPrecision parentPrecisionWith(
+      ARGReachedSet pReached, ARGState pState, UnaryOperator<LoopPrecision> pChange) {
     InductionPrecision precision =
         inductionPrecisionOf(pReached, pState.getParents().getFirst()).withAll(pChange);
     recordK(precision);
-    reexplore(
-        pReached,
-        pState,
-        ImmutableList.of(precision),
-        ImmutableList.of(Predicates.instanceOf(InductionPrecision.class)));
+    return precision;
   }
 
   protected void recordK(InductionPrecision pPrecision) {
@@ -533,7 +488,6 @@ public abstract class InductionRefiner implements Refiner, StatisticsProvider, S
             .put(satCheckTime)
             .put(removedStates)
             .put(interpolationFailures)
-            .put(reexploredSubtrees)
             .put(maxK);
     printRefinerStatistics(writer);
   }
