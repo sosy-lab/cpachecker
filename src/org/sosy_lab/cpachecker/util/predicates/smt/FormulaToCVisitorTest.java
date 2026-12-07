@@ -50,8 +50,7 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
   public static ImmutableList<Object[]> getAllSolversAndMachineModels() {
     ImmutableList.Builder<Object[]> parameters = ImmutableList.builder();
     for (Solvers solver : Solvers.values()) {
-      for (MachineModel machineModel :
-          ImmutableList.of(MachineModel.LINUX32, MachineModel.LINUX64)) {
+      for (MachineModel machineModel : MachineModel.values()) {
         parameters.add(new Object[] {solver, machineModel});
       }
     }
