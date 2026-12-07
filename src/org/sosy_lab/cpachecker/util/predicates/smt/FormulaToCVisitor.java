@@ -30,6 +30,12 @@ import org.sosy_lab.java_smt.api.visitors.FormulaVisitor;
  * This visitor is used to translate predicate based invariants from SMT formulae to expressions
  * which are evaluable in C.
  *
+ * <p>The documentation of the methods shows the C expressions of example SMT-LIB terms. There,
+ * {@code x} and {@code y} are bitvectors with 32 bits, {@code ll} has 64 bits, {@code c} has 8
+ * bits, and {@code b} is a Boolean formula. The C types are those of {@link MachineModel#LINUX32};
+ * a machine model with a 64-bit {@code long}, like {@link MachineModel#LINUX64}, casts to {@code
+ * long int} instead of {@code long long int}.
+ *
  * <p>If visit returns <code>false</code> the computed C code is likely to be invalid, and therefore
  * it is discouraged to use it.
  *
@@ -112,6 +118,10 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     intWidthInBits = pMachineModel.getSizeofInBits(CNumericTypes.INT);
   }
 
+  /**
+   * Appends the name of the variable without its function prefix, converted by the variable name
+   * converter: {@code |main::x|} becomes {@code x}.
+   */
   @Override
   public Boolean visitFreeVariable(Formula pF, String pName) {
     // reduce variables like 'main::x' to 'x'
@@ -123,6 +133,16 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     return true;
   }
 
+  /**
+   * Appends the literal of the constant, cf. {@link #interpretBitvectorValue} and {@link
+   * #appendLiteral}:
+   *
+   * <ul>
+   *   <li>{@code #x00000005} becomes {@code 5}
+   *   <li>{@code #xFFFFFFFF} becomes {@code -1}
+   *   <li>{@code true} becomes {@code 1}
+   * </ul>
+   */
   @Override
   public Boolean visitConstant(Formula pF, Object pValue) {
     FormulaType<?> type = fmgr.getFormulaType(pF);
@@ -143,12 +163,13 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
    * Bitvector values are reported as the unsigned interpretation of their bit pattern, i.e., as a
    * non-negative number. Writing such a number verbatim changes its meaning in C, because a literal
    * that does not fit into the signed type of the operands is given a wider type, and the
-   * surrounding operation is then evaluated in that wider type. For example, the invariant {@code b
-   * >= 0xF0000001} of an {@code int} variable must be written as {@code b >= -268435455}, whereas
-   * {@code b >= 4026531841} is unsatisfiable.
+   * surrounding operation is then evaluated in that wider type. For example, the invariant {@code
+   * (bvsge x #xF0000001)} of an {@code int} variable must become {@code ( x >= -268435455 )},
+   * whereas {@code ( x >= 4026531841 )} is unsatisfiable.
    *
    * <p>For bit-widths below the width of {@code int} the operands are promoted to {@code int}
-   * anyway, so there the bit pattern is only signed if the enclosing operation reads it as signed.
+   * anyway, so there the bit pattern is only signed if the enclosing operation reads it as signed:
+   * {@code #xFF} becomes {@code 255}, or {@code -1} below {@code bvslt}.
    */
   private BigInteger interpretBitvectorValue(BigInteger pValue, int pSize) {
     boolean signBitSet = pValue.signum() >= 0 && pValue.testBit(pSize - 1);
@@ -164,7 +185,8 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
    * The magnitude of the smallest value of a signed type exceeds the positive values of that type,
    * so writing it as '-[LITERAL]' would widen the expression, since in C a literal is assigned its
    * corresponding type before the unary '-' is applied. This is only relevant for types that are at
-   * least as wide as {@code int}, because narrower operands are promoted to {@code int} anyway.
+   * least as wide as {@code int}, because narrower operands are promoted to {@code int} anyway. For
+   * example, {@code #x80000000} becomes {@code ( ( -2147483647 ) - 1 )}.
    */
   private void appendLiteral(BigInteger pValue, int pSize) {
     if (pValue.negate().equals(BigInteger.ONE.shiftLeft(pSize - 1)) && pSize >= intWidthInBits) {
@@ -191,6 +213,20 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     return Optional.empty();
   }
 
+  /**
+   * Appends the C operation of the function application. The operands of a signed operation keep
+   * their C type, because most variables of C programs are signed. Operations that read their
+   * operands as unsigned numbers cast them to the unsigned type of their bit-width:
+   *
+   * <ul>
+   *   <li>{@code (bvadd x y)} becomes {@code ( x + y )}
+   *   <li>{@code (bvneg x)} becomes {@code ( - x )}
+   *   <li>{@code (bvslt x y)} becomes {@code ( x < y )}
+   *   <li>{@code (bvult x y)} becomes {@code ( ( unsigned int ) x < ( unsigned int ) y )}
+   *   <li>{@code (ite b x y)} becomes {@code ( b ? x : y )}
+   *   <li>{@code (and b (not (= x y)))} becomes {@code ( b && ( ! ( x == y ) ) )}
+   * </ul>
+   */
   @Override
   public Boolean visitFunction(
       Formula pF, List<Formula> pArgs, FunctionDeclaration<?> pFunctionDeclaration) {
