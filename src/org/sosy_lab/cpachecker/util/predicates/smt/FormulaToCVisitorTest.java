@@ -46,7 +46,7 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
 
   /** The variables that the C expressions of the tests may use. */
   private static final String DECLARATIONS =
-      "int x; int y; unsigned int u; long long ll; signed char c; unsigned char uc;";
+      "int x; int y; unsigned int u; long long ll; signed char c; unsigned char uc; char ch;";
 
   @Parameters(name = "{0} {1}")
   public static ImmutableList<Object[]> getAllSolversAndMachineModels() {
@@ -275,6 +275,48 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
     requireBitvectorEncoding();
     BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
     assertTranslationPreservesMeaning(bvmgrv.lessThan(variable("uc", 8), variable("c", 8), true));
+  }
+
+  /** C extends a {@code signed char} by its sign and an {@code unsigned char} by zeros. */
+  @Test
+  public void roundTripExtensionsToInt() throws Exception {
+    assertRoundTrip("c < uc");
+  }
+
+  /** Whether C extends a plain {@code char} by its sign depends on the machine model. */
+  @Test
+  public void roundTripExtensionOfPlainChar() throws Exception {
+    assertRoundTrip("ch < c");
+  }
+
+  @Test
+  public void roundTripSignExtensionInEquality() throws Exception {
+    assertRoundTrip("c == -56");
+  }
+
+  @Test
+  public void roundTripZeroExtensionInEquality() throws Exception {
+    assertRoundTrip("uc == 200");
+  }
+
+  /** The integer promotion does not extend an operand beyond {@code int}. */
+  @Test
+  public void roundTripSignExtensionToLongLong() throws Exception {
+    assertRoundTrip("(long long) x < ll");
+  }
+
+  @Test
+  public void roundTripZeroExtensionToLongLong() throws Exception {
+    assertRoundTrip("(long long) u < ll");
+  }
+
+  /** An equality reads a bitvector narrower than {@code int} as unsigned number. */
+  @Test
+  public void translateSignExtensionToNarrowBitvector() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(
+        bvmgrv.equal(bvmgrv.extend(variable("c", 8), 8, true), bvmgrv.makeBitvector(16, 0xFFFF)));
   }
 
   /** A sum of {@code signed char} operands can leave the range of {@code signed char} in C. */

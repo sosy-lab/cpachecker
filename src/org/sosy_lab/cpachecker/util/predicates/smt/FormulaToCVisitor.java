@@ -324,6 +324,8 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
    *   <li>{@code (bvslt x y)} becomes {@code ( x < y )}
    *   <li>{@code (bvult x y)} becomes {@code ( ( unsigned int ) x < ( unsigned int ) y )}
    *   <li>{@code (bvnot c)} becomes {@code ( unsigned char ) ( ~ ( unsigned char ) c )}
+   *   <li>{@code ((_ sign_extend 32) x)} becomes {@code ( long long int ) ( int ) x}, cf. {@link
+   *       #appendExtension}
    *   <li>{@code (ite b x y)} becomes {@code ( b ? x : y )}
    *   <li>{@code (and b (not (= x y)))} becomes {@code ( b && ( ! ( x == y ) ) )}
    * </ul>
@@ -370,6 +372,12 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
           op = null;
       case BV_SHL -> op = "<<";
       case BV_LSHR, BV_ASHR -> op = ">>";
+      case BV_SIGN_EXTENSION -> {
+        return appendExtension(pF, pArgs.getFirst(), true);
+      }
+      case BV_ZERO_EXTENSION -> {
+        return appendExtension(pF, pArgs.getFirst(), false);
+      }
       default -> {
         return false;
       }
@@ -440,6 +448,51 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     bvSigned = signedCarryThrough;
 
     return BIT_WIDTH_PRESERVING_OPS.contains(kind) || convertIfNarrowBitvector(pF, start);
+  }
+
+  /**
+   * Appends the extension of the given operand to the bit-width of the given extension. C extends a
+   * value by the signedness of its type, so the operand is first converted to the type of its own
+   * bit-width with the signedness of the extension:
+   *
+   * <ul>
+   *   <li>{@code ((_ sign_extend 32) x)} becomes {@code ( long long int ) ( int ) x}
+   *   <li>{@code ((_ zero_extend 32) x)} becomes {@code ( long long int ) ( unsigned int ) x}
+   *   <li>{@code ((_ zero_extend 24) c)} becomes {@code ( unsigned char ) c}, because the integer
+   *       promotion extends it
+   *   <li>{@code ((_ sign_extend 8) c)} becomes {@code ( unsigned short int ) ( signed char ) c},
+   *       or {@code ( short int ) ( signed char ) c} below {@code bvslt}
+   * </ul>
+   */
+  private boolean appendExtension(Formula pExtension, Formula pOperand, boolean pSigned) {
+    int start = builder.length();
+    if (!appendValueOf(pOperand, pSigned)) {
+      return false;
+    }
+    int bitWidth = bitWidthOf(pExtension);
+    if (bitWidth == intWidthInBits && bitWidthOf(pOperand) < intWidthInBits) {
+      // the integer promotion extends the operand
+      return true;
+    }
+    return convertToBitWidth(start, bitWidth, isReadAsSigned(bitWidth));
+  }
+
+  /**
+   * Appends the value of the given bitvector, read as signed or unsigned number: {@code x} read as
+   * unsigned becomes {@code ( unsigned int ) x}, and {@code c} read as signed becomes {@code (
+   * signed char ) c}.
+   */
+  private boolean appendValueOf(Formula pBitvector, boolean pSigned) {
+    int start = builder.length();
+    boolean enclosingSignedness = bvSigned;
+    bvSigned = pSigned;
+    if (!fmgr.visit(pBitvector, this)) {
+      return false;
+    }
+    bvSigned = enclosingSignedness;
+    int bitWidth = bitWidthOf(pBitvector);
+    // a narrow bitvector is already converted, cf. convertIfNarrowBitvector
+    return bitWidth < intWidthInBits || convertToBitWidth(start, bitWidth, pSigned);
   }
 
   @Override
