@@ -39,8 +39,8 @@ import org.sosy_lab.java_smt.api.visitors.FormulaVisitor;
  * <p>If visit returns <code>false</code> the computed C code is likely to be invalid, and therefore
  * it is discouraged to use it.
  *
- * <p>Warning: Usage of this class can be exponentially expensive, because formulas are unfolded
- * into C code. For formulas with several shared subtrees this leads to bad performance.
+ * <p>Formulas are unfolded into C code, so for formulas with shared subtrees the C code can be
+ * exponentially larger than the formula. Visiting fails if the C code gets too long.
  */
 public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
 
@@ -52,6 +52,12 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
           CNumericTypes.UNSIGNED_INT,
           CNumericTypes.UNSIGNED_LONG_INT,
           CNumericTypes.UNSIGNED_LONG_LONG_INT);
+
+  /**
+   * Longer C code is not useful as invariant or predicate, and the C parser of CPAchecker cannot
+   * parse the deeply nested expressions that it usually contains.
+   */
+  private static final int MAX_LENGTH = 10_000;
 
   private final StringBuilder builder = new StringBuilder();
 
@@ -251,6 +257,9 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
   @Override
   public Boolean visitFunction(
       Formula pF, List<Formula> pArgs, FunctionDeclaration<?> pFunctionDeclaration) {
+    if (builder.length() > MAX_LENGTH) {
+      return false;
+    }
     String op;
     FunctionDeclarationKind kind = pFunctionDeclaration.getKind();
 

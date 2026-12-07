@@ -216,4 +216,19 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
   public void roundTripPositiveConstant() throws Exception {
     assertRoundTrip("x < 100");
   }
+
+  /** C has no sharing of subexpressions, so the C expression can grow exponentially. */
+  @Test
+  public void rejectExponentiallyLargeExpression() {
+    BooleanFormulaManagerView bfmgrv = mgrv.getBooleanFormulaManager();
+    BooleanFormula formula = bfmgrv.makeVariable("main::b");
+    for (int i = 0; i < 64; i++) {
+      formula =
+          bfmgrv.or(
+              bfmgrv.and(formula, bfmgrv.makeVariable("main::p" + i)),
+              bfmgrv.and(bfmgrv.not(formula), bfmgrv.makeVariable("main::q" + i)));
+    }
+    FormulaToCVisitor visitor = new FormulaToCVisitor(mgrv, Function.identity(), machineModel);
+    assertThat(mgrv.visit(formula, visitor)).isFalse();
+  }
 }
