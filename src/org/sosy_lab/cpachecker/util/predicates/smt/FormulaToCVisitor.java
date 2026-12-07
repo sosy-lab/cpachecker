@@ -140,6 +140,7 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
    * <ul>
    *   <li>{@code #x00000005} becomes {@code 5}
    *   <li>{@code #xFFFFFFFF} becomes {@code -1}
+   *   <li>{@code #x0000000000000001} becomes {@code 1LL}
    *   <li>{@code true} becomes {@code 1}
    * </ul>
    */
@@ -187,13 +188,26 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
    * corresponding type before the unary '-' is applied. This is only relevant for types that are at
    * least as wide as {@code int}, because narrower operands are promoted to {@code int} anyway. For
    * example, {@code #x80000000} becomes {@code ( ( -2147483647 ) - 1 )}.
+   *
+   * <p>A literal whose value fits into {@code int} has type {@code int}, so the literal of a 64-bit
+   * bitvector needs a suffix, for example as left operand of a shift: {@code (bvshl
+   * #x0000000000000001 ll)} becomes {@code ( 1LL << ll )}.
    */
   private void appendLiteral(BigInteger pValue, int pSize) {
+    String suffix = literalSuffixOf(pSize);
     if (pValue.negate().equals(BigInteger.ONE.shiftLeft(pSize - 1)) && pSize >= intWidthInBits) {
-      builder.append("( ( ").append(pValue.add(BigInteger.ONE)).append(" ) - 1 )");
+      builder.append("( ( ").append(pValue.add(BigInteger.ONE)).append(suffix).append(" ) - 1 )");
     } else {
-      builder.append(pValue);
+      builder.append(pValue).append(suffix);
     }
+  }
+
+  /**
+   * Returns the literal suffix for a bitvector with the given bit-width: {@code LL} if it is as
+   * wide as {@code long long}, otherwise none.
+   */
+  private String literalSuffixOf(int pBitWidth) {
+    return pBitWidth == machineModel.getSizeofInBits(CNumericTypes.LONG_LONG_INT) ? "LL" : "";
   }
 
   /**

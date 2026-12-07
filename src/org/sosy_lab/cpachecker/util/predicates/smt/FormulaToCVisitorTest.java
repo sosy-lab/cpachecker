@@ -191,6 +191,13 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
     assertRoundTrip("(x << 1) < -2147483647");
   }
 
+  /** The literal {@code 1} has type {@code int}, so it would be shifted in 32 bits. */
+  @Test
+  public void roundTripShiftOfLongLongConstant() throws Exception {
+    requireBitvectorEncoding();
+    assertRoundTrip("(1LL << ll) > ll");
+  }
+
   /** A negation of a comparison over a sum, as exported for the bitvector tasks. */
   @Test
   public void roundTripNegatedComparisonOverSum() throws Exception {
