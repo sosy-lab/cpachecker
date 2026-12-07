@@ -56,8 +56,8 @@ import org.sosy_lab.java_smt.api.SolverException;
  * Makes the CEGAR loop behave like ISMC.
  *
  * <p><b>Counterexample search.</b> With bound n, the exploration unrolls every loop n times. Every
- * visit L<sub>i</sub> of a loop head that covers nothing is an abstraction to true, so that every
- * iteration is one block B<sub>i</sub>, as in the unrolling of native ISMC:
+ * visit L<sub>i</sub> of a loop head is an abstraction, so that every iteration is one block
+ * B<sub>i</sub>, as in the unrolling of native ISMC:
  *
  * <pre>{@code
  *        B_0         B_1               B_(n-1)         B_n
@@ -73,6 +73,13 @@ import org.sosy_lab.java_smt.api.SolverException;
  * F<sub>i</sub> of a loop head is the conjunction of all I<sub>i</sub> of its i-th visit so far.
  * Native ISMC interpolates from bound 2 and only the unrolling of the largest bound, and so does
  * the refiner.
+ *
+ * <p><b>Abstraction during the search.</b> Native ISMC unrolls concretely and uses the frames only
+ * in the fixpoint check. Here, the visits abstract with the frames F<sub>2</sub>, ...,
+ * F<sub>m</sub> found so far as predicates, so that the exploration and not the refiner cuts the
+ * paths that the frames show infeasible. Predicate abstraction over-approximates with any
+ * predicates, so this is sound. The refiner checks the targets and interpolates with the block
+ * formulas only, so its counterexamples stay concrete.
  *
  * <p><b>Fixpoint check.</b> As in native ISMC, the frames of a loop head close if
  *
@@ -209,17 +216,17 @@ public final class IsmcRefiner extends UnrollingRefiner {
     // its cut-offs, and search again where a frame phase did not close.
     bound++;
     searches.inc();
+    PredicatePrecision predicates = framePredicates();
     if (!framePhase) {
       removeUnreachable(pReached, searchTargets);
       for (ARGState cutOff : pCutOffs) {
         if (!cutOff.isDestroyed()) {
-          reexploreWith(
-              pReached, cutOff, searchPrecision(pReached, cutOff), PredicatePrecision.empty());
+          reexploreWith(pReached, cutOff, searchPrecision(pReached, cutOff), predicates);
         }
       }
     }
     for (ARGState root : rootsOf(failedFrameTargets)) {
-      reexploreWith(pReached, root, searchPrecision(pReached, root), PredicatePrecision.empty());
+      reexploreWith(pReached, root, searchPrecision(pReached, root), predicates);
     }
     return Optional.empty();
   }
