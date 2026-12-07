@@ -319,6 +319,67 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
         bvmgrv.equal(bvmgrv.extend(variable("c", 8), 8, true), bvmgrv.makeBitvector(16, 0xFFFF)));
   }
 
+  /** MathSAT writes this comparison as a test of the sign bit. */
+  @Test
+  public void roundTripSignBitTest() throws Exception {
+    assertRoundTrip("x < 0");
+  }
+
+  /** MathSAT writes this comparison as a test of the sign bit of the extended operand. */
+  @Test
+  public void roundTripSignBitTestOfExtension() throws Exception {
+    assertRoundTrip("c < 0");
+  }
+
+  @Test
+  public void roundTripTruncation() throws Exception {
+    assertRoundTrip("(int) ll == x");
+  }
+
+  @Test
+  public void roundTripTruncationToNarrowType() throws Exception {
+    assertRoundTrip("(unsigned char) x == 200");
+  }
+
+  @Test
+  public void translateBitsInTheMiddle() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(
+        bvmgrv.equal(bvmgrv.extract(variable("x", 32), 15, 8), bvmgrv.makeBitvector(8, 0xAB)));
+  }
+
+  @Test
+  public void translateBitsInTheMiddleInSignedComparison() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(
+        bvmgrv.lessThan(
+            bvmgrv.extract(variable("x", 32), 15, 8), bvmgrv.makeBitvector(8, 0x10), true));
+  }
+
+  /** MathSAT creates such predicates over single bits from programs that btor2c generates. */
+  @Test
+  public void translateLogicOfSingleBits() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    BitvectorFormula x = variable("x", 32);
+    assertTranslationPreservesMeaning(
+        bvmgrv.equal(
+            bvmgrv.and(bvmgrv.not(bvmgrv.extract(x, 3, 3)), bvmgrv.extract(x, 2, 2)),
+            bvmgrv.makeBitvector(1, 0)));
+  }
+
+  @Test
+  public void translateZeroExtensionOfSingleBit() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(
+        bvmgrv.equal(
+            bvmgrv.extend(bvmgrv.extract(variable("x", 32), 5, 5), 31, false),
+            bvmgrv.makeBitvector(32, 1)));
+  }
+
   /** A sum of {@code signed char} operands can leave the range of {@code signed char} in C. */
   @Test
   public void translateSumOfNarrowBitvectorsInSignedComparison() throws Exception {

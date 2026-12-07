@@ -14,10 +14,13 @@ import com.google.common.collect.Sets;
 import java.math.BigInteger;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 import org.sosy_lab.cpachecker.cfa.types.MachineModel;
 import org.sosy_lab.cpachecker.cfa.types.c.CNumericTypes;
 import org.sosy_lab.cpachecker.cfa.types.c.CSimpleType;
+import org.sosy_lab.java_smt.api.BitvectorFormula;
 import org.sosy_lab.java_smt.api.BooleanFormula;
 import org.sosy_lab.java_smt.api.Formula;
 import org.sosy_lab.java_smt.api.FormulaType;
@@ -326,6 +329,8 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
    *   <li>{@code (bvnot c)} becomes {@code ( unsigned char ) ( ~ ( unsigned char ) c )}
    *   <li>{@code ((_ sign_extend 32) x)} becomes {@code ( long long int ) ( int ) x}, cf. {@link
    *       #appendExtension}
+   *   <li>{@code ((_ extract 15 8) x)} becomes {@code ( unsigned char ) ( x >> 8 )}, cf. {@link
+   *       #appendExtraction}
    *   <li>{@code (ite b x y)} becomes {@code ( b ? x : y )}
    *   <li>{@code (and b (not (= x y)))} becomes {@code ( b && ( ! ( x == y ) ) )}
    * </ul>
@@ -377,6 +382,9 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
       }
       case BV_ZERO_EXTENSION -> {
         return appendExtension(pF, pArgs.getFirst(), false);
+      }
+      case BV_EXTRACT -> {
+        return appendExtraction(pF, pArgs.getFirst());
       }
       default -> {
         return false;
@@ -475,6 +483,64 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
       return true;
     }
     return convertToBitWidth(start, bitWidth, isReadAsSigned(bitWidth));
+  }
+
+  /**
+   * Appends the bits that the given extraction extracts from the given operand: the operand shifted
+   * right to the lowest extracted bit and converted to the bit-width of the extraction. A test of
+   * the sign bit becomes a comparison with zero:
+   *
+   * <ul>
+   *   <li>{@code ((_ extract 15 8) x)} becomes {@code ( unsigned char ) ( x >> 8 )}, or {@code (
+   *       signed char ) ( x >> 8 )} below {@code bvslt}
+   *   <li>{@code ((_ extract 31 0) ll)} becomes {@code ( int ) ll}
+   *   <li>{@code ((_ extract 7 4) c)} becomes {@code ( ( ( unsigned char ) c >> 4 ) & 15 )}
+   *   <li>{@code ((_ extract 31 31) x)} becomes {@code ( ( int ) x < 0 )}
+   * </ul>
+   */
+  private boolean appendExtraction(Formula pExtraction, Formula pOperand) {
+    OptionalInt lowestBit = lowestExtractedBit(pExtraction, pOperand);
+    if (lowestBit.isEmpty()) {
+      return false;
+    }
+    int start = builder.length();
+    int bitWidth = bitWidthOf(pExtraction);
+    int operandBitWidth = bitWidthOf(pOperand);
+    boolean isSignBit = bitWidth == 1 && lowestBit.getAsInt() == operandBitWidth - 1;
+    if (isSignBit
+        && !isReadAsSigned(bitWidth)
+        && integerTypeOf(operandBitWidth, true).isPresent()) {
+      builder.append("( ");
+      if (!appendValueOf(pOperand, true)) {
+        return false;
+      }
+      builder.append(" < 0 )");
+      return true;
+    }
+
+    if (!fmgr.visit(pOperand, this)) {
+      return false;
+    }
+    if (lowestBit.getAsInt() > 0) {
+      // the bits above the extracted ones do not matter, so the shift may be arithmetic
+      builder.insert(start, "( ").append(" >> ").append(lowestBit.getAsInt()).append(" )");
+    }
+    return convertToBitWidth(start, bitWidth, isReadAsSigned(bitWidth));
+  }
+
+  /**
+   * Returns the index of the lowest bit that the given extraction extracts from the given operand.
+   * JavaSMT does not provide the indices, so we search for the extraction of the operand that is
+   * equal to the given one. For example, the lowest bit of {@code ((_ extract 15 8) x)} is 8.
+   */
+  private OptionalInt lowestExtractedBit(Formula pExtraction, Formula pOperand) {
+    BitvectorFormulaManagerView bvmgr = fmgr.getBitvectorFormulaManager();
+    BitvectorFormula operand = (BitvectorFormula) pOperand;
+    int bitWidth = bitWidthOf(pExtraction);
+    return IntStream.rangeClosed(0, bitWidthOf(pOperand) - bitWidth)
+        .filter(lowestBit ->
+            pExtraction.equals(bvmgr.extract(operand, lowestBit + bitWidth - 1, lowestBit)))
+        .findFirst();
   }
 
   /**
