@@ -176,10 +176,19 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     boolean signBitSet = pValue.signum() >= 0 && pValue.testBit(pSize - 1);
     // If the first bit is signed and we are working with a signed bitvector, we need to interpret
     // the value as a negative value
-    if (signBitSet && (bvSigned || pSize >= intWidthInBits)) {
+    if (signBitSet && isReadAsSigned(pSize)) {
       return pValue.subtract(BigInteger.ONE.shiftLeft(pSize));
     }
     return pValue;
+  }
+
+  /**
+   * Returns whether the current context reads a bitvector of the given bit-width as a signed
+   * number. C promotes operands narrower than {@code int} to {@code int}, so their sign is only
+   * relevant if the enclosing operation reads it.
+   */
+  private boolean isReadAsSigned(int pBitWidth) {
+    return bvSigned || pBitWidth >= intWidthInBits;
   }
 
   /**
@@ -211,20 +220,18 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
   }
 
   /**
-   * Returns the unsigned C type with the same bit-width as the given operand, or {@code null} if
-   * there is no such type.
+   * Returns the unsigned C type with the given bit-width, or an empty {@link Optional} if there is
+   * no such type.
    */
-  private Optional<CSimpleType> unsignedTypeOf(Formula pOperand) {
-    FormulaType<?> type = fmgr.getFormulaType(pOperand);
-    if (type.isBitvectorType()) {
-      int size = ((FormulaType.BitvectorType) type).getSize();
-      for (CSimpleType unsignedType : UNSIGNED_TYPES) {
-        if (machineModel.getSizeofInBits(unsignedType) == size) {
-          return Optional.of(unsignedType);
-        }
-      }
-    }
-    return Optional.empty();
+  private Optional<CSimpleType> unsignedTypeOf(int pBitWidth) {
+    return UNSIGNED_TYPES.stream()
+        .filter(type -> machineModel.getSizeofInBits(type) == pBitWidth)
+        .findFirst();
+  }
+
+  private int bitWidthOf(Formula pBitvector) {
+    FormulaType<?> type = fmgr.getFormulaType(pBitvector);
+    return ((FormulaType.BitvectorType) type).getSize();
   }
 
   /**
@@ -292,7 +299,7 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     // operands as unsigned numbers need an explicit cast.
     String cast = "";
     if (UNSIGNED_OPS.contains(kind)) {
-      Optional<CSimpleType> unsignedType = unsignedTypeOf(pArgs.getFirst());
+      Optional<CSimpleType> unsignedType = unsignedTypeOf(bitWidthOf(pArgs.getFirst()));
       if (unsignedType.isEmpty()) {
         // there is no C type with the bit-width of the operands
         return false;
