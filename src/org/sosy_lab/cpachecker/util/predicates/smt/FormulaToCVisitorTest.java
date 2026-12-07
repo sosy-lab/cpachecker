@@ -30,6 +30,7 @@ import org.sosy_lab.cpachecker.util.predicates.pathformula.PathFormulaManager;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.PathFormulaManagerImpl;
 import org.sosy_lab.cpachecker.util.test.TestCfaUtils;
 import org.sosy_lab.java_smt.SolverContextFactory.Solvers;
+import org.sosy_lab.java_smt.api.BitvectorFormula;
 import org.sosy_lab.java_smt.api.BooleanFormula;
 
 /**
@@ -44,7 +45,8 @@ import org.sosy_lab.java_smt.api.BooleanFormula;
 public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
 
   /** The variables that the C expressions of the tests may use. */
-  private static final String DECLARATIONS = "int x; int y; unsigned int u; long long ll;";
+  private static final String DECLARATIONS =
+      "int x; int y; unsigned int u; long long ll; signed char c; unsigned char uc;";
 
   @Parameters(name = "{0} {1}")
   public static ImmutableList<Object[]> getAllSolversAndMachineModels() {
@@ -88,9 +90,20 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
    * Asserts that converting the formula of the given C expression back to C preserves its meaning.
    */
   private void assertRoundTrip(String pExpression) throws Exception {
-    BooleanFormula formula = toFormula(pExpression);
-    String roundTripped = toCExpression(formula);
-    assertThatFormula(toFormula(roundTripped)).isEquivalentTo(formula);
+    assertTranslationPreservesMeaning(toFormula(pExpression));
+  }
+
+  /**
+   * Asserts that the C expression of the given formula has the same meaning as the formula. The
+   * formula may use the variables of {@link #DECLARATIONS} with the prefix {@code main::}.
+   */
+  private void assertTranslationPreservesMeaning(BooleanFormula pFormula) throws Exception {
+    assertThatFormula(toFormula(toCExpression(pFormula))).isEquivalentTo(pFormula);
+  }
+
+  /** Returns the variable of {@link #DECLARATIONS} with the given name and bit-width. */
+  private BitvectorFormula variable(String pName, int pBitWidth) {
+    return mgrv.getBitvectorFormulaManager().makeVariable(pBitWidth, "main::" + pName);
   }
 
   /** Returns the formula of the given C expression, with the variables not instantiated. */
@@ -230,5 +243,27 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
     }
     FormulaToCVisitor visitor = new FormulaToCVisitor(mgrv, Function.identity(), machineModel);
     assertThat(mgrv.visit(formula, visitor)).isFalse();
+  }
+
+  /**
+   * C computes the bitwise negation of an {@code unsigned char} in {@code int}, so the result has
+   * to be converted back to {@code unsigned char}.
+   */
+  @Test
+  public void translateNegationOfNarrowBitvector() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(
+        bvmgrv.equal(bvmgrv.not(variable("uc", 8)), bvmgrv.makeBitvector(8, 0)));
+  }
+
+  /** A sum of {@code signed char} operands can leave the range of {@code signed char} in C. */
+  @Test
+  public void translateSumOfNarrowBitvectorsInSignedComparison() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    BitvectorFormula c = variable("c", 8);
+    assertTranslationPreservesMeaning(
+        bvmgrv.lessThan(bvmgrv.add(c, bvmgrv.makeBitvector(8, 1)), c, true));
   }
 }

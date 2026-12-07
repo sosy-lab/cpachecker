@@ -44,7 +44,16 @@ import org.sosy_lab.java_smt.api.visitors.FormulaVisitor;
  */
 public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
 
-  /** The unsigned C types that we can use for casting a bitvector, cf. {@link #unsignedTypeOf}. */
+  /** The signed C types that we can use for casting a bitvector, cf. {@link #integerTypeOf}. */
+  private static final ImmutableList<CSimpleType> SIGNED_TYPES =
+      ImmutableList.of(
+          CNumericTypes.SIGNED_CHAR,
+          CNumericTypes.SHORT_INT,
+          CNumericTypes.INT,
+          CNumericTypes.LONG_INT,
+          CNumericTypes.LONG_LONG_INT);
+
+  /** The unsigned C types that we can use for casting a bitvector, cf. {@link #integerTypeOf}. */
   private static final ImmutableList<CSimpleType> UNSIGNED_TYPES =
       ImmutableList.of(
           CNumericTypes.UNSIGNED_CHAR,
@@ -102,6 +111,17 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
           FunctionDeclarationKind.BV_ULT,
           FunctionDeclarationKind.BV_ULE,
           FunctionDeclarationKind.BV_LSHR);
+
+  /**
+   * Operations whose result stays within the range of their bit-width if C computes them in a wider
+   * type, cf. {@link #convertToBitWidth}.
+   */
+  private static final ImmutableSet<FunctionDeclarationKind> BIT_WIDTH_PRESERVING_OPS =
+      Sets.immutableEnumSet(
+          FunctionDeclarationKind.BV_AND,
+          FunctionDeclarationKind.BV_OR,
+          FunctionDeclarationKind.BV_XOR,
+          FunctionDeclarationKind.ITE);
 
   private static final ImmutableSet<FunctionDeclarationKind> N_ARY_OPS =
       Sets.immutableEnumSet(
@@ -226,13 +246,37 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
   }
 
   /**
-   * Returns the unsigned C type with the given bit-width, or an empty {@link Optional} if there is
-   * no such type.
+   * Returns the C type with the given bit-width and signedness, or an empty {@link Optional} if
+   * there is no such type.
    */
-  private Optional<CSimpleType> unsignedTypeOf(int pBitWidth) {
-    return UNSIGNED_TYPES.stream()
-        .filter(type -> machineModel.getSizeofInBits(type) == pBitWidth)
-        .findFirst();
+  private Optional<CSimpleType> integerTypeOf(int pBitWidth, boolean pSigned) {
+    return (pSigned ? SIGNED_TYPES : UNSIGNED_TYPES)
+        .stream().filter(type -> machineModel.getSizeofInBits(type) == pBitWidth).findFirst();
+  }
+
+  /**
+   * Converts the expression from the given position of the builder on to the value of its lowest
+   * bits, read as signed or unsigned number. C computes operations on operands narrower than {@code
+   * int} in {@code int}, so their result can leave the range of the bit-width.
+   *
+   * <p>For example, {@code (bvnot c)} becomes {@code ( unsigned char ) ( ~ c )}, or {@code ( signed
+   * char ) ( ~ c )} below {@code bvslt}. Without a C type of the bit-width, only the unsigned value
+   * is possible: the C expression {@code E} of a 4-bit bitvector becomes {@code ( E & 15 )}.
+   *
+   * @return whether C can express the conversion
+   */
+  private boolean convertToBitWidth(int pStart, int pBitWidth, boolean pSigned) {
+    Optional<CSimpleType> type = integerTypeOf(pBitWidth, pSigned);
+    if (type.isPresent()) {
+      builder.insert(pStart, "( " + type.orElseThrow() + " ) ");
+      return true;
+    }
+    if (pSigned || pBitWidth >= intWidthInBits) {
+      // without a C type, a mask can only compute the unsigned value of a narrow bitvector
+      return false;
+    }
+    builder.insert(pStart, "( ").append(" & ").append((1L << pBitWidth) - 1).append(" )");
+    return true;
   }
 
   private int bitWidthOf(Formula pBitvector) {
@@ -243,13 +287,16 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
   /**
    * Appends the C operation of the function application. The operands of a signed operation keep
    * their C type, because most variables of C programs are signed. Operations that read their
-   * operands as unsigned numbers cast them to the unsigned type of their bit-width:
+   * operands as unsigned numbers cast them to the unsigned type of their bit-width. The result of
+   * an operation on bitvectors narrower than {@code int} is converted to its bit-width, cf. {@link
+   * #convertToBitWidth}:
    *
    * <ul>
    *   <li>{@code (bvadd x y)} becomes {@code ( x + y )}
    *   <li>{@code (bvneg x)} becomes {@code ( - x )}
    *   <li>{@code (bvslt x y)} becomes {@code ( x < y )}
    *   <li>{@code (bvult x y)} becomes {@code ( ( unsigned int ) x < ( unsigned int ) y )}
+   *   <li>{@code (bvnot c)} becomes {@code ( unsigned char ) ( ~ c )}
    *   <li>{@code (ite b x y)} becomes {@code ( b ? x : y )}
    *   <li>{@code (and b (not (= x y)))} becomes {@code ( b && ( ! ( x == y ) ) )}
    * </ul>
@@ -308,7 +355,7 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     // operands as unsigned numbers need an explicit cast.
     String cast = "";
     if (UNSIGNED_OPS.contains(kind)) {
-      Optional<CSimpleType> unsignedType = unsignedTypeOf(bitWidthOf(pArgs.getFirst()));
+      Optional<CSimpleType> unsignedType = integerTypeOf(bitWidthOf(pArgs.getFirst()), false);
       if (unsignedType.isEmpty()) {
         // there is no C type with the bit-width of the operands
         return false;
@@ -316,6 +363,7 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
       cast = "( " + unsignedType.orElseThrow() + " ) ";
     }
 
+    int start = builder.length();
     builder.append("( ");
     if (pArgs.size() == 3 && pFunctionDeclaration.getKind() == FunctionDeclarationKind.ITE) {
       if (!fmgr.visit(pArgs.getFirst(), this)) {
@@ -364,6 +412,12 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     // of the translation
     bvSigned = signedCarryThrough;
 
+    if (fmgr.getFormulaType(pF).isBitvectorType() && !BIT_WIDTH_PRESERVING_OPS.contains(kind)) {
+      int bitWidth = bitWidthOf(pF);
+      if (bitWidth < intWidthInBits) {
+        return convertToBitWidth(start, bitWidth, isReadAsSigned(bitWidth));
+      }
+    }
     return true;
   }
 
