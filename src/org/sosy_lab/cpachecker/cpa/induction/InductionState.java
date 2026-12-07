@@ -25,6 +25,7 @@ import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.interfaces.Graphable;
 import org.sosy_lab.cpachecker.core.interfaces.LoopIterationReportingState;
+import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
 import org.sosy_lab.cpachecker.core.interfaces.Targetable;
 import org.sosy_lab.cpachecker.core.interfaces.TopAbstractingState;
 import org.sosy_lab.cpachecker.cpa.induction.InductionPrecision.LoopPrecision;
@@ -408,7 +409,9 @@ public final class InductionState
           case ABSTRACTION, INDUCTION_START -> topAbstraction.abstractsToTop(pCpa, inInductionStep);
           case CONCRETE, CUT_OFF -> false;
         };
-    return abstracts ? Optional.of(topAbstraction.topState(pCpa, pLocation)) : Optional.empty();
+    return abstracts
+        ? Optional.of(pCpa.getInitialState(pLocation, StateSpacePartition.getDefaultPartition()))
+        : Optional.empty();
   }
 
   @Override

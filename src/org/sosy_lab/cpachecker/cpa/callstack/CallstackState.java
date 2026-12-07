@@ -16,6 +16,7 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
@@ -31,12 +32,11 @@ import org.sosy_lab.cpachecker.util.globalinfo.SerializationInfoStorage;
  * Abstract state that stores callstack information by maintaning a single-linked list of states
  * that represents the current callstack.
  *
- * <p>Note that whenever a new state is created, this represents a new, unique, entry of a function.
- * Two separate entries of the same function are not considered equal, even if the function names
- * and call nodes of the two callstacks match. Cf. {@link
- * CallstackTest#testCallstackPreventsUndesiredCoverage()} for an example. (Because of this, this
- * class must inherit the identity-based {@link #equals(Object)} and {@link #hashCode()} from
- * Object.)
+ * <p>Note that whenever a new state with a caller is created, this represents a new, unique, entry
+ * of a function. Two separate entries of the same function are not considered equal, even if the
+ * function names and call nodes of the two callstacks match. Cf. {@link
+ * CallstackTest#testCallstackPreventsUndesiredCoverage()} for an example. States without a caller
+ * represent no entry, so they are equal if their functions and nodes are equal.
  */
 public class CallstackState
     implements AbstractState, Partitionable, AbstractQueryableState, Serializable {
@@ -103,6 +103,25 @@ public class CallstackState
       state = state.getPreviousState();
     }
     return stack.reversed();
+  }
+
+  @Override
+  @SuppressWarnings("EqualsGetClass") // DssCallstackState has its own equality
+  public boolean equals(@Nullable Object pOther) {
+    return this == pOther
+        || (pOther instanceof CallstackState other
+            && other.getClass() == getClass()
+            && previousState == null
+            && other.previousState == null
+            && currentFunction.equals(other.currentFunction)
+            && callerNode.equals(other.callerNode));
+  }
+
+  @Override
+  public int hashCode() {
+    return previousState == null
+        ? Objects.hash(currentFunction, callerNode)
+        : System.identityHashCode(this);
   }
 
   @Override
