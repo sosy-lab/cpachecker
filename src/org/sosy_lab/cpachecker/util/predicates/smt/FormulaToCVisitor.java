@@ -146,7 +146,14 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
 
   /**
    * Appends the name of the variable without its function prefix, converted by the variable name
-   * converter: {@code |main::x|} becomes {@code x}.
+   * converter. The C type of a variable narrower than {@code int} can be signed or unsigned, so it
+   * is converted to the value that the context reads, cf. {@link #convertIfNarrowBitvector}:
+   *
+   * <ul>
+   *   <li>{@code |main::x|} becomes {@code x}
+   *   <li>{@code |main::c|} becomes {@code ( unsigned char ) c}, or {@code ( signed char ) c} below
+   *       {@code bvslt}
+   * </ul>
    */
   @Override
   public Boolean visitFreeVariable(Formula pF, String pName) {
@@ -155,8 +162,10 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     if (index != -1) {
       pName = pName.substring(index + 1);
     }
+    int start = builder.length();
     builder.append(variableNameConverter.apply(pName));
-    return true;
+    // we do not know whether the C type of a narrow variable is signed
+    return convertIfNarrowBitvector(pF, start);
   }
 
   /**
@@ -259,9 +268,10 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
    * bits, read as signed or unsigned number. C computes operations on operands narrower than {@code
    * int} in {@code int}, so their result can leave the range of the bit-width.
    *
-   * <p>For example, {@code (bvnot c)} becomes {@code ( unsigned char ) ( ~ c )}, or {@code ( signed
-   * char ) ( ~ c )} below {@code bvslt}. Without a C type of the bit-width, only the unsigned value
-   * is possible: the C expression {@code E} of a 4-bit bitvector becomes {@code ( E & 15 )}.
+   * <p>For example, {@code (bvnot c)} becomes {@code ( unsigned char ) ( ~ ( unsigned char ) c )},
+   * or {@code ( signed char ) ( ~ ( signed char ) c )} below {@code bvslt}. Without a C type of the
+   * bit-width, only the unsigned value is possible: the C expression {@code E} of a 4-bit bitvector
+   * becomes {@code ( E & 15 )}.
    *
    * @return whether C can express the conversion
    */
@@ -279,6 +289,23 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     return true;
   }
 
+  /**
+   * Converts the expression of the given formula from the given position of the builder on to the
+   * value that the context reads, if the formula is a bitvector narrower than {@code int}: {@code
+   * c} becomes {@code ( unsigned char ) c}, or {@code ( signed char ) c} below {@code bvslt}, and
+   * {@code x} stays {@code x}.
+   *
+   * @return whether C can express the conversion
+   */
+  private boolean convertIfNarrowBitvector(Formula pFormula, int pStart) {
+    if (!fmgr.getFormulaType(pFormula).isBitvectorType()) {
+      return true;
+    }
+    int bitWidth = bitWidthOf(pFormula);
+    return bitWidth >= intWidthInBits
+        || convertToBitWidth(pStart, bitWidth, isReadAsSigned(bitWidth));
+  }
+
   private int bitWidthOf(Formula pBitvector) {
     FormulaType<?> type = fmgr.getFormulaType(pBitvector);
     return ((FormulaType.BitvectorType) type).getSize();
@@ -289,14 +316,14 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
    * their C type, because most variables of C programs are signed. Operations that read their
    * operands as unsigned numbers cast them to the unsigned type of their bit-width. The result of
    * an operation on bitvectors narrower than {@code int} is converted to its bit-width, cf. {@link
-   * #convertToBitWidth}:
+   * #convertIfNarrowBitvector}:
    *
    * <ul>
    *   <li>{@code (bvadd x y)} becomes {@code ( x + y )}
    *   <li>{@code (bvneg x)} becomes {@code ( - x )}
    *   <li>{@code (bvslt x y)} becomes {@code ( x < y )}
    *   <li>{@code (bvult x y)} becomes {@code ( ( unsigned int ) x < ( unsigned int ) y )}
-   *   <li>{@code (bvnot c)} becomes {@code ( unsigned char ) ( ~ c )}
+   *   <li>{@code (bvnot c)} becomes {@code ( unsigned char ) ( ~ ( unsigned char ) c )}
    *   <li>{@code (ite b x y)} becomes {@code ( b ? x : y )}
    *   <li>{@code (and b (not (= x y)))} becomes {@code ( b && ( ! ( x == y ) ) )}
    * </ul>
@@ -412,13 +439,7 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     // of the translation
     bvSigned = signedCarryThrough;
 
-    if (fmgr.getFormulaType(pF).isBitvectorType() && !BIT_WIDTH_PRESERVING_OPS.contains(kind)) {
-      int bitWidth = bitWidthOf(pF);
-      if (bitWidth < intWidthInBits) {
-        return convertToBitWidth(start, bitWidth, isReadAsSigned(bitWidth));
-      }
-    }
-    return true;
+    return BIT_WIDTH_PRESERVING_OPS.contains(kind) || convertIfNarrowBitvector(pF, start);
   }
 
   @Override

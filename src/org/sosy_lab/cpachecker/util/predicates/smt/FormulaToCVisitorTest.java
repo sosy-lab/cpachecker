@@ -257,6 +257,26 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
         bvmgrv.equal(bvmgrv.not(variable("uc", 8)), bvmgrv.makeBitvector(8, 0)));
   }
 
+  /**
+   * An equality reads a bitvector narrower than {@code int} as unsigned number, so it has to read a
+   * {@code signed char} variable as {@code unsigned char}. MathSAT creates such equalities from the
+   * C expression {@code c == -1}.
+   */
+  @Test
+  public void translateNarrowVariableInEquality() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(bvmgrv.equal(variable("c", 8), bvmgrv.makeBitvector(8, 255)));
+  }
+
+  /** A signed comparison has to read an {@code unsigned char} variable as {@code signed char}. */
+  @Test
+  public void translateNarrowVariablesInSignedComparison() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(bvmgrv.lessThan(variable("uc", 8), variable("c", 8), true));
+  }
+
   /** A sum of {@code signed char} operands can leave the range of {@code signed char} in C. */
   @Test
   public void translateSumOfNarrowBitvectorsInSignedComparison() throws Exception {
