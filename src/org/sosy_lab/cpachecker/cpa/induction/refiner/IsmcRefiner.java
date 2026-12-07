@@ -78,7 +78,9 @@ import org.sosy_lab.java_smt.api.SolverException;
  * F<sub>m</sub> found so far as predicates, so that the exploration and not the refiner cuts the
  * paths that the frames show infeasible. Predicate abstraction over-approximates with any
  * predicates, so this is sound. The refiner checks the targets and interpolates with the block
- * formulas only, so its counterexamples stay concrete.
+ * formulas only, so its counterexamples stay concrete. If the frames cut all targets of the search,
+ * the frames get no new interpolants, so the frame phase follows as if the fixpoint check
+ * succeeded.
  *
  * <p><b>Fixpoint check.</b> As in native ISMC, the frames of a loop head close if
  *
@@ -201,8 +203,11 @@ public final class IsmcRefiner extends UnrollingRefiner {
     List<ARGState> searchStates =
         from(searchTargets).append(pCutOffs).filter(state -> !state.isDestroyed()).toList();
     // Only a search changes the frames, so only a search can go on with the frame phase. It does
-    // if the fixpoint check of native ISMC succeeds.
-    boolean framePhase = !searchStates.isEmpty() && framesClose();
+    // if the fixpoint check of native ISMC succeeds, or if the frames cut all targets of the
+    // search.
+    boolean framePhase =
+        !searchStates.isEmpty()
+            && ((searchTargets.isEmpty() && !frames.isEmpty()) || framesClose());
     if (framePhase) {
       framePhases.inc();
       for (ARGState root : rootsOf(searchStates)) {
