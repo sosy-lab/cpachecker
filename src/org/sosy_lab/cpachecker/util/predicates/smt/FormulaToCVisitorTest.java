@@ -380,6 +380,25 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
             bvmgrv.makeBitvector(32, 1)));
   }
 
+  @Test
+  public void translateConcatenation() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(
+        bvmgrv.equal(bvmgrv.concat(variable("x", 32), variable("y", 32)), variable("ll", 64)));
+  }
+
+  @Test
+  public void translateNarrowConcatenationInSignedComparison() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    BitvectorFormula concatenation =
+        bvmgrv.concat(
+            bvmgrv.extract(variable("x", 32), 3, 0), bvmgrv.extract(variable("y", 32), 3, 0));
+    assertTranslationPreservesMeaning(
+        bvmgrv.lessThan(concatenation, bvmgrv.makeBitvector(8, 0x10), true));
+  }
+
   /** A sum of {@code signed char} operands can leave the range of {@code signed char} in C. */
   @Test
   public void translateSumOfNarrowBitvectorsInSignedComparison() throws Exception {

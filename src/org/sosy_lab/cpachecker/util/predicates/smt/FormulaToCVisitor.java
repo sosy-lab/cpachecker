@@ -331,6 +331,8 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
    *       #appendExtension}
    *   <li>{@code ((_ extract 15 8) x)} becomes {@code ( unsigned char ) ( x >> 8 )}, cf. {@link
    *       #appendExtraction}
+   *   <li>{@code (concat x y)} becomes {@code ( long long int ) ( ( ( unsigned long long int ) (
+   *       unsigned int ) x << 32 ) | ( unsigned int ) y )}, cf. {@link #appendConcatenation}
    *   <li>{@code (ite b x y)} becomes {@code ( b ? x : y )}
    *   <li>{@code (and b (not (= x y)))} becomes {@code ( b && ( ! ( x == y ) ) )}
    * </ul>
@@ -385,6 +387,9 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
       }
       case BV_EXTRACT -> {
         return appendExtraction(pF, pArgs.getFirst());
+      }
+      case BV_CONCAT -> {
+        return appendConcatenation(pF, pArgs);
       }
       default -> {
         return false;
@@ -541,6 +546,47 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
         .filter(lowestBit ->
             pExtraction.equals(bvmgr.extract(operand, lowestBit + bitWidth - 1, lowestBit)))
         .findFirst();
+  }
+
+  /**
+   * Appends the concatenation of the given operands, the first one being the most significant: the
+   * unsigned value of each operand, shifted left by the bit-width of the operands after it:
+   *
+   * <ul>
+   *   <li>{@code (concat x y)} becomes {@code ( long long int ) ( ( ( unsigned long long int ) (
+   *       unsigned int ) x << 32 ) | ( unsigned int ) y )}
+   *   <li>{@code (concat ((_ extract 3 0) x) ((_ extract 3 0) y))} becomes {@code ( ( ( x & 15 ) <<
+   *       4 ) | ( y & 15 ) )}, or {@code ( signed char ) ( ( ( x & 15 ) << 4 ) | ( y & 15 ) )}
+   *       below {@code bvslt}
+   * </ul>
+   */
+  private boolean appendConcatenation(Formula pConcatenation, List<Formula> pOperands) {
+    int bitWidth = bitWidthOf(pConcatenation);
+    String cast = "";
+    if (bitWidth >= intWidthInBits) {
+      // the shifts must not overflow
+      Optional<CSimpleType> unsignedType = integerTypeOf(bitWidth, false);
+      if (unsignedType.isEmpty()) {
+        return false;
+      }
+      cast = "( " + unsignedType.orElseThrow() + " ) ";
+    }
+
+    int start = builder.length();
+    int shift = bitWidth;
+    for (Formula operand : pOperands) {
+      builder.append(shift == bitWidth ? "( " : " | ");
+      shift -= bitWidthOf(operand);
+      int operandStart = builder.length();
+      if (!appendValueOf(operand, false)) {
+        return false;
+      }
+      if (shift > 0) {
+        builder.insert(operandStart, "( " + cast).append(" << ").append(shift).append(" )");
+      }
+    }
+    builder.append(" )");
+    return !isReadAsSigned(bitWidth) || convertToBitWidth(start, bitWidth, true);
   }
 
   /**
