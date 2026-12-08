@@ -1,0 +1,35 @@
+# This file is part of CPAchecker,
+# a tool for configurable software verification:
+# https://cpachecker.sosy-lab.org
+#
+# SPDX-FileCopyrightText: 2026 Dirk Beyer <https://www.sosy-lab.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# As Theta does, the function scope names the local variable r
+- entry_type: "precision_set"
+  metadata:
+    format_version: "2.2"
+    uuid: "5d2c6a8e-0b7f-4e1a-9c3d-2f8b1e6a4c70"
+    creation_time: "2026-01-01T00:00:00Z"
+    producer:
+      name: "Theta-svcomp"
+      version: "8.12.1"
+    task:
+      input_files:
+      - "test/programs/precision-exchange/scopes.c"
+      input_file_hashes: {}
+      specification: "G ! call(reach_error())"
+      data_model: "LP64"
+      language: "C"
+  content:
+  - precision:
+      format: "c_expression"
+      scope:
+        type: "function"
+        function_name: "choose"
+      type: "predicates"
+      values:
+      - "(r == 0)"
+      - "((2 * r) <= 2)"
+      - "(b == 1)"

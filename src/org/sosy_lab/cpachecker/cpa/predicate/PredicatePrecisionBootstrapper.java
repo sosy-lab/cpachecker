@@ -59,6 +59,7 @@ import org.sosy_lab.cpachecker.cpa.predicate.persistence.PredicateMapParser;
 import org.sosy_lab.cpachecker.cpa.predicate.persistence.PredicatePersistenceUtils.PredicateParsingFailedException;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
 import org.sosy_lab.cpachecker.exceptions.CPATransferException;
+import org.sosy_lab.cpachecker.util.CFAUtils;
 import org.sosy_lab.cpachecker.util.WitnessInvariantsExtractor;
 import org.sosy_lab.cpachecker.util.WitnessInvariantsExtractor.InvalidWitnessException;
 import org.sosy_lab.cpachecker.util.ast.AstCfaRelation;
@@ -288,10 +289,13 @@ public final class PredicatePrecisionBootstrapper {
     return switch (pEntry.format()) {
       case C -> {
         try {
-          yield Optional.of(
-              toFormula(
-                  pTransformer.createExpressionTreeFromStringInScope(
-                      pFunction, pPredicate, pScope.get())));
+          ExpressionTree<AExpression> predicate =
+              pTransformer.createExpressionTreeFromStringInScope(
+                  pFunction, pPredicate, pScope.get());
+          if (namesUndeclaredVariable(predicate)) {
+            yield Optional.empty();
+          }
+          yield Optional.of(toFormula(predicate));
         } catch (CPATransferException e) {
           logger.logDebugException(e);
           yield Optional.empty();
@@ -309,6 +313,18 @@ public final class PredicatePrecisionBootstrapper {
                   Joiner.on(System.lineSeparator())
                       .join(ImmutableList.of(pCommonDefinitions, pPredicate))));
     };
+  }
+
+  /** Whether a name in the expression denotes no variable of its scope. */
+  private static boolean namesUndeclaredVariable(ExpressionTree<AExpression> pExpression) {
+    for (ExpressionTree<AExpression> node : ExpressionTrees.traverseRecursively(pExpression)) {
+      if (node instanceof LeafExpression<AExpression> leaf
+          && CFAUtils.getIdExpressionsOfExpression(leaf.getExpression())
+              .anyMatch(name -> name.getDeclaration() == null)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

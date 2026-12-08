@@ -91,6 +91,14 @@ public class PrecisionExchangeIntegrationTest {
         .isEqualTo(Result.TRUE);
   }
 
+  @Test(timeout = 5000)
+  public void predicateOverVariableUnknownInItsScopeIsIgnored() throws Exception {
+    assertThat(
+            analyzeWithPredicatesOf(
+                WITNESSES.resolve("scopes-local-variable-in-function-scope.yml")))
+        .isEqualTo(Result.TRUE);
+  }
+
   private Result analyzeWithPredicatesOf(Path pWitness) throws Exception {
     return runAnalysis(
             ImmutableList.of(
