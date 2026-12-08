@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.sosy_lab.cpachecker.cfa.CFA;
+import org.sosy_lab.cpachecker.cfa.ast.AParameterDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.AVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.AbstractSimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.model.ADeclarationEdge;
@@ -122,15 +123,18 @@ public final class PrecisionScopeVariables {
   }
 
   /**
-   * The variables the scope of the given function names: its parameters and local variables, if no
-   * other one of them has the same name, and the global variables none of them hides.
+   * The variables the scope of the given function names, which are in scope at all its locations:
+   * its parameters and the global variables, if no local variable of the function hides them.
    */
   public ImmutableMap<String, AbstractSimpleDeclaration> variablesIn(String pFunction) {
     Set<AbstractSimpleDeclaration> declared = declaredVariablesPerFunction.get().get(pFunction);
     ImmutableSet<String> declaredNames =
         transformedImmutableSetCopy(declared, AbstractSimpleDeclaration::getOrigName);
     return ImmutableMap.<String, AbstractSimpleDeclaration>builder()
-        .putAll(byUniqueName(FluentIterable.from(declared)))
+        .putAll(
+            Maps.filterValues(
+                byUniqueName(FluentIterable.from(declared)),
+                AParameterDeclaration.class::isInstance))
         .putAll(Maps.filterKeys(globalVariables(), name -> !declaredNames.contains(name)))
         .buildOrThrow();
   }

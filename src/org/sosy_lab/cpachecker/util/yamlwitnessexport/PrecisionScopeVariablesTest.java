@@ -50,16 +50,21 @@ public class PrecisionScopeVariablesTest {
   }
 
   @Test
-  public void staticLocalVariableIsVariableOfItsFunction() {
+  public void staticLocalVariableIsNoVariableOfFunction() {
     assertThat(qualifiedNames(variables.variablesIn("counter")))
-        .containsExactly("calls", "static__counter__calls", "g", "g", "shadowed", "shadowed");
+        .containsExactly("g", "g", "shadowed", "shadowed");
   }
 
   @Test
-  public void nameOfSeveralVariablesOfFunctionDenotesNone() {
-    // main declares three variables i, and its variable shadowed hides the global one
-    assertThat(qualifiedNames(variables.variablesIn("main")))
-        .containsExactly("shadowed", "main::shadowed__1", "p", "main::p", "g", "g");
+  public void localVariableIsNoVariableOfFunction() {
+    // The local variable shadowed hides the global one
+    assertThat(qualifiedNames(variables.variablesIn("main"))).containsExactly("g", "g");
+  }
+
+  @Test
+  public void parameterHiddenInBlockIsNoVariableOfFunction() {
+    assertThat(qualifiedNames(variables.variablesIn("hideParameter")))
+        .containsExactly("g", "g", "shadowed", "shadowed");
   }
 
   @Test

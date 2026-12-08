@@ -97,7 +97,8 @@ class LocalizedRefinablePrecision extends RefinablePrecision {
       String functionName = currentLocation.getFunctionName();
       Optional<PrecisionScope> localScope =
           PrecisionScope.localPrecisionScopeFor(currentLocation, pCfa, loopHeads);
-      // Nodes without a scope of their own are overapproximated by the scope of their function
+      // Nodes without a scope of their own are overapproximated by the scope of their function,
+      // which cannot name a local variable
       PrecisionScope precisionScope =
           localScope.orElseGet(() -> new FunctionPrecisionScope(functionName));
       Map<String, AbstractSimpleDeclaration> namedVariables =

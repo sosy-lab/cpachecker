@@ -361,7 +361,8 @@ public final class PredicateMapWriter {
               PrecisionScope.localPrecisionScopeFor(cfaNode, cfa.orElseThrow(), loopHeads);
 
           // Nodes without a scope of their own, for example the entry node of a function, are
-          // exported as function-scoped predicates. This is sound, but less precise.
+          // exported as function-scoped predicates. This is sound, but less precise. In C, the
+          // function scope cannot name a local variable.
           addPredicates(
               predicatesPerScope,
               precisionScope.orElseGet(() -> new FunctionPrecisionScope(functionName)),

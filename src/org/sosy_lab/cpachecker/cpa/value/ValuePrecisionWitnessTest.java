@@ -11,6 +11,7 @@ package org.sosy_lab.cpachecker.cpa.value;
 import static com.google.common.truth.Truth.assertThat;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Multimap;
@@ -57,6 +58,7 @@ public class ValuePrecisionWitnessTest {
   private static final MemoryLocation V = MemoryLocation.forLocalVariable("square", "v");
   private static final MemoryLocation LOOP_I = MemoryLocation.forLocalVariable("main", "i__1");
   private static final MemoryLocation B = MemoryLocation.forLocalVariable("choose", "b");
+  private static final MemoryLocation R = MemoryLocation.forLocalVariable("choose", "r");
 
   private static CFA cfa;
   private static CFANode inBlock;
@@ -142,7 +144,7 @@ public class ValuePrecisionWitnessTest {
   }
 
   @Test
-  public void functionScopeNamesOnlyVariablesOfTheInputProgram() throws Exception {
+  public void functionScopeNamesOnlyParametersAndGlobalVariables() throws Exception {
     VariableTrackingPrecision precision =
         precision(
             "SCOPE",
@@ -152,14 +154,30 @@ public class ValuePrecisionWitnessTest {
 
     List<PrecisionExchangeEntry> entries = precision.asWitnessEntries(cfa);
 
-    // The global scope cannot name a static local variable
+    // A local variable is not in scope before its declaration, and the global scope cannot name a
+    // static local variable
     assertThat(valuesPerScope(entries))
         .isEqualTo(
             ImmutableSetMultimap.builder()
                 .putAll("global", "&g")
-                .putAll("function main", "&shadowed", "&p.y")
+                .putAll("location 28:3", "&shadowed")
+                .putAll("location 29:3", "&p.y")
                 .putAll("function square", "&v")
                 .build());
+  }
+
+  @Test
+  public void functionScopeOfLocalVariableIsIgnored() throws Exception {
+    VariableTrackingPrecision precision = precision("SCOPE", ImmutableSetMultimap.of());
+    List<PrecisionExchangeEntry> entries =
+        ImmutableList.of(
+            new PrecisionExchangeEntry(
+                YAMLWitnessExpressionType.C,
+                new FunctionPrecisionScope("choose"),
+                PrecisionType.MEMORY_LOCATIONS,
+                ImmutableList.of("&b", "&r")));
+
+    assertThat(readBack(entries, precision).values()).containsExactly(B);
   }
 
   @Test
@@ -179,7 +197,7 @@ public class ValuePrecisionWitnessTest {
   }
 
   @Test
-  public void functionScopeIsReadBackForPrecisionOfScopes() throws Exception {
+  public void precisionOfScopesIsReadBack() throws Exception {
     VariableTrackingPrecision precision =
         precision(
             "SCOPE",
@@ -187,7 +205,8 @@ public class ValuePrecisionWitnessTest {
                 .putAll(inBlock, LOCAL_SHADOWED, P_Y, G, V)
                 .build());
 
-    assertThat(readBack(precision.asWitnessEntries(cfa), precision).values())
+    // The location of p.y is a for statement, which also starts at its loop head
+    assertThat(ImmutableSet.copyOf(readBack(precision.asWitnessEntries(cfa), precision).values()))
         .containsExactly(G, LOCAL_SHADOWED, P_Y, V);
   }
 
@@ -206,10 +225,13 @@ public class ValuePrecisionWitnessTest {
   @Test
   public void nodeInsideStatementIsInScopeOfItsFunction() throws Exception {
     VariableTrackingPrecision precision =
-        precision("LOCATION", ImmutableSetMultimap.of(callInConditionalExpression, B));
+        precision(
+            "LOCATION",
+            ImmutableSetMultimap.of(
+                callInConditionalExpression, B, callInConditionalExpression, R));
 
     // The node is only reached in one branch of the conditional expression, so it is not the
-    // location of the statement
+    // location of the statement, and the scope of the function cannot name the local variable r
     assertThat(valuesPerScope(precision.asWitnessEntries(cfa)))
         .isEqualTo(ImmutableSetMultimap.of("function choose", "&b"));
   }

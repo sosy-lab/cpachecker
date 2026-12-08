@@ -47,3 +47,11 @@ void leaveBlock(void) {
   }
   g = 0;
 }
+
+int hideParameter(int n) {
+  {
+    int n = 1;
+    g = n;
+  }
+  return n;
+}

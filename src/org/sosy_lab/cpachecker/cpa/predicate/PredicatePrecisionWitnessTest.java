@@ -185,12 +185,13 @@ public class PredicatePrecisionWitnessTest extends SolverViewBasedTest0 {
   }
 
   @Test
-  public void functionAndGlobalScopesNameOnlyVariablesOfTheInputProgram() throws Exception {
+  public void functionScopeNamesOnlyParametersAndGlobalVariables() throws Exception {
     Path witness =
         export(
             ImmutableSetMultimap.of(),
             ImmutableSetMultimap.<String, AbstractionPredicate>builder()
                 .putAll("main", equals("main::i", 0), equals("main::shadowed__1", 1))
+                .putAll("choose", equals("choose::b", 1), equals("choose::r", 0))
                 .putAll(
                     "counter",
                     equals("static__counter__calls", 1),
@@ -198,19 +199,33 @@ public class PredicatePrecisionWitnessTest extends SolverViewBasedTest0 {
                 .build(),
             ImmutableSet.of(equals("g", 3), equals("static__counter__calls", 1)));
 
-    // main has three variables i, and the global scope cannot name a static local variable
+    // A local variable is not in scope before its declaration, and the global scope cannot name a
+    // static local variable
     assertThat(valuesPerScope(witness))
         .isEqualTo(
             ImmutableSetMultimap.of(
                 "global", "( g == 3 )",
-                "function main", "( shadowed == 1 )",
-                "function counter", "( calls == 1 )"));
+                "function choose", "( b == 1 )"));
     PredicatePrecision precision = readBack(witness);
     assertThat(variablesOf(precision.getGlobalPredicates())).containsExactly("g");
     // A precision has its global predicates also in every function
-    assertThat(variablesOf(precision.getFunctionPredicates().get("main")))
-        .containsExactly("main::shadowed__1", "g");
-    assertThat(variablesOf(precision.getFunctionPredicates().get("counter")))
-        .containsExactly("static__counter__calls", "g");
+    assertThat(variablesOf(precision.getFunctionPredicates().get("choose")))
+        .containsExactly("choose::b", "g");
+  }
+
+  @Test
+  public void nodeWithoutLocationScopeKeepsWhatItsFunctionScopeNames() throws Exception {
+    Path witness =
+        export(
+            ImmutableSetMultimap.of(
+                cfa.getFunctionHead("choose"),
+                equals("choose::b", 1),
+                cfa.getFunctionHead("choose"),
+                equals("choose::r", 0)),
+            ImmutableSetMultimap.of(),
+            ImmutableSet.of());
+
+    assertThat(valuesPerScope(witness))
+        .isEqualTo(ImmutableSetMultimap.of("function choose", "( b == 1 )"));
   }
 }
