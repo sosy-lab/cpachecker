@@ -52,6 +52,11 @@ public class PrecisionExchangeIntegrationTest {
   private static final Path VALUE_PROGRAM =
       Path.of("test/programs/precision-exchange/value_tracked.c");
 
+  // Program with variables in many scopes, for precisions that other tools wrote
+  private static final Path SCOPES_PROGRAM = Path.of("test/programs/precision-exchange/scopes.c");
+
+  private static final Path WITNESSES = Path.of("test/programs/precision-exchange/witnesses");
+
   @SuppressWarnings("checkstyle:IllegalInstantiation") // ok for statistics
   private final PrintStream statisticsStream =
       new PrintStream(ByteStreams.nullOutputStream(), true, Charset.defaultCharset());
@@ -78,6 +83,28 @@ public class PrecisionExchangeIntegrationTest {
         /* pExportedPrecisionFile= */ "valuePrecision.yml",
         /* pPrecisionType= */ "memory_locations",
         /* pImportOption= */ "cpa.value.initialPrecisionFile");
+  }
+
+  @Test(timeout = 5000)
+  public void precisionSetWithoutDeclarationsIsImported() throws Exception {
+    assertThat(analyzeWithPredicatesOf(WITNESSES.resolve("scopes-without-declarations.yml")))
+        .isEqualTo(Result.TRUE);
+  }
+
+  private Result analyzeWithPredicatesOf(Path pWitness) throws Exception {
+    return runAnalysis(
+            ImmutableList.of(
+                "--config",
+                "config/predicateAnalysis.properties",
+                "--spec",
+                SPECIFICATION.toString(),
+                "--no-output-files",
+                "--option",
+                "cpa.predicate.abstraction.initialPredicates=" + pWitness,
+                SCOPES_PROGRAM.toString()),
+            SCOPES_PROGRAM)
+        .cpaCheckerResult()
+        .getResult();
   }
 
   /**

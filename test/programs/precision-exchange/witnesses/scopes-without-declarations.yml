@@ -1,0 +1,32 @@
+# This file is part of CPAchecker,
+# a tool for configurable software verification:
+# https://cpachecker.sosy-lab.org
+#
+# SPDX-FileCopyrightText: 2026 Dirk Beyer <https://www.sosy-lab.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# As Theta does, without the key declarations
+- entry_type: "precision_set"
+  metadata:
+    format_version: "2.2"
+    uuid: "baf86f6d-e15c-4d33-9d8f-8392d47146f8"
+    creation_time: "2026-01-01T00:00:00Z"
+    producer:
+      name: "Theta-svcomp"
+      version: "8.12.1"
+    task:
+      input_files:
+      - "test/programs/precision-exchange/scopes.c"
+      input_file_hashes: {}
+      specification: "G ! call(reach_error())"
+      data_model: "LP64"
+      language: "C"
+  content:
+  - precision:
+      format: "c_expression"
+      scope:
+        type: "global"
+      type: "predicates"
+      values:
+      - "(g == 3)"

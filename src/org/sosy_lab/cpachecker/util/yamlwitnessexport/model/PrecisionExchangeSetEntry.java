@@ -13,7 +13,9 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.annotation.JsonTypeInfo.As;
 import com.fasterxml.jackson.annotation.JsonTypeInfo.Id;
+import com.google.common.collect.ImmutableList;
 import java.util.List;
+import java.util.Objects;
 
 @JsonPropertyOrder({"entry_type", "metadata", "declarations", "content"})
 @JsonTypeInfo(use = Id.NAME, include = As.PROPERTY, property = "entry_type", visible = true)
@@ -37,7 +39,8 @@ public class PrecisionExchangeSetEntry extends AbstractEntry {
     super(PRECISION_EXCHANGE_ENTRY_IDENTIFIER);
     metadata = pMetadata;
     content = pContent;
-    declarations = pDeclarations;
+    // Only predicates in SMT-LIB need declarations, so the key is optional
+    declarations = Objects.requireNonNullElse(pDeclarations, ImmutableList.of());
   }
 
   public List<PrecisionDeclaration> getDeclarations() {
