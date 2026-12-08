@@ -9,12 +9,15 @@
 package org.sosy_lab.cpachecker.core.defaults.precision;
 
 import static com.google.common.base.Preconditions.checkArgument;
+import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCopy;
 
 import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableCollection;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableListMultimap;
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSortedSet;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Multimap;
@@ -27,6 +30,7 @@ import java.util.List;
 import java.util.Map.Entry;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.Language;
+import org.sosy_lab.cpachecker.cfa.ast.AbstractSimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.cfa.types.MachineModel;
 import org.sosy_lab.cpachecker.cfa.types.Type;
@@ -35,6 +39,7 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.PrecisionScopeVariables;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.FunctionPrecisionScope;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GlobalPrecisionScope;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.PrecisionExchangeEntry;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.PrecisionScope;
 
 public class ScopedRefinablePrecision extends RefinablePrecision {
 
@@ -113,14 +118,32 @@ public class ScopedRefinablePrecision extends RefinablePrecision {
         Multimaps.index(
             Iterables.filter(rawPrecision, MemoryLocation::isOnFunctionStack),
             MemoryLocation::getFunctionName);
+    ImmutableSet<CFANode> loopHeads = PrecisionScope.loopHeadsOf(pCfa);
     for (Entry<String, Collection<MemoryLocation>> functionEntry :
         functionWideVariables.asMap().entrySet()) {
+      ImmutableMap<String, AbstractSimpleDeclaration> functionVariables =
+          variables.variablesIn(functionEntry.getKey());
       entries.add(
           new FunctionPrecisionScope(functionEntry.getKey()),
-          asCExpressions(
-              functionEntry.getValue(),
-              variables.variablesIn(functionEntry.getKey()),
-              machineModel));
+          asCExpressions(functionEntry.getValue(), functionVariables, machineModel));
+
+      ImmutableSet<String> namedByFunction =
+          transformedImmutableSetCopy(
+              functionVariables.values(), AbstractSimpleDeclaration::getQualifiedName);
+      for (MemoryLocation location : functionEntry.getValue()) {
+        if (!namedByFunction.contains(location.getQualifiedName())) {
+          // One location is enough, a precision of scopes reads it back for the whole function
+          variables
+              .firstNodeNamingAfterDeclaration(location.getQualifiedName())
+              .ifPresent(node ->
+                  entries.add(
+                      PrecisionScope.localPrecisionScopeFor(node, pCfa, loopHeads).orElseThrow(),
+                      asCExpressions(
+                          ImmutableList.of(location),
+                          variables.variablesAt(node).orElseThrow(),
+                          machineModel)));
+        }
+      }
     }
 
     return entries.build();

@@ -147,12 +147,12 @@ public class ValuePrecisionWitnessTest {
         precision(
             "SCOPE",
             ImmutableSetMultimap.<CFANode, MemoryLocation>builder()
-                .putAll(inBlock, OUTER_I, LOCAL_SHADOWED, P_Y, G, CALLS, RETURN_OF_COUNTER, V)
+                .putAll(inBlock, LOCAL_SHADOWED, P_Y, G, CALLS, RETURN_OF_COUNTER, V)
                 .build());
 
     List<PrecisionExchangeEntry> entries = precision.asWitnessEntries(cfa);
 
-    // main has three variables i, and the global scope cannot name a static local variable
+    // The global scope cannot name a static local variable
     assertThat(valuesPerScope(entries))
         .isEqualTo(
             ImmutableSetMultimap.builder()
@@ -160,6 +160,22 @@ public class ValuePrecisionWitnessTest {
                 .putAll("function main", "&shadowed", "&p.y")
                 .putAll("function square", "&v")
                 .build());
+  }
+
+  @Test
+  public void variableFunctionScopeCannotNameIsAtLocationAfterItsDeclaration() throws Exception {
+    VariableTrackingPrecision precision =
+        precision(
+            "SCOPE", ImmutableSetMultimap.of(inBlock, OUTER_I, inBlock, LOOP_I, inBlock, INNER_I));
+
+    List<PrecisionExchangeEntry> entries = precision.asWitnessEntries(cfa);
+
+    // main has three variables i
+    assertThat(valuesPerScope(entries))
+        .isEqualTo(
+            ImmutableSetMultimap.of(
+                "location 27:3", "&i", "loop 29:3", "&i", "location 34:5", "&i"));
+    assertThat(readBack(entries, precision).values()).containsExactly(OUTER_I, LOOP_I, INNER_I);
   }
 
   @Test
