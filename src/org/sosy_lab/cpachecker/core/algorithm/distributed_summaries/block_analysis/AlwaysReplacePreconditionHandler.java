@@ -10,12 +10,19 @@ package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.block_analy
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableListMultimap;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Maps;
 import com.google.common.collect.Multimaps;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
 import org.jspecify.annotations.NonNull;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.DssSingleWorkerStatistics;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages.DssPostConditionMessage;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.LoopInfo;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.DistributedConfigurableProgramAnalysis.StateAndPrecision;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.DssMessageProcessing;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
@@ -38,14 +45,17 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
 
   private final DssBlockAnalysis analysis;
 
-  /** Own postconditions not yet received back; only counted if the block is its own successor. */
-  private int ownInFlight = 0;
+  private final LoopInfo loops;
 
-  /** How many of them were computed from an own precondition that has been reset since. */
-  private int staleOwnInFlight = 0;
+  /** How often this loop head has reset its loop body, see {@link #resetLoopBody}. */
+  private int epoch = 0;
+
+  /** The loop epochs of the postcondition last stored per sender. */
+  private final Map<String, ImmutableMap<String, Integer>> epochsPerSender = new HashMap<>();
 
   AlwaysReplacePreconditionHandler(DssBlockAnalysis pAnalysis) throws InterruptedException {
     analysis = pAnalysis;
+    loops = analysis.getLoops();
     if (analysis.getBlock().isRoot()) {
       // the root block has no predecessor to receive a precondition from, so it starts from the
       // unconstrained entry state under the synthetic key ROOT_KEY
@@ -63,32 +73,43 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
   @Override
   public DssMessageProcessing store(DssPostConditionMessage pReceived)
       throws InterruptedException, SolverException, CPAException {
-    if (isOwnLoop() && pReceived.getSenderId().equals(analysis.getBlock().getId())) {
-      ownInFlight--;
-      if (staleOwnInFlight > 0) {
-        staleOwnInFlight--;
-        return DssMessageProcessing.stop();
-      }
+    String sender = pReceived.getSenderId();
+    ImmutableMap<String, Integer> epochs =
+        ImmutableMap.copyOf(
+            Maps.filterKeys(pReceived.getLoopEpochs(), loops.enclosingLoopHeads()::contains));
+    boolean fromLoopBody = loops.backEdgePredecessors().contains(sender);
+    if (fromLoopBody && epochs.getOrDefault(analysis.getBlock().getId(), epoch) < epoch) {
+      // computed from preconditions this loop head has dropped since
+      return DssMessageProcessing.stop();
     }
+    // an enclosing loop was reset: so must be this one, which computed its body from the old entry
+    boolean reset = !fromLoopBody && isLoopBodyOlderThan(epochs) && resetLoopBody();
+    // a new epoch has to travel around the loop even if the states stay the same
+    boolean changed =
+        !epochs.equals(Objects.requireNonNullElse(epochsPerSender.put(sender, epochs), Map.of()))
+            || reset;
+
     if (pReceived.indicatesUnreachableBlockEnd()) {
-      String sender = pReceived.getSenderId();
       // Re-analysing on an update that changes nothing republishes the very same message. Around a
       // cycle in the block graph that never terminates => stop.
       boolean alreadyRecorded =
           preconditions.isMarkedUnreachable(sender) && preconditions.isEmpty(sender);
       preconditions.markUnreachable(sender);
-      if (alreadyRecorded) {
+      if (alreadyRecorded && !changed) {
         return DssMessageProcessing.stop();
       }
-      resetOwnLoopPrecondition(sender);
-      if (preconditions.isEmpty(sender) && !preconditions.isUnreachable()) {
+      if (!fromLoopBody && !reset) {
+        // an unreachable entry is the strongest possible update
+        changed |= resetLoopBody();
+      }
+      if (preconditions.isEmpty(sender) && !isUnreachable() && !changed) {
         return DssMessageProcessing.stop();
       }
       preconditions.clearKey(sender);
       return DssMessageProcessing.proceed();
     }
     ImmutableList<@NonNull StateAndPrecision> received = analysis.deserialize(pReceived);
-    preconditions.markReachable(pReceived.getSenderId());
+    preconditions.markReachable(sender);
     ImmutableListMultimap<Object, @NonNull StateAndPrecision> programPointToState =
         Multimaps.index(received, sap -> analysis.getDcpa().computeProgramPointId(sap.state()));
     DssSingleWorkerStatistics stats = analysis.statistics();
@@ -98,8 +119,10 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
       if (!processing.shouldProceed()) {
         return processing;
       }
+      ImmutableList<StateAndPrecision> previous =
+          ImmutableList.copyOf(preconditions.getStatesAndPrecisionsForKey(sender));
 
-      preconditions.removeStatesWithIgnoreCallstackIfMorePrecise(pReceived.getSenderId(), received);
+      preconditions.removeStatesWithIgnoreCallstackIfMorePrecise(sender, received);
 
       boolean stop = true;
 
@@ -107,20 +130,24 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
         ImmutableList<@NonNull StateAndPrecision> statesAtLocation =
             programPointToState.get(programPoint);
         Collection<StateAndPrecision> stored =
-            preconditions.getStatesAndPrecisionsForKeyAndId(pReceived.getSenderId(), programPoint);
+            preconditions.getStatesAndPrecisionsForKeyAndId(sender, programPoint);
         if (!analysis.statesEqual(statesAtLocation, stored)
             || !analysis.precisionsCoveredBy(statesAtLocation, stored)) {
-          preconditions.overwriteStatesForKey(
-              pReceived.getSenderId(), programPoint, statesAtLocation);
+          preconditions.overwriteStatesForKey(sender, programPoint, statesAtLocation);
           stop = false;
         }
       }
 
-      if (stop) {
+      if (stop && !changed) {
         // All states are equal, no need to proceed
         return DssMessageProcessing.stop();
       }
-      resetOwnLoopPrecondition(pReceived.getSenderId());
+      if (!fromLoopBody
+          && !reset
+          && loops.isLoopHead()
+          && !analysis.allCoveredBy(previous, preconditions.getStatesAndPrecisionsForKey(sender))) {
+        resetLoopBody();
+      }
       return DssMessageProcessing.proceed();
     } finally {
       stats.getStorePreconditionStatesTimer().stop();
@@ -129,30 +156,74 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
   }
 
   /**
-   * The own precondition of a loop block was computed from the preconditions of its other
-   * predecessors. If one of these changes, it may contain states that are no longer reachable,
-   * and the own postconditions derived from it would keep them alive forever. Reset it to
-   * unreachable until the block has summarized itself again, and drop the own postconditions that
-   * are still in flight.
+   * Called on a loop head whose entry precondition lost states. What the loop body sent back was
+   * computed from the old entry, and it may keep the lost states alive forever: the body only ever
+   * replaces it by what it computes from the postcondition of the head, which contains them again.
+   * So the head forgets everything its loop body sent, as if the body ends had not reported yet,
+   * and starts a new epoch, so that it drops what the body computed in older ones. The body ends
+   * need not report a postcondition again: one whose exploration finds a violation only sends
+   * violation conditions, which the head then explores speculatively.
+   *
+   * @return whether this block is a loop head
    */
-  private void resetOwnLoopPrecondition(String pSender) {
-    String self = analysis.getBlock().getId();
-    if (isOwnLoop() && !pSender.equals(self)) {
-      preconditions.clearKey(self);
-      preconditions.markUnreachable(self);
-      staleOwnInFlight = ownInFlight;
+  private boolean resetLoopBody() {
+    if (!loops.isLoopHead()) {
+      return false;
     }
+    epoch++;
+    for (String bodyEnd : loops.backEdgePredecessors()) {
+      preconditions.clearKey(bodyEnd);
+      preconditions.markReachable(bodyEnd);
+      epochsPerSender.remove(bodyEnd);
+    }
+    return true;
   }
 
-  boolean isOwnLoop() {
-    return analysis.getBlock().getPredecessorIds().contains(analysis.getBlock().getId());
+  /** Whether the loop body sent its postconditions under an older epoch of an enclosing loop. */
+  private boolean isLoopBodyOlderThan(Map<String, Integer> pEpochs) {
+    for (String bodyEnd : loops.backEdgePredecessors()) {
+      Map<String, Integer> bodyEpochs = epochsPerSender.getOrDefault(bodyEnd, ImmutableMap.of());
+      for (Map.Entry<String, Integer> epochOfLoop : pEpochs.entrySet()) {
+        if (bodyEpochs.getOrDefault(epochOfLoop.getKey(), epochOfLoop.getValue())
+            < epochOfLoop.getValue()) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
-  /** Records that the block publishes a postcondition, which it receives itself if it loops. */
-  void ownPostconditionPublished() {
-    if (isOwnLoop()) {
-      ownInFlight++;
+  /**
+   * The loop epochs the next postcondition is computed under: the current one of this block if it
+   * is a loop head, and for every other enclosing loop the oldest one among the stored
+   * preconditions, so that the head drops it if any part of it is outdated.
+   */
+  @Override
+  public ImmutableMap<String, Integer> loopEpochs() {
+    Map<String, Integer> result = new TreeMap<>();
+    epochsPerSender.values().forEach(e -> e.forEach((head, n) -> result.merge(head, n, Math::min)));
+    if (loops.isLoopHead()) {
+      result.put(analysis.getBlock().getId(), epoch);
     }
+    return ImmutableMap.copyOf(result);
+  }
+
+  /**
+   * Whether this block cannot be entered. A loop head is unreachable if all its entries are, as its
+   * loop body only reaches what it gets from the head.
+   */
+  boolean isUnreachable() {
+    if (!loops.isLoopHead()) {
+      return preconditions.isUnreachable();
+    }
+    return analysis.getBlock().getPredecessorIds().stream()
+        .filter(p -> !loops.backEdgePredecessors().contains(p))
+        .allMatch(preconditions::isMarkedUnreachable);
+  }
+
+  /** Whether this block lies inside a loop of the block graph. */
+  boolean isInLoop() {
+    return !loops.enclosingLoopHeads().isEmpty();
   }
 
   @Override

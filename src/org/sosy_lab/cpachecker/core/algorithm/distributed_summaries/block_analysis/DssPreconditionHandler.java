@@ -9,8 +9,10 @@
 package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.block_analysis;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import org.jspecify.annotations.NonNull;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages.DssPostConditionMessage;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.LoopInfo;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.DistributedConfigurableProgramAnalysis.StateAndPrecision;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.DssMessageProcessing;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
@@ -38,4 +40,9 @@ interface DssPreconditionHandler {
 
   /** All preconditions known so far, e.g. to export them as a correctness witness. */
   ImmutableList<@NonNull StateAndPrecision> getKnownPreconditions();
+
+  /** The loop epochs the next postcondition is computed under, see {@link LoopInfo}. */
+  default ImmutableMap<String, Integer> loopEpochs() {
+    return ImmutableMap.of();
+  }
 }

@@ -32,6 +32,7 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communicatio
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages.DssViolationConditionMessage;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.SingleBlockDecomposition;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockNode;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.LoopInfo;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.DistributedConfigurableProgramAnalysis.StateAndPrecision;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.predicate.DistributedPredicateCPA;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.worker.DssAnalysisOptions;
@@ -108,7 +109,8 @@ public class DssBlockAnalysisPrecisionTest {
     DssMessageFactory messages = new DssMessageFactory(options);
     DssSingleWorkerStatistics stats = new DssSingleWorkerStatistics("block");
     DssBlockAnalysis analysis =
-        new DssBlockAnalysis(logger, block, cfa, spec, config, options, messages, shutdown, stats);
+        new DssBlockAnalysis(
+            logger, block, LoopInfo.NONE, cfa, spec, config, options, messages, shutdown, stats);
     PredicateCPA cpa =
         (PredicateCPA) CPAs.retrieveCPA(analysis.getDcpa(), DistributedPredicateCPA.class).getCPA();
     BitvectorFormulaManagerView bv =

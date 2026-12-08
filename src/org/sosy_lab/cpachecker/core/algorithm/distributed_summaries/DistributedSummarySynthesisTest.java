@@ -44,6 +44,8 @@ public class DistributedSummarySynthesisTest {
       "test/programs/simple/block_analysis/speculation_reaches_root_unsafe.c";
   private static final String PROGRAM_UNREACHABLE_LOOP =
       "test/programs/simple/block_analysis/unreachable_loop_violation_condition_safe.c";
+  private static final String PROGRAM_UNREACHABLE_NESTED_LOOP =
+      "test/programs/simple/block_analysis/unreachable_nested_loop_safe.c";
   private static final String BLOCKS_JSON_PATH = "output/block_analysis/blocks.json";
 
   @Rule public TemporaryFolder tempFolder = new TemporaryFolder();
@@ -134,5 +136,11 @@ public class DistributedSummarySynthesisTest {
   @Test
   public void unreachableLoopStopsExtendingViolationCondition() throws Exception {
     IntegrationTestRunner.run(dssConfiguration(), PROGRAM_UNREACHABLE_LOOP).assertIsSafe();
+  }
+
+  /** The same for a loop that spans several blocks. */
+  @Test
+  public void unreachableNestedLoopStopsExtendingViolationCondition() throws Exception {
+    IntegrationTestRunner.run(dssConfiguration(), PROGRAM_UNREACHABLE_NESTED_LOOP).assertIsSafe();
   }
 }

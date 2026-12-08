@@ -54,6 +54,7 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communicatio
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages.DssPostConditionMessage;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages.DssViolationConditionMessage;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockNode;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.LoopInfo;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.DistributedConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.DistributedConfigurableProgramAnalysis.StateAndPrecision;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.DssFactory;
@@ -119,6 +120,7 @@ public final class DssBlockAnalysis {
       Optional<ARGState> previousCondition, Object programPoint) {}
 
   private final BlockNode block;
+  private final LoopInfo loops;
   private final LogManager logger;
   private final DssMessageFactory messageFactory;
   private final DssAnalysisOptions options;
@@ -137,6 +139,7 @@ public final class DssBlockAnalysis {
   public DssBlockAnalysis(
       LogManager pLogger,
       BlockNode pBlock,
+      LoopInfo pLoops,
       CFA pCfa,
       Specification pSpecification,
       Configuration pConfiguration,
@@ -147,6 +150,7 @@ public final class DssBlockAnalysis {
       throws CPAException, InterruptedException, InvalidConfigurationException {
     pConfiguration.inject(this);
     block = pBlock;
+    loops = pLoops;
     logger = pLogger;
     messageFactory = pMessageFactory;
     options = pOptions;
@@ -504,6 +508,18 @@ public final class DssBlockAnalysis {
     return false;
   }
 
+  /** Whether every state in {@code pStates} is subsumed by one in {@code pBy}. */
+  boolean allCoveredBy(Collection<StateAndPrecision> pStates, Collection<StateAndPrecision> pBy)
+      throws CPAException, InterruptedException {
+    List<StateAndPrecision> candidates = ImmutableList.copyOf(pBy);
+    for (StateAndPrecision state : pStates) {
+      if (!isCoveredByAny(state, candidates, dcpa.getCoverageOperator()::isSubsumed)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** The states and precisions that {@code pElement} subsumes from {@code pCandidates}. */
   private List<StateAndPrecision> subsumes(
       StateAndPrecision pElement, List<StateAndPrecision> pCandidates)
@@ -718,7 +734,12 @@ public final class DssBlockAnalysis {
     }
     return ImmutableList.of(
         messageFactory.createDssPostConditionMessage(
-            block.getId(), status, serialize(ImmutableList.copyOf(pSummaries))));
+            block.getId(),
+            status,
+            ImmutableMap.<String, String>builder()
+                .putAll(serialize(ImmutableList.copyOf(pSummaries)))
+                .putAll(DssMessageFactory.serializeLoopEpochs(preconditions.loopEpochs()))
+                .buildOrThrow()));
   }
 
   /**
@@ -731,7 +752,10 @@ public final class DssBlockAnalysis {
    */
   private Collection<DssMessage> reportUnreachableBlockEnd() {
     return ImmutableList.of(
-        messageFactory.createDssUnreachableBlockEndMessage(block.getId(), status));
+        messageFactory.createDssUnreachableBlockEndMessage(
+            block.getId(),
+            status,
+            DssMessageFactory.serializeLoopEpochs(preconditions.loopEpochs())));
   }
 
   private Collection<DssMessage> reportViolationConditions(
@@ -907,6 +931,10 @@ public final class DssBlockAnalysis {
 
   public BlockNode getBlock() {
     return block;
+  }
+
+  LoopInfo getLoops() {
+    return loops;
   }
 
   /**

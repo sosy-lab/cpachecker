@@ -15,6 +15,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Preconditions;
+import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableMap;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -228,6 +229,25 @@ public abstract class DssMessage {
     checkArgument(type == DssMessageType.POST_CONDITION, "Cannot get content for type: %s", type);
     return Boolean.parseBoolean(
         content.get(DssMessageFactory.DSS_MESSAGE_UNREACHABLE_BLOCK_END_KEY));
+  }
+
+  /**
+   * The epoch of each enclosing loop head under which the sender computed this postcondition. A
+   * loop head drops postconditions from its loop body that were computed before its last reset.
+   */
+  public final ImmutableMap<String, Integer> getLoopEpochs() {
+    checkArgument(type == DssMessageType.POST_CONDITION, "Cannot get content for type: %s", type);
+    String epochs = content.get(DssMessageFactory.DSS_MESSAGE_LOOP_EPOCHS_KEY);
+    if (epochs == null) {
+      return ImmutableMap.of();
+    }
+    ImmutableMap.Builder<String, Integer> result = ImmutableMap.builder();
+    for (String entry : Splitter.on(DssMessageFactory.LOOP_EPOCH_SEPARATOR).split(epochs)) {
+      // block IDs may contain '=', epochs do not
+      int separator = entry.lastIndexOf('=');
+      result.put(entry.substring(0, separator), Integer.parseInt(entry.substring(separator + 1)));
+    }
+    return result.buildOrThrow();
   }
 
   public final AlgorithmStatus getAlgorithmStatus() {

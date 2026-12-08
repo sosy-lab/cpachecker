@@ -9,6 +9,7 @@
 package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.executors;
 
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import java.io.IOException;
@@ -26,6 +27,7 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communicatio
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages.DssMessageFactory;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockGraph;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockNode;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.LoopInfo;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.witness.DssWitnessArgStateCollector;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.worker.DssActor;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.worker.DssActors;
@@ -39,12 +41,12 @@ import org.sosy_lab.cpachecker.exceptions.CPAException;
 /**
  * The native DSS spawns multiple workers through {@link DssWorkerBuilder}:
  *
- * <p>For each block, an {@link DssWorkerBuilder#addAnalysisWorker(BlockNode, DssAnalysisOptions)
- * analysis worker} is created. The worker operating on a block without predecessor is responsible
- * to claim a specification violation if a violation condition is about to be propagated. If {@link
- * DssAnalysisOptions#isDebugModeEnabled() debug mode} is enabled, a {@link
- * DssWorkerBuilder#addVisualizationWorker(BlockGraph, DssAnalysisOptions) visualization worker} is
- * used to provide a visualization of the message exchange between analysis workers.
+ * <p>For each block, an {@link DssWorkerBuilder#addAnalysisWorker(BlockNode, LoopInfo,
+ * DssAnalysisOptions) analysis worker} is created. The worker operating on a block without
+ * predecessor is responsible to claim a specification violation if a violation condition is about
+ * to be propagated. If {@link DssAnalysisOptions#isDebugModeEnabled() debug mode} is enabled, a
+ * {@link DssWorkerBuilder#addVisualizationWorker(BlockGraph, DssAnalysisOptions) visualization
+ * worker} is used to provide a visualization of the message exchange between analysis workers.
  *
  * <p>Every worker runs in a thread of its own, because a block analysis has to stay on the thread
  * that created it. Proofs are found if all workers are waiting for new messages and no message is
@@ -91,8 +93,9 @@ public class MultithreadingDssExecutor implements DssExecutor {
             messageFactory,
             allWorkerStatistics,
             workerShutdownManager);
+    ImmutableMap<String, LoopInfo> loops = LoopInfo.of(blockGraph);
     for (BlockNode distinctNode : blocks) {
-      builder = builder.addAnalysisWorker(distinctNode, options);
+      builder = builder.addAnalysisWorker(distinctNode, loops.get(distinctNode.getId()), options);
     }
     if (options.isDebugModeEnabled()) {
       builder = builder.addVisualizationWorker(blockGraph, options);

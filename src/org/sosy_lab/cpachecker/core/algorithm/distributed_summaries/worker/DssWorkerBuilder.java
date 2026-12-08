@@ -33,6 +33,7 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communicatio
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages.DssMessageFactory;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockGraph;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockNode;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.LoopInfo;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.witness.DssWitnessArgStateCollector;
 import org.sosy_lab.cpachecker.core.specification.Specification;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
@@ -92,7 +93,8 @@ public class DssWorkerBuilder {
   }
 
   @CanIgnoreReturnValue
-  public DssWorkerBuilder addAnalysisWorker(BlockNode pNode, DssAnalysisOptions pOptions) {
+  public DssWorkerBuilder addAnalysisWorker(
+      BlockNode pNode, LoopInfo pLoops, DssAnalysisOptions pOptions) {
     String workerId = pNode.getId();
     final LogManager logger = getLogger(pOptions, workerId);
     workerGenerators.put(
@@ -103,6 +105,7 @@ public class DssWorkerBuilder {
                 pOptions,
                 connection,
                 pNode,
+                pLoops,
                 cfa,
                 specification,
                 messageFactory,

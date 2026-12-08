@@ -31,6 +31,7 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communicatio
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages.DssPostConditionMessage;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages.DssViolationConditionMessage;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockNode;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.LoopInfo;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.DssMessageProcessing;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.distributed_block_cpa.DeserializeBlockStateOperator;
 import org.sosy_lab.cpachecker.core.specification.Specification;
@@ -123,6 +124,7 @@ public class DssAnalysisWorker extends DssWorker implements AutoCloseable {
       DssAnalysisOptions pOptions,
       DssConnection pConnection,
       BlockNode pBlock,
+      LoopInfo pLoops,
       CFA pCFA,
       Specification pSpecification,
       DssMessageFactory pMessageFactory,
@@ -153,6 +155,7 @@ public class DssAnalysisWorker extends DssWorker implements AutoCloseable {
             new DssBlockAnalysis(
                 logger,
                 pBlock,
+                pLoops,
                 pCFA,
                 pSpecification,
                 forwardConfiguration,

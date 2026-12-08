@@ -8,6 +8,7 @@
 
 package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages;
 
+import com.google.common.base.Joiner;
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
@@ -29,6 +30,8 @@ public class DssMessageFactory {
   public static final String DSS_MESSAGE_PROPERTY_KEY = "property";
   public static final String DSS_MESSAGE_SOUND_KEY = "sound";
   public static final String DSS_MESSAGE_UNREACHABLE_BLOCK_END_KEY = "unreachableBlockEnd";
+  public static final String DSS_MESSAGE_LOOP_EPOCHS_KEY = "loopEpochs";
+  static final String LOOP_EPOCH_SEPARATOR = " , ";
 
   public DssMessageFactory(DssAnalysisOptions pOptions) {
     exportTimestamp = pOptions.isDebugModeEnabled();
@@ -70,13 +73,27 @@ public class DssMessageFactory {
    * @param pStatus the status of the analysis that found the block end to be unreachable
    */
   public DssPostConditionMessage createDssUnreachableBlockEndMessage(
-      String pSenderId, AlgorithmStatus pStatus) {
+      String pSenderId, AlgorithmStatus pStatus, ImmutableMap<String, String> pLoopEpochs) {
     return new DssPostConditionMessage(
         pSenderId,
         ImmutableMap.<String, String>builder()
             .putAll(serializeStatus(pStatus))
             .put(DSS_MESSAGE_UNREACHABLE_BLOCK_END_KEY, "true")
+            .putAll(pLoopEpochs)
             .buildOrThrow());
+  }
+
+  /**
+   * The content entry that records under which epoch of each enclosing loop a postcondition was
+   * computed, see {@link DssMessage#getLoopEpochs()}.
+   */
+  public static ImmutableMap<String, String> serializeLoopEpochs(Map<String, Integer> pEpochs) {
+    if (pEpochs.isEmpty()) {
+      return ImmutableMap.of();
+    }
+    return ImmutableMap.of(
+        DSS_MESSAGE_LOOP_EPOCHS_KEY,
+        Joiner.on(LOOP_EPOCH_SEPARATOR).withKeyValueSeparator('=').join(pEpochs));
   }
 
   public DssViolationConditionMessage createViolationConditionMessage(
