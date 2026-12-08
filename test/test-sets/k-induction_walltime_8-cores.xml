@@ -1,0 +1,62 @@
+<?xml version="1.0"?>
+<!DOCTYPE benchmark PUBLIC "+//IDN sosy-lab.org//DTD BenchExec benchmark 2.3//EN" "https://www.sosy-lab.org/benchexec/benchmark-2.3.dtd">
+<benchmark tool="cpachecker" displayName="CPAchecker" walltimelimit="15 min" timelimit="130 min" hardtimelimit="140 min" memlimit="15 GB" cpuCores="8">
+
+  <!-- Reviewer experiment E4: k-induction with continuously refined invariants, with the same -->
+  <!-- encoding of the heap and of memory functions as PA and DBSE. -->
+
+  <require cpuModel="Intel Xeon E3-1230 v5 @ 3.40 GHz" />
+
+  <option name="-XX:+UseG1GC"/>
+  <option name="-XX:ParallelGCThreads=1"/>
+  <option name="-XX:ConcGCThreads=1"/>
+  <option name="--heap">13000M</option>
+  <option name="--kInduction"/>
+  <option name="--option">cpa.predicate.enableMemoryAssignmentFunctions=true</option>
+  <option name="--option">cpa.predicate.useByteArrayForHeap=true</option>
+  <option name="--option">cpa.predicate.ignoreIrrelevantVariables=false</option>
+  <option name="--option">cpa.predicate.deferUntypedAllocations=false</option>
+  <option name="--benchmark"/>
+  <option name="--disable-java-assertions"/>
+  <option name="--no-output-files"/>
+  <option name="--stats"/>
+
+  <rundefinition name="SV-COMP26_unreach-call">
+    <tasks name="C.unreach-call.ProductLines">
+      <includesfile>../programs/benchmarks/ProductLines.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="C.unreach-call.SoftwareSystems-AWS-C-Common">
+      <includesfile>../programs/benchmarks/SoftwareSystems-AWS-C-Common.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="C.unreach-call.SoftwareSystems-DeviceDriversLinux64">
+      <includesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64.set</includesfile>
+      <excludesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64Large.set</excludesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="C.unreach-call.SoftwareSystems-DeviceDriversLinux64Large">
+      <includesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64Large.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="C.unreach-call.SoftwareSystems-Other">
+      <includesfile>../programs/benchmarks/SoftwareSystems-coreutils.set</includesfile>
+      <includesfile>../programs/benchmarks/SoftwareSystems-BusyBox.set</includesfile>
+      <includesfile>../programs/benchmarks/SoftwareSystems-OpenBSD.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="C.unreach-call.SoftwareSystems-uthash">
+      <includesfile>../programs/benchmarks/SoftwareSystems-uthash.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+    <tasks name="C.unreach-call.SoftwareSystems-Intel-TDX-Module">
+      <includesfile>../programs/benchmarks/SoftwareSystems-Intel-TDX-Module.set</includesfile>
+      <propertyfile>../programs/benchmarks/properties/unreach-call.prp</propertyfile>
+    </tasks>
+  </rundefinition>
+
+  <columns>
+    <column title="total">time for CPAchecker</column>
+  </columns>
+
+</benchmark>
