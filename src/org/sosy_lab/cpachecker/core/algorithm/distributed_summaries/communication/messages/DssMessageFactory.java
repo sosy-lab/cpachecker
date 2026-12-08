@@ -30,8 +30,8 @@ public class DssMessageFactory {
   public static final String DSS_MESSAGE_PROPERTY_KEY = "property";
   public static final String DSS_MESSAGE_SOUND_KEY = "sound";
   public static final String DSS_MESSAGE_UNREACHABLE_BLOCK_END_KEY = "unreachableBlockEnd";
-  public static final String DSS_MESSAGE_LOOP_EPOCHS_KEY = "loopEpochs";
-  static final String LOOP_EPOCH_SEPARATOR = " , ";
+  public static final String DSS_MESSAGE_LOOP_STAMPS_KEY = "loopStamps";
+  static final String LOOP_STAMP_SEPARATOR = " , ";
 
   public DssMessageFactory(DssAnalysisOptions pOptions) {
     exportTimestamp = pOptions.isDebugModeEnabled();
@@ -84,16 +84,16 @@ public class DssMessageFactory {
   }
 
   /**
-   * The content entry that records under which epoch of each enclosing loop a postcondition was
-   * computed, see {@link DssMessage#getLoopEpochs()}.
+   * The content entry that records under which stamp of each enclosing loop a postcondition was
+   * computed, see {@link DssMessage#getLoopStamps()}.
    */
-  public static ImmutableMap<String, String> serializeLoopEpochs(Map<String, Integer> pEpochs) {
-    if (pEpochs.isEmpty()) {
+  public static ImmutableMap<String, String> serializeLoopStamps(Map<String, String> pStamps) {
+    if (pStamps.isEmpty()) {
       return ImmutableMap.of();
     }
     return ImmutableMap.of(
-        DSS_MESSAGE_LOOP_EPOCHS_KEY,
-        Joiner.on(LOOP_EPOCH_SEPARATOR).withKeyValueSeparator('=').join(pEpochs));
+        DSS_MESSAGE_LOOP_STAMPS_KEY,
+        Joiner.on(LOOP_STAMP_SEPARATOR).withKeyValueSeparator('=').join(pStamps));
   }
 
   public DssViolationConditionMessage createViolationConditionMessage(

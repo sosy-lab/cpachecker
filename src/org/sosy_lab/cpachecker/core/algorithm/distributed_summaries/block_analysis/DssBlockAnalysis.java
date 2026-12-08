@@ -508,18 +508,6 @@ public final class DssBlockAnalysis {
     return false;
   }
 
-  /** Whether every state in {@code pStates} is subsumed by one in {@code pBy}. */
-  boolean allCoveredBy(Collection<StateAndPrecision> pStates, Collection<StateAndPrecision> pBy)
-      throws CPAException, InterruptedException {
-    List<StateAndPrecision> candidates = ImmutableList.copyOf(pBy);
-    for (StateAndPrecision state : pStates) {
-      if (!isCoveredByAny(state, candidates, dcpa.getCoverageOperator()::isSubsumed)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   /** The states and precisions that {@code pElement} subsumes from {@code pCandidates}. */
   private List<StateAndPrecision> subsumes(
       StateAndPrecision pElement, List<StateAndPrecision> pCandidates)
@@ -738,7 +726,7 @@ public final class DssBlockAnalysis {
             status,
             ImmutableMap.<String, String>builder()
                 .putAll(serialize(ImmutableList.copyOf(pSummaries)))
-                .putAll(DssMessageFactory.serializeLoopEpochs(preconditions.loopEpochs()))
+                .putAll(DssMessageFactory.serializeLoopStamps(preconditions.loopStamps()))
                 .buildOrThrow()));
   }
 
@@ -755,7 +743,7 @@ public final class DssBlockAnalysis {
         messageFactory.createDssUnreachableBlockEndMessage(
             block.getId(),
             status,
-            DssMessageFactory.serializeLoopEpochs(preconditions.loopEpochs())));
+            DssMessageFactory.serializeLoopStamps(preconditions.loopStamps())));
   }
 
   private Collection<DssMessage> reportViolationConditions(

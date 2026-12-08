@@ -41,8 +41,8 @@ interface DssPreconditionHandler {
   /** All preconditions known so far, e.g. to export them as a correctness witness. */
   ImmutableList<@NonNull StateAndPrecision> getKnownPreconditions();
 
-  /** The loop epochs the next postcondition is computed under, see {@link LoopInfo}. */
-  default ImmutableMap<String, Integer> loopEpochs() {
+  /** The loop stamps the next postcondition is computed under, see {@link LoopInfo}. */
+  default ImmutableMap<String, String> loopStamps() {
     return ImmutableMap.of();
   }
 }

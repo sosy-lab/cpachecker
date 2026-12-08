@@ -8,17 +8,22 @@
 
 package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.block_analysis;
 
+import com.google.common.base.Joiner;
+import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.ImmutableSortedSet;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Multimaps;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import org.jspecify.annotations.NonNull;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.DssSingleWorkerStatistics;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communication.messages.DssPostConditionMessage;
@@ -47,11 +52,11 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
 
   private final LoopInfo loops;
 
-  /** How often this loop head has reset its loop body, see {@link #resetLoopBody}. */
-  private int epoch = 0;
+  /** The precision fingerprint of the message last received from each entry of this loop head. */
+  private final Map<String, ImmutableSortedSet<String>> entryPrecisions = new HashMap<>();
 
-  /** The loop epochs of the postcondition last stored per sender. */
-  private final Map<String, ImmutableMap<String, Integer>> epochsPerSender = new HashMap<>();
+  /** The loop stamps of the postcondition last stored per sender. */
+  private final Map<String, ImmutableMap<String, String>> stampsPerSender = new HashMap<>();
 
   AlwaysReplacePreconditionHandler(DssBlockAnalysis pAnalysis) throws InterruptedException {
     analysis = pAnalysis;
@@ -74,20 +79,25 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
   public DssMessageProcessing store(DssPostConditionMessage pReceived)
       throws InterruptedException, SolverException, CPAException {
     String sender = pReceived.getSenderId();
-    ImmutableMap<String, Integer> epochs =
+    ImmutableMap<String, String> stamps =
         ImmutableMap.copyOf(
-            Maps.filterKeys(pReceived.getLoopEpochs(), loops.enclosingLoopHeads()::contains));
+            Maps.filterKeys(pReceived.getLoopStamps(), loops.enclosingLoopHeads()::contains));
     boolean fromLoopBody = loops.backEdgePredecessors().contains(sender);
-    if (fromLoopBody && epochs.getOrDefault(analysis.getBlock().getId(), epoch) < epoch) {
-      // computed from preconditions this loop head has dropped since
+    String self = analysis.getBlock().getId();
+    if (fromLoopBody && stamps.containsKey(self) && !isCurrent(stamps.get(self))) {
+      // computed from another entry than the current one
       return DssMessageProcessing.stop();
     }
-    // an enclosing loop was reset: so must be this one, which computed its body from the old entry
-    boolean reset = !fromLoopBody && isLoopBodyOlderThan(epochs) && resetLoopBody();
-    // a new epoch has to travel around the loop even if the states stay the same
+    // a new stamp has to travel around the loop even if the states stay the same
     boolean changed =
-        !epochs.equals(Objects.requireNonNullElse(epochsPerSender.put(sender, epochs), Map.of()))
-            || reset;
+        !stamps.equals(Objects.requireNonNullElse(stampsPerSender.put(sender, stamps), Map.of()));
+    if (!fromLoopBody
+        && loops.isLoopHead()
+        && !pReceived.precisionFingerprint().equals(entryPrecisions.get(sender))) {
+      entryPrecisions.put(sender, pReceived.precisionFingerprint());
+      forgetOutdatedLoopBody();
+      changed = true;
+    }
 
     if (pReceived.indicatesUnreachableBlockEnd()) {
       // Re-analysing on an update that changes nothing republishes the very same message. Around a
@@ -97,10 +107,6 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
       preconditions.markUnreachable(sender);
       if (alreadyRecorded && !changed) {
         return DssMessageProcessing.stop();
-      }
-      if (!fromLoopBody && !reset) {
-        // an unreachable entry is the strongest possible update
-        changed |= resetLoopBody();
       }
       if (preconditions.isEmpty(sender) && !isUnreachable() && !changed) {
         return DssMessageProcessing.stop();
@@ -119,8 +125,6 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
       if (!processing.shouldProceed()) {
         return processing;
       }
-      ImmutableList<StateAndPrecision> previous =
-          ImmutableList.copyOf(preconditions.getStatesAndPrecisionsForKey(sender));
 
       preconditions.removeStatesWithIgnoreCallstackIfMorePrecise(sender, received);
 
@@ -142,12 +146,6 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
         // All states are equal, no need to proceed
         return DssMessageProcessing.stop();
       }
-      if (!fromLoopBody
-          && !reset
-          && loops.isLoopHead()
-          && !analysis.allCoveredBy(previous, preconditions.getStatesAndPrecisionsForKey(sender))) {
-        resetLoopBody();
-      }
       return DssMessageProcessing.proceed();
     } finally {
       stats.getStorePreconditionStatesTimer().stop();
@@ -156,56 +154,73 @@ final class AlwaysReplacePreconditionHandler implements DssPreconditionHandler {
   }
 
   /**
-   * Called on a loop head whose entry precondition lost states. What the loop body sent back was
-   * computed from the old entry, and it may keep the lost states alive forever: the body only ever
-   * replaces it by what it computes from the postcondition of the head, which contains them again.
-   * So the head forgets everything its loop body sent, as if the body ends had not reported yet,
-   * and starts a new epoch, so that it drops what the body computed in older ones. The body ends
-   * need not report a postcondition again: one whose exploration finds a violation only sends
-   * violation conditions, which the head then explores speculatively.
-   *
-   * @return whether this block is a loop head
+   * The predicates of the entry of this loop head, as a stamp: a function of the messages last
+   * received from its entry predecessors only, so that a worker rebuilt from them, as in {@code
+   * SingleWorkerDssExecutor}, decides exactly as the original one did.
    */
-  private boolean resetLoopBody() {
-    if (!loops.isLoopHead()) {
-      return false;
-    }
-    epoch++;
-    for (String bodyEnd : loops.backEdgePredecessors()) {
-      preconditions.clearKey(bodyEnd);
-      preconditions.markReachable(bodyEnd);
-      epochsPerSender.remove(bodyEnd);
-    }
-    return true;
-  }
-
-  /** Whether the loop body sent its postconditions under an older epoch of an enclosing loop. */
-  private boolean isLoopBodyOlderThan(Map<String, Integer> pEpochs) {
-    for (String bodyEnd : loops.backEdgePredecessors()) {
-      Map<String, Integer> bodyEpochs = epochsPerSender.getOrDefault(bodyEnd, ImmutableMap.of());
-      for (Map.Entry<String, Integer> epochOfLoop : pEpochs.entrySet()) {
-        if (bodyEpochs.getOrDefault(epochOfLoop.getKey(), epochOfLoop.getValue())
-            < epochOfLoop.getValue()) {
-          return true;
-        }
-      }
-    }
-    return false;
+  private ImmutableSortedSet<String> entryStamp() {
+    ImmutableSortedSet.Builder<String> stamp = ImmutableSortedSet.naturalOrder();
+    entryPrecisions.values().forEach(stamp::addAll);
+    return stamp.build();
   }
 
   /**
-   * The loop epochs the next postcondition is computed under: the current one of this block if it
-   * is a loop head, and for every other enclosing loop the oldest one among the stored
-   * preconditions, so that the head drops it if any part of it is outdated.
+   * Whether the loop body computed a postcondition under the given stamp from the current entry.
+   * The entry can only have become stronger since if it gained a predicate or became unreachable.
+   */
+  private boolean isCurrent(String pStamp) {
+    return parseStamp(pStamp).containsAll(entryStamp());
+  }
+
+  /**
+   * What the loop body sent back may keep states alive forever that a stronger entry no longer
+   * reaches: the body only ever replaces it by what it computes from the postcondition of the head,
+   * which contains them again. So the head forgets what its loop body sent from an older entry, as
+   * if those body ends had not reported yet. They need not report a postcondition again: a body end
+   * whose exploration finds a violation only sends violation conditions, which the head then
+   * explores speculatively.
+   */
+  private void forgetOutdatedLoopBody() {
+    for (String bodyEnd : loops.backEdgePredecessors()) {
+      String stamp =
+          stampsPerSender.getOrDefault(bodyEnd, ImmutableMap.of()).get(analysis.getBlock().getId());
+      if (stamp == null || !isCurrent(stamp)) {
+        preconditions.clearKey(bodyEnd);
+        preconditions.markReachable(bodyEnd);
+        stampsPerSender.remove(bodyEnd);
+      }
+    }
+  }
+
+  private static ImmutableSortedSet<String> parseStamp(String pStamp) {
+    return ImmutableSortedSet.copyOf(Splitter.on('+').omitEmptyStrings().split(pStamp));
+  }
+
+  /**
+   * The loop stamps the next postcondition is computed under: the entry stamp of this block if it
+   * is a loop head, and for every other enclosing loop the predicates that all stored preconditions
+   * were computed with. A loop head takes them from its entry only, because what its body sends
+   * derives from its own earlier postconditions.
    */
   @Override
-  public ImmutableMap<String, Integer> loopEpochs() {
-    Map<String, Integer> result = new TreeMap<>();
-    epochsPerSender.values().forEach(e -> e.forEach((head, n) -> result.merge(head, n, Math::min)));
+  public ImmutableMap<String, String> loopStamps() {
+    Map<String, Set<String>> result = new TreeMap<>();
+    stampsPerSender.forEach((sender, stamps) -> {
+      if (!loops.backEdgePredecessors().contains(sender)) {
+        stamps.forEach((head, stamp) ->
+            result.merge(
+                head,
+                new TreeSet<>(parseStamp(stamp)),
+                (a, b) -> {
+                  a.retainAll(b);
+                  return a;
+                }));
+      }
+    });
     if (loops.isLoopHead()) {
-      result.put(analysis.getBlock().getId(), epoch);
+      result.put(analysis.getBlock().getId(), entryStamp());
     }
-    return ImmutableMap.copyOf(result);
+    return ImmutableMap.copyOf(Maps.transformValues(result, Joiner.on('+')::join));
   }
 
   /**

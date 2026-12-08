@@ -10,6 +10,7 @@ package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communicati
 
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -17,6 +18,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSortedSet;
+import com.google.common.hash.Hashing;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -232,22 +235,49 @@ public abstract class DssMessage {
   }
 
   /**
-   * The epoch of each enclosing loop head under which the sender computed this postcondition. A
-   * loop head drops postconditions from its loop body that were computed before its last reset.
+   * The stamp of each enclosing loop head under which the sender computed this postcondition. A
+   * loop head drops postconditions from its loop body that were computed from another entry.
    */
-  public final ImmutableMap<String, Integer> getLoopEpochs() {
+  public final ImmutableMap<String, String> getLoopStamps() {
     checkArgument(type == DssMessageType.POST_CONDITION, "Cannot get content for type: %s", type);
-    String epochs = content.get(DssMessageFactory.DSS_MESSAGE_LOOP_EPOCHS_KEY);
+    String epochs = content.get(DssMessageFactory.DSS_MESSAGE_LOOP_STAMPS_KEY);
     if (epochs == null) {
       return ImmutableMap.of();
     }
-    ImmutableMap.Builder<String, Integer> result = ImmutableMap.builder();
-    for (String entry : Splitter.on(DssMessageFactory.LOOP_EPOCH_SEPARATOR).split(epochs)) {
-      // block IDs may contain '=', epochs do not
+    ImmutableMap.Builder<String, String> result = ImmutableMap.builder();
+    for (String entry : Splitter.on(DssMessageFactory.LOOP_STAMP_SEPARATOR).split(epochs)) {
+      // block IDs may contain '=', stamps do not
       int separator = entry.lastIndexOf('=');
-      result.put(entry.substring(0, separator), Integer.parseInt(entry.substring(separator + 1)));
+      result.put(entry.substring(0, separator), entry.substring(separator + 1));
     }
     return result.buildOrThrow();
+  }
+
+  /**
+   * Short hashes of the predicates of the precision this postcondition was computed with, or a
+   * marker of the sender for an unreachable block end. A postcondition can only become stronger if
+   * a precision on the way to it gained predicates or the sender's block end became unreachable, so
+   * this set grows on every strengthening, but not when the postcondition only grows.
+   */
+  public final ImmutableSortedSet<String> precisionFingerprint() {
+    if (indicatesUnreachableBlockEnd()) {
+      return ImmutableSortedSet.of(shortHash("unreachable\0" + senderId));
+    }
+    ImmutableSortedSet.Builder<String> parts = ImmutableSortedSet.naturalOrder();
+    content.forEach((key, value) -> {
+      if (key.contains("Precision")) {
+        // drop the index of the state, which depends on the order of the states
+        String location = key.substring(key.indexOf('.') + 1);
+        Splitter.on(DssMessageFactory.LOOP_STAMP_SEPARATOR)
+            .split(value)
+            .forEach(predicate -> parts.add(shortHash(location + '\0' + predicate)));
+      }
+    });
+    return parts.build();
+  }
+
+  private static String shortHash(String pText) {
+    return Hashing.murmur3_128().hashString(pText, UTF_8).toString().substring(0, 12);
   }
 
   public final AlgorithmStatus getAlgorithmStatus() {
