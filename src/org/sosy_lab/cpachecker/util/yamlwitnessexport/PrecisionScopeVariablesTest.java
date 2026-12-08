@@ -11,6 +11,7 @@ package org.sosy_lab.cpachecker.util.yamlwitnessexport;
 import static com.google.common.truth.Truth.assertThat;
 
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.Iterables;
 import com.google.common.collect.Maps;
 import java.util.Map;
 import org.junit.BeforeClass;
@@ -77,5 +78,33 @@ public class PrecisionScopeVariablesTest {
 
     assertThat(qualifiedNames(variables.variablesAt(inCounter).orElseThrow()))
         .containsExactly("calls", "static__counter__calls", "g", "g", "shadowed", "shadowed");
+  }
+
+  @Test
+  public void localVariableIsNamedAtStatementAfterItsDeclaration() {
+    assertThat(variables.firstNodeNamingAfterDeclaration("main::i"))
+        .hasValue(TestCfaUtils.getEdge("int shadowed__1 = 1;", cfa).getPredecessor());
+  }
+
+  @Test
+  public void variableOfForLoopIsNamedAtLoopHead() {
+    assertThat(variables.firstNodeNamingAfterDeclaration("main::i__1"))
+        .hasValue(Iterables.getOnlyElement(cfa.getLoopStructure().orElseThrow().getAllLoopHeads()));
+  }
+
+  @Test
+  public void hidingVariableIsNamedInItsBlock() {
+    assertThat(variables.firstNodeNamingAfterDeclaration("main::i__2"))
+        .hasValue(TestCfaUtils.getEdge("p.y = i__2;", cfa).getPredecessor());
+  }
+
+  @Test
+  public void variableIsNotNamedAfterItsBlock() {
+    assertThat(variables.firstNodeNamingAfterDeclaration("leaveBlock::unused")).isEmpty();
+  }
+
+  @Test
+  public void returnVariableIsNotNamed() {
+    assertThat(variables.firstNodeNamingAfterDeclaration("counter::__retval__")).isEmpty();
   }
 }

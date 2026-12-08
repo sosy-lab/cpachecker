@@ -40,3 +40,10 @@ int choose(int b) {
   int r = b ? square(b) : 0;
   return r;
 }
+
+void leaveBlock(void) {
+  {
+    int unused;
+  }
+  g = 0;
+}

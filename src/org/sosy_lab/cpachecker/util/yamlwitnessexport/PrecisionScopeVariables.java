@@ -18,14 +18,25 @@ import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSetMultimap;
+import com.google.common.collect.Iterables;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Multimaps;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.sosy_lab.cpachecker.cfa.CFA;
+import org.sosy_lab.cpachecker.cfa.ast.AVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.AbstractSimpleDeclaration;
+import org.sosy_lab.cpachecker.cfa.model.ADeclarationEdge;
+import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
+import org.sosy_lab.cpachecker.util.CFATraversal;
+import org.sosy_lab.cpachecker.util.CFATraversal.DefaultCFAVisitor;
+import org.sosy_lab.cpachecker.util.CFATraversal.TraversalProcess;
+import org.sosy_lab.cpachecker.util.CFAUtils;
 import org.sosy_lab.cpachecker.util.ast.AstCfaRelation;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.PrecisionScope;
 
 /**
  * The variables of the input program that the scopes of a precision witness can name, by their
@@ -33,14 +44,18 @@ import org.sosy_lab.cpachecker.util.ast.AstCfaRelation;
  */
 public final class PrecisionScopeVariables {
 
+  private final CFA cfa;
   private final AstCfaRelation astCfaRelation;
   private final Supplier<ImmutableMap<String, AbstractSimpleDeclaration>> globalVariables;
   private final Supplier<ImmutableSetMultimap<String, AbstractSimpleDeclaration>>
       declaredVariablesPerFunction;
+  private final Supplier<ImmutableSet<CFANode>> loopHeads;
+  private final Supplier<ImmutableListMultimap<String, CFANode>> nodesAfterDeclarations;
 
   /** Requires the relation of the CFA to the AST of the program, i.e., a program in C. */
   public PrecisionScopeVariables(CFA pCfa) {
     checkArgument(pCfa.getAstCfaRelation() != null, "No relation of the CFA to the AST");
+    cfa = pCfa;
     astCfaRelation = pCfa.getAstCfaRelation();
     globalVariables =
         Suppliers.memoize(() ->
@@ -50,6 +65,18 @@ public final class PrecisionScopeVariables {
                     .filter(variable -> variable.getName().equals(variable.getOrigName()))));
     declaredVariablesPerFunction =
         Suppliers.memoize(() -> declaredVariablesPerFunction(pCfa, astCfaRelation));
+    loopHeads = Suppliers.memoize(() -> PrecisionScope.loopHeadsOf(pCfa));
+    nodesAfterDeclarations = Suppliers.memoize(() -> nodesAfterDeclarations(pCfa));
+  }
+
+  private static ImmutableListMultimap<String, CFANode> nodesAfterDeclarations(CFA pCfa) {
+    return CFAUtils.allEdges(pCfa)
+        .filter(ADeclarationEdge.class)
+        .filter(edge -> edge.getDeclaration() instanceof AVariableDeclaration)
+        .stream()
+        .collect(
+            ImmutableListMultimap.toImmutableListMultimap(
+                edge -> edge.getDeclaration().getQualifiedName(), CFAEdge::getSuccessor));
   }
 
   private static ImmutableSetMultimap<String, AbstractSimpleDeclaration>
@@ -126,5 +153,49 @@ public final class PrecisionScopeVariables {
                 variables.filter(variable ->
                     variable.getName().equals(variable.getOrigName())
                         || declaredInFunction.contains(variable.getQualifiedName()))));
+  }
+
+  /**
+   * The first node after the declaration of the given local variable at which a location scope
+   * starts that names the variable, or nothing if the variable goes out of scope before.
+   *
+   * @param pQualifiedName the name of the variable in CPAchecker, e.g., {@code main::i}
+   */
+  public Optional<CFANode> firstNodeNamingAfterDeclaration(String pQualifiedName) {
+    return nodesAfterDeclarations.get().get(pQualifiedName).stream()
+        .map(afterDeclaration -> firstNodeNaming(afterDeclaration, pQualifiedName))
+        .flatMap(Optional::stream)
+        .findFirst();
+  }
+
+  private Optional<CFANode> firstNodeNaming(CFANode pStart, String pQualifiedName) {
+    List<CFANode> naming = new ArrayList<>(1);
+    CFATraversal.dfs()
+        .ignoreFunctionCalls()
+        .traverseOnce(
+            pStart,
+            new DefaultCFAVisitor() {
+              @Override
+              public TraversalProcess visitNode(CFANode pNode) {
+                if (PrecisionScope.localPrecisionScopeFor(pNode, cfa, loopHeads.get()).isEmpty()) {
+                  return TraversalProcess.CONTINUE;
+                }
+                if (!names(pNode, pQualifiedName)) {
+                  // The block of the variable ended
+                  return TraversalProcess.SKIP;
+                }
+                naming.add(pNode);
+                return TraversalProcess.ABORT;
+              }
+            });
+    return naming.stream().findFirst();
+  }
+
+  private boolean names(CFANode pNode, String pQualifiedName) {
+    return variablesAt(pNode)
+        .map(variables ->
+            Iterables.any(
+                variables.values(), variable -> variable.getQualifiedName().equals(pQualifiedName)))
+        .orElse(false);
   }
 }
