@@ -3,12 +3,12 @@
 <benchmark tool="cpachecker" displayName="CPAchecker" walltimelimit="15 min" timelimit="250 min" hardtimelimit="260 min" memlimit="15 GB" cpuCores="16">
 
   <!-- Reviewer experiment E5: DBSE as in the paper on machines with 16 processing units -->
-  <!-- (AMD Ryzen 7 PRO 5750G: 8 physical cores, 2 hardware threads each), with 1, 8, and 16 -->
+  <!-- (Intel Core i9-9900: 8 physical cores, 2 hardware threads each), with 1, 8, and 16 -->
   <!-- of them. The speed-up is relative to the 1-core run on the same kind of machine. The -->
   <!-- memory limit stays at 15 GB for comparability, although memory-outs already grow with -->
   <!-- the number of threads on the paper machines. -->
 
-  <require cpuModel="AMD Ryzen 7 PRO 5750G with Radeon Graphics" />
+  <require cpuModel="Intel Core i9-9900 @ 3.10 GHz" />
 
   <option name="-XX:+UseG1GC"/>
   <option name="-XX:ParallelGCThreads=1"/>

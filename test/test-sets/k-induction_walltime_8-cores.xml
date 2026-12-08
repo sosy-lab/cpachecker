@@ -5,7 +5,7 @@
   <!-- Reviewer experiment E4: k-induction with continuously refined invariants, with the same -->
   <!-- encoding of the heap and of memory functions as PA and DBSE. -->
 
-  <require cpuModel="Intel Xeon E3-1230 v5 @ 3.40 GHz" />
+  <require cpuModel="Intel Core i9-9900 @ 3.10 GHz" />
 
   <option name="-XX:+UseG1GC"/>
   <option name="-XX:ParallelGCThreads=1"/>

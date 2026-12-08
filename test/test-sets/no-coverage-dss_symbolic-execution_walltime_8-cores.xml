@@ -7,7 +7,7 @@
   <!-- revision without it makes CPAchecker stop at once with an unknown command-line option, -->
   <!-- instead of silently running the baseline. -->
 
-  <require cpuModel="Intel Xeon E3-1230 v5 @ 3.40 GHz" />
+  <require cpuModel="Intel Core i9-9900 @ 3.10 GHz" />
 
   <option name="-XX:+UseG1GC"/>
   <option name="-XX:ParallelGCThreads=1"/>

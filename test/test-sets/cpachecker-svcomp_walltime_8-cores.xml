@@ -5,7 +5,7 @@
   <!-- Reviewer experiment E4: the SV-COMP configuration of the same CPAchecker revision, i.e., the -->
   <!-- strongest CPAchecker portfolio, under the limits of this evaluation instead of SV-COMP's. -->
 
-  <require cpuModel="Intel Xeon E3-1230 v5 @ 3.40 GHz" />
+  <require cpuModel="Intel Core i9-9900 @ 3.10 GHz" />
 
   <option name="-XX:+UseG1GC"/>
   <option name="-XX:ParallelGCThreads=1"/>
