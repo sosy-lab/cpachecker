@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map.Entry;
-import java.util.Set;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.Language;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
@@ -33,11 +32,9 @@ import org.sosy_lab.cpachecker.cfa.types.MachineModel;
 import org.sosy_lab.cpachecker.cfa.types.Type;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.PrecisionScopeVariables;
-import org.sosy_lab.cpachecker.util.yamlwitnessexport.YAMLWitnessExpressionType;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.FunctionPrecisionScope;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GlobalPrecisionScope;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.PrecisionExchangeEntry;
-import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.PrecisionType;
 
 public class ScopedRefinablePrecision extends RefinablePrecision {
 
@@ -104,20 +101,13 @@ public class ScopedRefinablePrecision extends RefinablePrecision {
     PrecisionScopeVariables variables = new PrecisionScopeVariables(pCfa);
     MachineModel machineModel = pCfa.getMachineModel();
 
-    ImmutableList.Builder<PrecisionExchangeEntry> entries = ImmutableList.builder();
-    Set<String> globalVariables =
+    MemoryLocationEntriesBuilder entries = new MemoryLocationEntriesBuilder();
+    entries.add(
+        new GlobalPrecisionScope(),
         asCExpressions(
             Iterables.filter(rawPrecision, variable -> !variable.isOnFunctionStack()),
             variables.globalVariables(),
-            machineModel);
-    if (!globalVariables.isEmpty()) {
-      entries.add(
-          new PrecisionExchangeEntry(
-              YAMLWitnessExpressionType.C,
-              new GlobalPrecisionScope(),
-              PrecisionType.MEMORY_LOCATIONS,
-              ImmutableList.copyOf(globalVariables)));
-    }
+            machineModel));
 
     ImmutableListMultimap<String, MemoryLocation> functionWideVariables =
         Multimaps.index(
@@ -125,19 +115,12 @@ public class ScopedRefinablePrecision extends RefinablePrecision {
             MemoryLocation::getFunctionName);
     for (Entry<String, Collection<MemoryLocation>> functionEntry :
         functionWideVariables.asMap().entrySet()) {
-      Set<String> expressions =
+      entries.add(
+          new FunctionPrecisionScope(functionEntry.getKey()),
           asCExpressions(
               functionEntry.getValue(),
               variables.variablesIn(functionEntry.getKey()),
-              machineModel);
-      if (!expressions.isEmpty()) {
-        entries.add(
-            new PrecisionExchangeEntry(
-                YAMLWitnessExpressionType.C,
-                new FunctionPrecisionScope(functionEntry.getKey()),
-                PrecisionType.MEMORY_LOCATIONS,
-                ImmutableList.copyOf(expressions)));
-      }
+              machineModel));
     }
 
     return entries.build();

@@ -10,12 +10,18 @@ package org.sosy_lab.cpachecker.core.defaults.precision;
 
 import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.base.Preconditions.checkState;
+import static org.sosy_lab.common.collect.Collections3.transformedImmutableListCopy;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Maps;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.SequencedMap;
+import java.util.Set;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.ast.AbstractSimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
@@ -24,6 +30,10 @@ import org.sosy_lab.cpachecker.cfa.types.Type;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.YAMLWitnessExpressionType;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.PrecisionExchangeEntry;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.PrecisionScope;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.PrecisionType;
 
 public abstract class RefinablePrecision extends VariableTrackingPrecision {
 
@@ -57,6 +67,36 @@ public abstract class RefinablePrecision extends VariableTrackingPrecision {
       }
     }
     return expressions.build();
+  }
+
+  /** Builds the entries of a precision witness from the C expressions of memory locations. */
+  protected static final class MemoryLocationEntriesBuilder {
+
+    // Several CFA nodes may describe the same scope, for example all nodes of one statement, so the
+    // expressions are collected per scope to export every scope exactly once.
+    private final SequencedMap<PrecisionScope, Set<String>> expressionsPerScope =
+        new LinkedHashMap<>();
+
+    /** Adds the given expressions to the given scope. A scope without any is left out. */
+    void add(PrecisionScope pScope, Set<String> pExpressions) {
+      if (!pExpressions.isEmpty()) {
+        expressionsPerScope
+            .computeIfAbsent(pScope, _ -> new LinkedHashSet<>())
+            .addAll(pExpressions);
+      }
+    }
+
+    /** Returns one entry per scope, in the order the scopes were added first. */
+    ImmutableList<PrecisionExchangeEntry> build() {
+      return transformedImmutableListCopy(
+          expressionsPerScope.entrySet(),
+          entry ->
+              new PrecisionExchangeEntry(
+                  YAMLWitnessExpressionType.C,
+                  entry.getKey(),
+                  PrecisionType.MEMORY_LOCATIONS,
+                  ImmutableList.copyOf(entry.getValue())));
+    }
   }
 
   private final VariableTrackingPrecision baseline;

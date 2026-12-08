@@ -9,7 +9,6 @@
 package org.sosy_lab.cpachecker.core.defaults.precision;
 
 import static com.google.common.base.Preconditions.checkArgument;
-import static org.sosy_lab.common.collect.Collections3.transformedImmutableListCopy;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -19,13 +18,9 @@ import com.google.common.collect.Multimap;
 import java.io.IOException;
 import java.io.Writer;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.SequencedMap;
-import java.util.Set;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.Language;
 import org.sosy_lab.cpachecker.cfa.ast.AbstractSimpleDeclaration;
@@ -34,11 +29,9 @@ import org.sosy_lab.cpachecker.cfa.types.Type;
 import org.sosy_lab.cpachecker.util.ast.AstCfaRelation;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.PrecisionScopeVariables;
-import org.sosy_lab.cpachecker.util.yamlwitnessexport.YAMLWitnessExpressionType;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.FunctionPrecisionScope;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.PrecisionExchangeEntry;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.PrecisionScope;
-import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.PrecisionType;
 
 class LocalizedRefinablePrecision extends RefinablePrecision {
 
@@ -98,10 +91,7 @@ class LocalizedRefinablePrecision extends RefinablePrecision {
     }
     PrecisionScopeVariables variables = new PrecisionScopeVariables(pCfa);
     ImmutableSet<CFANode> loopHeads = PrecisionScope.loopHeadsOf(pCfa);
-
-    // Several CFA nodes may describe the same scope, for example all nodes of one statement, so
-    // collect the memory locations per scope to export every scope exactly once.
-    SequencedMap<PrecisionScope, Set<String>> variablesPerScope = new LinkedHashMap<>();
+    MemoryLocationEntriesBuilder entries = new MemoryLocationEntriesBuilder();
 
     for (CFANode currentLocation : rawPrecision.keySet()) {
       String functionName = currentLocation.getFunctionName();
@@ -115,23 +105,12 @@ class LocalizedRefinablePrecision extends RefinablePrecision {
               ? variables.variablesAt(currentLocation).orElse(ImmutableMap.of())
               : variables.variablesIn(functionName);
 
-      Set<String> expressions =
-          asCExpressions(rawPrecision.get(currentLocation), namedVariables, pCfa.getMachineModel());
-      if (!expressions.isEmpty()) {
-        variablesPerScope
-            .computeIfAbsent(precisionScope, _ -> new LinkedHashSet<>())
-            .addAll(expressions);
-      }
+      entries.add(
+          precisionScope,
+          asCExpressions(
+              rawPrecision.get(currentLocation), namedVariables, pCfa.getMachineModel()));
     }
-
-    return transformedImmutableListCopy(
-        variablesPerScope.entrySet(),
-        entry ->
-            new PrecisionExchangeEntry(
-                YAMLWitnessExpressionType.C,
-                entry.getKey(),
-                PrecisionType.MEMORY_LOCATIONS,
-                ImmutableList.copyOf(entry.getValue())));
+    return entries.build();
   }
 
   @Override
