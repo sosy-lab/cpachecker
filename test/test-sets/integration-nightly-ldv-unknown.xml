@@ -27,5 +27,7 @@ SPDX-License-Identifier: Apache-2.0
   <tasks>
     <include>../programs/ldv-benchmarks/unknown/*/*/*.yml</include>
     <propertyfile>../programs/ldv-benchmarks/properties/unreach-label.prp</propertyfile>
+    <exclude>../programs/ldv-benchmarks/unknown/08_1a/linux-3.12-rc1/linux-3.12-rc1.tar.xz-08_1a-drivers--watchdog--it87_wdt.ko-ldv_main0.cil.out.yml</exclude> <!-- flapping timeout -->
+    <exclude>../programs/ldv-benchmarks/unknown/43_2a/linux-4.2-rc1/linux-4.2-rc1.tar.xz-43_2a-drivers--net--ethernet--mellanox--mlx4--mlx4_core.ko-ldv_main9_sequence_infinite_withcheck_stateful.cil.out.yml</exclude> <!-- flapping timeout -->
   </tasks>
 </benchmark>

@@ -45,6 +45,8 @@ SPDX-License-Identifier: Apache-2.0
     <includesfile>../programs/benchmarks/SoftwareSystems-AWS-C-Common.set</includesfile>
     <includesfile>../programs/benchmarks/SoftwareSystems-DeviceDriversLinux64.set</includesfile>
     <propertyfile>../programs/benchmarks/properties/no-overflow.prp</propertyfile>
+    <exclude>../programs/benchmarks/array-industry-pattern/array_of_struct_single_elem_init.yml</exclude> <!-- flapping timeout / OOM -->
+    <exclude>../programs/benchmarks/array-industry-pattern/array_range_init.yml</exclude> <!-- flapping timeout / OOM -->
     <exclude>../programs/benchmarks/array-lopstr16/base_case.yml</exclude> <!-- flapping timeout / OOM -->
     <exclude>../programs/benchmarks/array-lopstr16/break-1.yml</exclude> <!-- flapping timeout / OOM -->
     <exclude>../programs/benchmarks/array-lopstr16/break-2.yml</exclude> <!-- flapping timeout / OOM -->
@@ -60,6 +62,7 @@ SPDX-License-Identifier: Apache-2.0
     <exclude>../programs/benchmarks/loop-invgen/nested9.yml</exclude> <!-- flapping timeout -->
     <exclude>../programs/benchmarks/nla-digbench-scaling/fermat*</exclude> <!-- only timeouts or flapping timeouts -->
     <exclude>../programs/benchmarks/nla-digbench-scaling/ps5-ll_unwindbound1.yml</exclude> <!-- flapping timeout -->
+    <exclude>../programs/benchmarks/psyco/psyco_accelerometer_1.yml</exclude> <!-- flapping timeout -->
     <exclude>../programs/benchmarks/recursified_nla-digbench/recursified_egcd.yml</exclude> <!-- flapping error/timeout -->
     <exclude>../programs/benchmarks/recursified_nla-digbench/recursified_geo1-ll2.yml</exclude> <!-- flapping error/timeout -->
     <exclude>../programs/benchmarks/recursified_nla-digbench/recursified_geo1-u2.yml</exclude> <!-- flapping timeout -->

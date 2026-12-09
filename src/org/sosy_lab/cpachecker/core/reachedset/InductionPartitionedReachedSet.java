@@ -41,7 +41,8 @@ import org.sosy_lab.cpachecker.util.AbstractStates;
  * succeeds; coverage and merging remain governed by the CPAs' own operators. To actually benefit
  * from it, the callstack and loop-bound CPAs need to be configured to compare states accordingly,
  * see {@code cpa.callstack.domain=FLATPCC} and {@code cpa.loopbound.domain=RANGE}. The
- * configuration {@code includes/kInduction-step-case-relaxed.properties} combines the three.
+ * configuration {@code components/kInduction/kInduction-step-case-relaxed.properties} combines the
+ * three.
  *
  * <p>One exception is necessary: in BMC mode, target states are predicate abstraction states, which
  * cover each other regardless of their block formulas. If another component, such as the loop-bound
