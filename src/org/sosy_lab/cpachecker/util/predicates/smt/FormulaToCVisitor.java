@@ -511,7 +511,7 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     int start = builder.length();
     int bitWidth = bitWidthOf(pExtraction);
     int operandBitWidth = bitWidthOf(pOperand);
-    boolean isSignBit = bitWidth == 1 && lowestBit.getAsInt() == operandBitWidth - 1;
+    boolean isSignBit = bitWidth == 1 && lowestBit.orElseThrow() == operandBitWidth - 1;
     if (isSignBit
         && !isReadAsSigned(bitWidth)
         && integerTypeOf(operandBitWidth, true).isPresent()) {
@@ -526,9 +526,9 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     if (!fmgr.visit(pOperand, this)) {
       return false;
     }
-    if (lowestBit.getAsInt() > 0) {
+    if (lowestBit.orElseThrow() > 0) {
       // the bits above the extracted ones do not matter, so the shift may be arithmetic
-      builder.insert(start, "( ").append(" >> ").append(lowestBit.getAsInt()).append(" )");
+      builder.insert(start, "( ").append(" >> ").append(lowestBit.orElseThrow()).append(" )");
     }
     return convertToBitWidth(start, bitWidth, isReadAsSigned(bitWidth));
   }
