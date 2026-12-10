@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
            memlimit="7 GB"
            cpuCores="2">
 
-  <option name="--no-out-files"/>
+  <option name="--no-output-files"/>
 
   <!-- Java heap limit -->
   <option name="--heap">7000M</option>
