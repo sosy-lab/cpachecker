@@ -36,6 +36,7 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.symbolic_exe
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.symbolic_execution.SymbolicBlockAnalysis.BlockEncoding;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.symbolic_execution.SymbolicBlockAnalysis.SafeAnalysisResult;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.symbolic_execution.SymbolicBlockAnalysis.UnsafeAnalysisResult;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.symbolic_execution.SymbolicBlockExecutionStatistics.AlarmSite;
 import org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.PathFormula;
@@ -88,6 +89,16 @@ public final class SymbolicBlockWorker {
 
   /** See {@link SymbolicBlockExecutionOptions#alwaysPropagateViolationConditions()}. */
   private final boolean alwaysPropagateViolationConditions;
+
+  /** See {@link SymbolicBlockExecutionOptions#checkCoverage()}. */
+  private final boolean checkCoverage;
+
+  /**
+   * Whether the two directions may meet in this block, see {@link
+   * SymbolicBlockExecutionOptions#earlyMeeting()}. They always may in the root block, where
+   * distributed summary synthesis reports a violation condition that reaches the program entry.
+   */
+  private final boolean meetsEarly;
 
   private final DssMessageFactory dssMessageFactory;
   private final SymbolicBlockExecutionStatistics statistics;
@@ -177,6 +188,8 @@ public final class SymbolicBlockWorker {
     subtractKnownStates = pOptions.subtractKnownStates();
     batchConditions = pOptions.batchConditions();
     alwaysPropagateViolationConditions = pOptions.alwaysPropagateViolationConditions();
+    checkCoverage = pOptions.checkCoverage();
+    meetsEarly = pOptions.earlyMeeting() || pBlockNode.isRoot();
     preconditionCoverage = new CoverageBudget(pOptions.longestForwardCoveragePause());
     violationConditionCoverage = new CoverageBudget(pOptions.longestBackwardCoveragePause());
   }
@@ -399,6 +412,13 @@ public final class SymbolicBlockWorker {
       BooleanFormula pCondition,
       List<BooleanFormula> pKnown)
       throws SolverException, InterruptedException {
+    if (!checkCoverage) {
+      // only a condition without states is covered, namely by nothing
+      return coverageCache.answer(
+          CoverageCache.keyOf(pConditionsInSmtLib, ImmutableList.of()),
+          true,
+          () -> pAnalysis.isCovered(pCondition, ImmutableList.of()));
+    }
     boolean allowed = pBudget.allowsCheck();
     boolean covered =
         coverageCache.answer(
@@ -458,10 +478,13 @@ public final class SymbolicBlockWorker {
     if (context.targetCondition != null
         && pAnalysis.isSatisfiable(newEntryStates, context.targetCondition)) {
       // a target location inside the block is reachable
-      return ImmutableList.of(violation());
+      return ImmutableList.of(violation(AlarmSite.TARGET));
     }
     AnalysisResult result =
-        analyze(pAnalysis, newEntryStates, pAnalysis.or(context.violationConditionsAtExit));
+        meetsEarly
+            ? analyze(pAnalysis, newEntryStates, pAnalysis.or(context.violationConditionsAtExit))
+            : new SafeAnalysisResult(
+                pAnalysis.and(newEntryStates, ensureParsedFor(pAnalysis).blockFormula));
     return switch (result) {
       case SafeAnalysisResult safe -> {
         if (postconditionReceivers.isEmpty()) {
@@ -475,7 +498,7 @@ public final class SymbolicBlockWorker {
                 AlgorithmStatus.SOUND_AND_PRECISE,
                 content(pAnalysis.serialize(pAnalysis.postcondition(safe.getResult(), exitSsa)))));
       }
-      case UnsafeAnalysisResult ignore -> ImmutableList.of(violation());
+      case UnsafeAnalysisResult ignore -> ImmutableList.of(violation(AlarmSite.FORWARD_MEETING));
     };
   }
 
@@ -520,7 +543,7 @@ public final class SymbolicBlockWorker {
     // A block without a precondition sends the preimage of all entry states to its predecessors. A
     // block with one either keeps the condition to itself and only checks its preconditions against
     // it, or, with the option, sends the same preimage and checks its preconditions against that.
-    boolean propagates = !isInitialized || alwaysPropagateViolationConditions;
+    boolean propagates = !isInitialized || alwaysPropagateViolationConditions || !meetsEarly;
     AnalysisResult result =
         analyze(
             pAnalysis,
@@ -539,14 +562,15 @@ public final class SymbolicBlockWorker {
       case UnsafeAnalysisResult unsafe -> {
         if (!propagates) {
           // was computed with concrete states
-          yield ImmutableList.of(violation());
+          yield ImmutableList.of(violation(AlarmSite.BACKWARD_MEETING));
         }
         BooleanFormula preimage = pAnalysis.preimage(unsafe.getResult());
         // The preimage is exactly the entry states that reach the violation condition, so meeting
         // it is the same check as the analysis with the preconditions as the precondition.
-        if (isInitialized
+        if (meetsEarly
+            && isInitialized
             && pAnalysis.isSatisfiable(pAnalysis.or(context.preconditions), preimage)) {
-          yield ImmutableList.of(violation());
+          yield ImmutableList.of(violation(AlarmSite.BACKWARD_MEETING));
         }
         statistics.violationConditionsSent.increment();
         yield ImmutableList.of(violationConditionMessage(pAnalysis.serialize(preimage)));
@@ -628,8 +652,15 @@ public final class SymbolicBlockWorker {
         blockNode.getId(), AlgorithmStatus.SOUND_AND_PRECISE, content(pFormula));
   }
 
-  private DssMessage violation() {
+  /**
+   * The message that reports a violation, found at the given site. In the root block, every meeting
+   * of the two directions counts as found at the root, where distributed summary synthesis finds
+   * its violations, too.
+   */
+  private DssMessage violation(AlarmSite pSite) {
     logger.log(Level.FINE, "Block", blockNode.getId(), "found a violation");
+    statistics.recordAlarmSite(
+        blockNode.isRoot() && pSite != AlarmSite.TARGET ? AlarmSite.ROOT : pSite);
     return dssMessageFactory.createDssResultMessage(blockNode.getId(), Result.FALSE);
   }
 

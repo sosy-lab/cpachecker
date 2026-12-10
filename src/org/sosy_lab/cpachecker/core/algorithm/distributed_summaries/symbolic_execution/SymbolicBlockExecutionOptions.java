@@ -117,6 +117,27 @@ final class SymbolicBlockExecutionOptions {
   @Option(
       secure = true,
       description =
+          "Whether a block checks if a new condition adds states to the conditions it knows and"
+              + " drops it if not. Without this, a block only drops a condition without any states"
+              + " and analyzes and propagates every other one, so the exploration terminates on no"
+              + " loop. Only for measuring what the checks contribute.")
+  private boolean checkCoverage = true;
+
+  @Option(
+      secure = true,
+      description =
+          "Whether the two directions may meet in any block: a precondition that reaches a stored"
+              + " violation condition, or the preimage of a violation condition that meets a"
+              + " stored precondition, is an alarm. Without this, an alarm is only reported where"
+              + " distributed summary synthesis reports one: in the root block, or in a block whose"
+              + " precondition reaches a target location inside it. Every other block then sends"
+              + " every preimage to its predecessors and checks its preconditions against nothing."
+              + " Only for measuring what meeting early contributes.")
+  private boolean earlyMeeting = true;
+
+  @Option(
+      secure = true,
+      description =
           "Whether a block is initialized only once a condition reaches it, instead of all blocks"
               + " at the start. Initializing a block encodes it, which is by far the most"
               + " expensive step of a block that never runs, and a block sends nothing before it"
@@ -209,6 +230,14 @@ final class SymbolicBlockExecutionOptions {
 
   boolean alwaysPropagateViolationConditions() {
     return alwaysPropagateViolationConditions;
+  }
+
+  boolean checkCoverage() {
+    return checkCoverage;
+  }
+
+  boolean earlyMeeting() {
+    return earlyMeeting;
   }
 
   int forwardBlocksPerBackward() {

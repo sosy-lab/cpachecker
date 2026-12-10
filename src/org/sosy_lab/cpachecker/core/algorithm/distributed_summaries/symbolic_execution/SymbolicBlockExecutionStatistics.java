@@ -11,6 +11,7 @@ package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.symbolic_ex
 import java.io.PrintStream;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import org.jspecify.annotations.Nullable;
 import org.sosy_lab.common.time.TimeSpan;
@@ -57,6 +58,31 @@ final class SymbolicBlockExecutionStatistics implements Statistics {
   final LongAdder contextSwitches = new LongAdder();
   final LongAdder stolenBlocks = new LongAdder();
 
+  /** Where the analysis found an alarm. */
+  enum AlarmSite {
+    /** A precondition reaches a target location inside its block. */
+    TARGET("target location inside a block"),
+    /** A precondition reaches a violation condition stored in a block other than the root. */
+    FORWARD_MEETING("precondition meets violation condition"),
+    /** A violation condition meets a precondition stored in a block other than the root. */
+    BACKWARD_MEETING("violation condition meets precondition"),
+    /** The two directions meet in the root block, where distributed summary synthesis would. */
+    ROOT("root block");
+
+    private final String description;
+
+    AlarmSite(String pDescription) {
+      description = pDescription;
+    }
+
+    @Override
+    public String toString() {
+      return description;
+    }
+  }
+
+  private final AtomicReference<@Nullable AlarmSite> alarmSite = new AtomicReference<>();
+
   private volatile ProofTracker.@Nullable Proof proof;
   private volatile String decomposition = "none";
   private volatile int blocks;
@@ -69,6 +95,11 @@ final class SymbolicBlockExecutionStatistics implements Statistics {
 
   Optional<ProofTracker.Proof> proof() {
     return Optional.ofNullable(proof);
+  }
+
+  /** Records where the first alarm was found; later alarms do not change the verdict. */
+  void recordAlarmSite(AlarmSite pSite) {
+    alarmSite.compareAndSet(null, pSite);
   }
 
   void setDecomposition(String pDecomposition) {
@@ -93,6 +124,7 @@ final class SymbolicBlockExecutionStatistics implements Statistics {
         .put("Number of static memory objects", staticBases.sum())
         .put("Number of blocks that allocate memory", allocatingBlocks.sum())
         .putIf(proof != null, "Proof", String.valueOf(proof))
+        .putIf(alarmSite.get() != null, "Alarm site", String.valueOf(alarmSite.get()))
         .put(decompositionTime)
         .put(targetLocationTime)
         .put(encodingTime.title, encodingTime)
