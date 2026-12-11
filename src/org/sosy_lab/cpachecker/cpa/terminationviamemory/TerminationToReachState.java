@@ -8,6 +8,7 @@
 
 package org.sosy_lab.cpachecker.cpa.terminationviamemory;
 
+import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
 
 import com.google.common.collect.ImmutableList;
@@ -82,6 +83,15 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
   /** Available transition predicates to use. */
   private final ImmutableSet<PartitionedRelationFormula> transitionPredicates;
 
+  /**
+   * Whether the transition invariants of this abstract state form a fix-point for the loop head of
+   * this abstract state, i.e., a transition invariant that was checked for this loop with a
+   * fix-point check. Only then, the abstract state may cover the next visit of its loop head.
+   * Transition invariants that are only kept without a fix-point (e.g., the inductive transition
+   * predicates for the witness) must not cover other states.
+   */
+  private final boolean isFixPoint;
+
   private final Optional<PathFormula> pathFormulaFull;
   private final PathSequence pathSequence;
 
@@ -102,6 +112,41 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
       ImmutableList<LoopHeadVisit> pLoopHeadVisits,
       ImmutableSet<PartitionedRelationFormula> pTransitionInvariants,
       ImmutableSet<PartitionedRelationFormula> pAvailableTransitionPredicates) {
+    this(
+        pStoredValues,
+        pNumberOfIterations,
+        pPathFormulaForIteration,
+        pPathFormulaForPrefix,
+        pPathFormulaAtLastVisit,
+        pPathFormulaSinceLastVisit,
+        pPathFormulaFull,
+        pPathSequence,
+        pLoopHeadVisits,
+        pTransitionInvariants,
+        pAvailableTransitionPredicates,
+        /* pIsFixPoint= */ false);
+  }
+
+  /**
+   * Creates an abstract state whose transition invariants form a fix-point for its loop head if
+   * {@code pIsFixPoint} is true, see {@link #isFixPoint()}.
+   */
+  public TerminationToReachState(
+      ImmutableMap<ProgramCounter, ImmutableMap<Integer, SSAMap>> pStoredValues,
+      ImmutableMap<ProgramCounter, Integer> pNumberOfIterations,
+      ImmutableMap<ProgramCounter, PathFormula> pPathFormulaForIteration,
+      Optional<PathFormula> pPathFormulaForPrefix,
+      ImmutableMap<ProgramCounter, PathFormula> pPathFormulaAtLastVisit,
+      ImmutableMap<ProgramCounter, PathFormula> pPathFormulaSinceLastVisit,
+      Optional<PathFormula> pPathFormulaFull,
+      PathSequence pPathSequence,
+      ImmutableList<LoopHeadVisit> pLoopHeadVisits,
+      ImmutableSet<PartitionedRelationFormula> pTransitionInvariants,
+      ImmutableSet<PartitionedRelationFormula> pAvailableTransitionPredicates,
+      boolean pIsFixPoint) {
+    checkArgument(
+        !pIsFixPoint || !pTransitionInvariants.isEmpty(),
+        "A fix-point needs a transition invariant");
 
     storedValues = pStoredValues;
     numberOfIterations = pNumberOfIterations;
@@ -115,6 +160,7 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
     isTarget = false;
     transitionInvariants = pTransitionInvariants;
     transitionPredicates = pAvailableTransitionPredicates;
+    isFixPoint = pIsFixPoint;
     numberOfTargetStateVisitsBeforeInfiniteLoop = 0;
   }
 
@@ -131,6 +177,7 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
     isTarget = false;
     transitionInvariants = ImmutableSet.of();
     transitionPredicates = ImmutableSet.of();
+    isFixPoint = false;
     numberOfTargetStateVisitsBeforeInfiniteLoop = pNumberOfTargetStateVisitsBeforeInfiniteLoop;
   }
 
@@ -234,6 +281,14 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
     return transitionPredicates;
   }
 
+  /**
+   * Returns whether the transition invariants of this abstract state were proven to be a fix-point
+   * for its loop head, such that this abstract state may cover the next visit of its loop head.
+   */
+  public boolean isFixPoint() {
+    return isFixPoint;
+  }
+
   @Override
   public int hashCode() {
     return Objects.hash(transitionInvariants, isTarget);
@@ -267,6 +322,7 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
         && transitionInvariants.equals(other.getTransitionInvariants())
         && !transitionInvariants.isEmpty()
         && !other.getTransitionInvariants().isEmpty()
+        && isFixPoint == other.isFixPoint()
         && isTarget == other.isTarget();
   }
 

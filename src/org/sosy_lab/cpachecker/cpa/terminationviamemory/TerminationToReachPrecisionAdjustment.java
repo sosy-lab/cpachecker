@@ -453,7 +453,8 @@ public class TerminationToReachPrecisionAdjustment implements PrecisionAdjustmen
               withTransitionInvariantsAtLastVisit(
                   terminationState.getLoopHeadVisits(), builderTransitionInvariants.build()),
               builderTransitionInvariants.build(),
-              builderTransitionPredicates.build());
+              builderTransitionPredicates.build(),
+              /* pIsFixPoint= */ true);
       return Optional.of(result.withAbstractState(newTerminationState));
     }
     return Optional.empty();

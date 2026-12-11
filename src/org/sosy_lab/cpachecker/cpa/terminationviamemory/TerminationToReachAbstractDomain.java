@@ -54,7 +54,10 @@ public class TerminationToReachAbstractDomain implements AbstractDomain {
           .getTransitionPredicates()
           .equals(reachedTerminationState.getTransitionPredicates());
     }
-    return !reachedTerminationState.getTransitionInvariants().isEmpty()
+    // Only a fix-point summarizes all further iterations of the loop. The transition invariants
+    // of an abstract state without a fix-point (which are kept, e.g., for the witness) may come
+    // from another loop and are not checked to exclude a repeated state of this loop.
+    return reachedTerminationState.isFixPoint()
         && isSubsequence(
             newTerminationState.getPathSequence(), reachedTerminationState.getPathSequence());
   }
