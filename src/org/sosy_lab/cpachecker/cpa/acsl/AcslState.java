@@ -95,6 +95,7 @@ public class AcslState implements AcslReportingState {
   public AcslPredicate getAcslPredicate(CFANode pNode, FileLocation pLoc) {
     return invariants.get(pNode).stream()
         .map(provider -> provider.toInvariant(scope, pLoc, logger))
+        .filter(Objects::nonNull)
         .reduce((p1, p2) -> new AcslBinaryPredicate(pLoc, p1, p2, AcslBinaryPredicateOperator.AND))
         .orElse(null);
   }

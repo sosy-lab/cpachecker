@@ -51,7 +51,7 @@ public class AcslTransferRelation extends SingleEdgeTransferRelation {
       this.hasNestedLoop = false;
     } else {
       this.hasNestedLoop = hasNestedLoops(cfa.getLoopStructure().orElseThrow());
-      if (hasNestedLoop){
+      if (hasNestedLoop) {
         logger.log(
             Level.WARNING, "Generating ACSL Loop invariants with nested loops is not implemented.");
       }
