@@ -77,6 +77,11 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
    * state. If the transition invariant does not hold in another branch, we weaken it with another
    * candidate transition invariant. This set represents a conjunction of all possible transition
    * invariants at this location.
+   *
+   * <p>Every element is a transition invariant of the loop at this abstract state, i.e., it was
+   * established with a fix-point check, because an abstract state with transition invariants covers
+   * the next visit of its loop head. Transition predicates that are only inductive for the last
+   * iteration, without a fix-point, belong to {@link #transitionPredicates} only.
    */
   private final ImmutableSet<PartitionedRelationFormula> transitionInvariants;
 
