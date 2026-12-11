@@ -269,12 +269,16 @@ public class MPOROptions {
               + " counters) are also labels within a thread simulation?")
   private boolean validateProgramCounters = true;
 
+  private final Configuration config;
+
   /**
    * Returns an instance of {@link MPOROptions} with the {@link Option}s set based on {@code
    * pConfig}.
    */
   public MPOROptions(Configuration pConfig) throws InvalidConfigurationException {
     pConfig.inject(this);
+
+    config = pConfig;
     handleOptionRejections();
   }
 
@@ -567,5 +571,9 @@ public class MPOROptions {
 
   public boolean validateProgramCounters() {
     return validateProgramCounters;
+  }
+
+  public Configuration getConfig() {
+    return config;
   }
 }

@@ -7,7 +7,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 
-#include <assert.h>
+extern void abort(void);
+
+void reach_error(void) {}
+void __VERIFIER_error(void) {}
+
+void __VERIFIER_assert(int cond) {
+  if (!cond) {
+    // Calls the error functions of both unreach-call variants (SV-COMP and CPAchecker tests).
+    ERROR: { reach_error(); __VERIFIER_error(); abort(); }
+  }
+}
 
 
 int fooPlus(int a, int b) {
@@ -68,14 +78,14 @@ int main() {
   // Start with testing giving function pointers to functions and executing the function behind the pointer in a called function
   // Function pointers without arguments
   int (*barFunctionPtrNoAddressOp)() = bar;
-  assert(useNoArgFunctionPointerGiven(barFunctionPtrNoAddressOp) == 123);
+  __VERIFIER_assert(useNoArgFunctionPointerGiven(barFunctionPtrNoAddressOp) == 123);
 
   int (*barFunctionPtrWithAddressOp)();
   barFunctionPtrWithAddressOp = &revBar;
-  assert(useNoArgFunctionPointerGiven(barFunctionPtrWithAddressOp) == 321);
+  __VERIFIER_assert(useNoArgFunctionPointerGiven(barFunctionPtrWithAddressOp) == 321);
 
-  assert(barFunctionPtrNoAddressOp() == 123); // barFunctionPtrNoAddressOp is still working and pointing to the correct function
-  assert(barFunctionPtrWithAddressOp() == 321); // barFunctionPtrWithAddressOp is still working and pointing to the correct function
+  __VERIFIER_assert(barFunctionPtrNoAddressOp() == 123); // barFunctionPtrNoAddressOp is still working and pointing to the correct function
+  __VERIFIER_assert(barFunctionPtrWithAddressOp() == 321); // barFunctionPtrWithAddressOp is still working and pointing to the correct function
 
 
   // Function pointers with simple arguments
@@ -83,33 +93,33 @@ int main() {
   fooFunctionPtrNoAddressOp = fooPlus;
   int (*fooFunctionPtrWithAddressOp)(int,int) = &fooMul;
 
-  assert(useTwoArgFunctionPointerGiven(1, 3, fooFunctionPtrNoAddressOp) == 4);
-  assert(useTwoArgFunctionPointerGiven(1, 3, fooFunctionPtrWithAddressOp) == 3);
+  __VERIFIER_assert(useTwoArgFunctionPointerGiven(1, 3, fooFunctionPtrNoAddressOp) == 4);
+  __VERIFIER_assert(useTwoArgFunctionPointerGiven(1, 3, fooFunctionPtrWithAddressOp) == 3);
 
-  assert(fooFunctionPtrNoAddressOp(1, 3) == 4); // fooFunctionPtrNoAddressOp is still working and pointing to the correct function
-  assert(fooFunctionPtrWithAddressOp(1, 3) == 3); // fooFunctionPtrWithAddressOp is still working and pointing to the correct function
+  __VERIFIER_assert(fooFunctionPtrNoAddressOp(1, 3) == 4); // fooFunctionPtrNoAddressOp is still working and pointing to the correct function
+  __VERIFIER_assert(fooFunctionPtrWithAddressOp(1, 3) == 3); // fooFunctionPtrWithAddressOp is still working and pointing to the correct function
 
 
   // Test creation and return of function pointers in methods.
   // We override the existing ones, but in reverse!
   fooFunctionPtrNoAddressOp = returnFunctionDependingOnInput(0); // fooFunctionPtrNoAddressOp is assigned fooMult()!
-  assert(fooFunctionPtrNoAddressOp(1, 3) == 3);
+  __VERIFIER_assert(fooFunctionPtrNoAddressOp(1, 3) == 3);
   fooFunctionPtrWithAddressOp = returnFunctionDependingOnInput(1); // fooFunctionPtrWithAddressOp is assigned fooPlus()!
-  assert(fooFunctionPtrWithAddressOp(1, 3) == 4);
+  __VERIFIER_assert(fooFunctionPtrWithAddressOp(1, 3) == 4);
 
-  assert(useTwoArgFunctionPointerGiven(1, 3, fooFunctionPtrNoAddressOp) == 3);
-  assert(useTwoArgFunctionPointerGiven(1, 3, fooFunctionPtrWithAddressOp) == 4);
+  __VERIFIER_assert(useTwoArgFunctionPointerGiven(1, 3, fooFunctionPtrNoAddressOp) == 3);
+  __VERIFIER_assert(useTwoArgFunctionPointerGiven(1, 3, fooFunctionPtrWithAddressOp) == 4);
 
 
   // Test creation and execution of function pointers in methods.
-  assert(getAndUseTwoArgFunctionPointerGiven(2, 4, 0) == 8); // fooMult(2, 4)
-  assert(getAndUseTwoArgFunctionPointerGiven(3, 6, 1) == 9); // fooPlus(3, 6)
+  __VERIFIER_assert(getAndUseTwoArgFunctionPointerGiven(2, 4, 0) == 8); // fooMult(2, 4)
+  __VERIFIER_assert(getAndUseTwoArgFunctionPointerGiven(3, 6, 1) == 9); // fooPlus(3, 6)
 
   // useTwoArgFunctionPointerGiven(1, 1, fooFunctionPtrNoAddressOp) = 1 -> fooPlus(2,4) = 6
-  assert(getAndUseTwoArgFunctionPointerGiven(2, 4, useTwoArgFunctionPointerGiven(1, 1, fooFunctionPtrNoAddressOp)) == 6);
+  __VERIFIER_assert(getAndUseTwoArgFunctionPointerGiven(2, 4, useTwoArgFunctionPointerGiven(1, 1, fooFunctionPtrNoAddressOp)) == 6);
 
   // useTwoArgFunctionPointerGiven(0, 0, fooFunctionPtrWithAddressOp) = 0 -> fooMult(3,6) = 18
-  assert(getAndUseTwoArgFunctionPointerGiven(3, 6, useTwoArgFunctionPointerGiven(0, 0, fooFunctionPtrWithAddressOp)) == 18);
+  __VERIFIER_assert(getAndUseTwoArgFunctionPointerGiven(3, 6, useTwoArgFunctionPointerGiven(0, 0, fooFunctionPtrWithAddressOp)) == 18);
 
   return 0;
 }
