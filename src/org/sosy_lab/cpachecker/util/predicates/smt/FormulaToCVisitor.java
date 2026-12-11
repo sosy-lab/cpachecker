@@ -14,10 +14,13 @@ import com.google.common.collect.Sets;
 import java.math.BigInteger;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 import org.sosy_lab.cpachecker.cfa.types.MachineModel;
 import org.sosy_lab.cpachecker.cfa.types.c.CNumericTypes;
 import org.sosy_lab.cpachecker.cfa.types.c.CSimpleType;
+import org.sosy_lab.java_smt.api.BitvectorFormula;
 import org.sosy_lab.java_smt.api.BooleanFormula;
 import org.sosy_lab.java_smt.api.Formula;
 import org.sosy_lab.java_smt.api.FormulaType;
@@ -30,15 +33,30 @@ import org.sosy_lab.java_smt.api.visitors.FormulaVisitor;
  * This visitor is used to translate predicate based invariants from SMT formulae to expressions
  * which are evaluable in C.
  *
+ * <p>The documentation of the methods shows the C expressions of example SMT-LIB terms. There,
+ * {@code x} and {@code y} are bitvectors with 32 bits, {@code ll} has 64 bits, {@code c} has 8
+ * bits, and {@code b} is a Boolean formula. The C types are those of {@link MachineModel#LINUX32};
+ * a machine model with a 64-bit {@code long}, like {@link MachineModel#LINUX64}, casts to {@code
+ * long int} instead of {@code long long int}.
+ *
  * <p>If visit returns <code>false</code> the computed C code is likely to be invalid, and therefore
  * it is discouraged to use it.
  *
- * <p>Warning: Usage of this class can be exponentially expensive, because formulas are unfolded
- * into C code. For formulas with several shared subtrees this leads to bad performance.
+ * <p>Formulas are unfolded into C code, so for formulas with shared subtrees the C code can be
+ * exponentially larger than the formula. Visiting fails if the C code gets too long.
  */
 public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
 
-  /** The unsigned C types that we can use for casting a bitvector, cf. {@link #unsignedTypeOf}. */
+  /** The signed C types that we can use for casting a bitvector, cf. {@link #integerTypeOf}. */
+  private static final ImmutableList<CSimpleType> SIGNED_TYPES =
+      ImmutableList.of(
+          CNumericTypes.SIGNED_CHAR,
+          CNumericTypes.SHORT_INT,
+          CNumericTypes.INT,
+          CNumericTypes.LONG_INT,
+          CNumericTypes.LONG_LONG_INT);
+
+  /** The unsigned C types that we can use for casting a bitvector, cf. {@link #integerTypeOf}. */
   private static final ImmutableList<CSimpleType> UNSIGNED_TYPES =
       ImmutableList.of(
           CNumericTypes.UNSIGNED_CHAR,
@@ -46,6 +64,12 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
           CNumericTypes.UNSIGNED_INT,
           CNumericTypes.UNSIGNED_LONG_INT,
           CNumericTypes.UNSIGNED_LONG_LONG_INT);
+
+  /**
+   * Longer C code is not useful as invariant or predicate, and the C parser of CPAchecker cannot
+   * parse the deeply nested expressions that it usually contains.
+   */
+  private static final int MAX_LENGTH = 10_000;
 
   private final StringBuilder builder = new StringBuilder();
 
@@ -91,6 +115,17 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
           FunctionDeclarationKind.BV_ULE,
           FunctionDeclarationKind.BV_LSHR);
 
+  /**
+   * Operations whose result stays within the range of their bit-width if C computes them in a wider
+   * type, cf. {@link #convertToBitWidth}.
+   */
+  private static final ImmutableSet<FunctionDeclarationKind> BIT_WIDTH_PRESERVING_OPS =
+      Sets.immutableEnumSet(
+          FunctionDeclarationKind.BV_AND,
+          FunctionDeclarationKind.BV_OR,
+          FunctionDeclarationKind.BV_XOR,
+          FunctionDeclarationKind.ITE);
+
   private static final ImmutableSet<FunctionDeclarationKind> N_ARY_OPS =
       Sets.immutableEnumSet(
           FunctionDeclarationKind.AND,
@@ -112,6 +147,17 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     intWidthInBits = pMachineModel.getSizeofInBits(CNumericTypes.INT);
   }
 
+  /**
+   * Appends the name of the variable without its function prefix, converted by the variable name
+   * converter. The C type of a variable narrower than {@code int} can be signed or unsigned, so it
+   * is converted to the value that the context reads, cf. {@link #convertIfNarrowBitvector}:
+   *
+   * <ul>
+   *   <li>{@code |main::x|} becomes {@code x}
+   *   <li>{@code |main::c|} becomes {@code ( unsigned char ) c}, or {@code ( signed char ) c} below
+   *       {@code bvslt}
+   * </ul>
+   */
   @Override
   public Boolean visitFreeVariable(Formula pF, String pName) {
     // reduce variables like 'main::x' to 'x'
@@ -119,10 +165,23 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     if (index != -1) {
       pName = pName.substring(index + 1);
     }
+    int start = builder.length();
     builder.append(variableNameConverter.apply(pName));
-    return true;
+    // we do not know whether the C type of a narrow variable is signed
+    return convertIfNarrowBitvector(pF, start);
   }
 
+  /**
+   * Appends the literal of the constant, cf. {@link #interpretBitvectorValue} and {@link
+   * #appendLiteral}:
+   *
+   * <ul>
+   *   <li>{@code #x00000005} becomes {@code 5}
+   *   <li>{@code #xFFFFFFFF} becomes {@code -1}
+   *   <li>{@code #x0000000000000001} becomes {@code 1LL}
+   *   <li>{@code true} becomes {@code 1}
+   * </ul>
+   */
   @Override
   public Boolean visitConstant(Formula pF, Object pValue) {
     FormulaType<?> type = fmgr.getFormulaType(pF);
@@ -143,57 +202,147 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
    * Bitvector values are reported as the unsigned interpretation of their bit pattern, i.e., as a
    * non-negative number. Writing such a number verbatim changes its meaning in C, because a literal
    * that does not fit into the signed type of the operands is given a wider type, and the
-   * surrounding operation is then evaluated in that wider type. For example, the invariant {@code b
-   * >= 0xF0000001} of an {@code int} variable must be written as {@code b >= -268435455}, whereas
-   * {@code b >= 4026531841} is unsatisfiable.
+   * surrounding operation is then evaluated in that wider type. For example, the invariant {@code
+   * (bvsge x #xF0000001)} of an {@code int} variable must become {@code ( x >= -268435455 )},
+   * whereas {@code ( x >= 4026531841 )} is unsatisfiable.
    *
    * <p>For bit-widths below the width of {@code int} the operands are promoted to {@code int}
-   * anyway, so there the bit pattern is only signed if the enclosing operation reads it as signed.
+   * anyway, so there the bit pattern is only signed if the enclosing operation reads it as signed:
+   * {@code #xFF} becomes {@code 255}, or {@code -1} below {@code bvslt}.
    */
   private BigInteger interpretBitvectorValue(BigInteger pValue, int pSize) {
     boolean signBitSet = pValue.signum() >= 0 && pValue.testBit(pSize - 1);
     // If the first bit is signed and we are working with a signed bitvector, we need to interpret
     // the value as a negative value
-    if (signBitSet && (bvSigned || pSize >= intWidthInBits)) {
+    if (signBitSet && isReadAsSigned(pSize)) {
       return pValue.subtract(BigInteger.ONE.shiftLeft(pSize));
     }
     return pValue;
   }
 
   /**
+   * Returns whether the current context reads a bitvector of the given bit-width as a signed
+   * number. C promotes operands narrower than {@code int} to {@code int}, so their sign is only
+   * relevant if the enclosing operation reads it.
+   */
+  private boolean isReadAsSigned(int pBitWidth) {
+    return bvSigned || pBitWidth >= intWidthInBits;
+  }
+
+  /**
    * The magnitude of the smallest value of a signed type exceeds the positive values of that type,
    * so writing it as '-[LITERAL]' would widen the expression, since in C a literal is assigned its
    * corresponding type before the unary '-' is applied. This is only relevant for types that are at
-   * least as wide as {@code int}, because narrower operands are promoted to {@code int} anyway.
+   * least as wide as {@code int}, because narrower operands are promoted to {@code int} anyway. For
+   * example, {@code #x80000000} becomes {@code ( ( -2147483647 ) - 1 )}.
+   *
+   * <p>A literal whose value fits into {@code int} has type {@code int}, so the literal of a 64-bit
+   * bitvector needs a suffix, for example as left operand of a shift: {@code (bvshl
+   * #x0000000000000001 ll)} becomes {@code ( 1LL << ll )}.
    */
   private void appendLiteral(BigInteger pValue, int pSize) {
+    String suffix = literalSuffixOf(pSize);
     if (pValue.negate().equals(BigInteger.ONE.shiftLeft(pSize - 1)) && pSize >= intWidthInBits) {
-      builder.append("( ( ").append(pValue.add(BigInteger.ONE)).append(" ) - 1 )");
+      builder.append("( ( ").append(pValue.add(BigInteger.ONE)).append(suffix).append(" ) - 1 )");
     } else {
-      builder.append(pValue);
+      builder.append(pValue).append(suffix);
     }
   }
 
   /**
-   * Returns the unsigned C type with the same bit-width as the given operand, or {@code null} if
-   * there is no such type.
+   * Returns the literal suffix for a bitvector with the given bit-width: {@code LL} if it is as
+   * wide as {@code long long}, otherwise none.
    */
-  private Optional<CSimpleType> unsignedTypeOf(Formula pOperand) {
-    FormulaType<?> type = fmgr.getFormulaType(pOperand);
-    if (type.isBitvectorType()) {
-      int size = ((FormulaType.BitvectorType) type).getSize();
-      for (CSimpleType unsignedType : UNSIGNED_TYPES) {
-        if (machineModel.getSizeofInBits(unsignedType) == size) {
-          return Optional.of(unsignedType);
-        }
-      }
-    }
-    return Optional.empty();
+  private String literalSuffixOf(int pBitWidth) {
+    return pBitWidth == machineModel.getSizeofInBits(CNumericTypes.LONG_LONG_INT) ? "LL" : "";
   }
 
+  /**
+   * Returns the C type with the given bit-width and signedness, or an empty {@link Optional} if
+   * there is no such type.
+   */
+  private Optional<CSimpleType> integerTypeOf(int pBitWidth, boolean pSigned) {
+    return (pSigned ? SIGNED_TYPES : UNSIGNED_TYPES)
+        .stream().filter(type -> machineModel.getSizeofInBits(type) == pBitWidth).findFirst();
+  }
+
+  /**
+   * Converts the expression from the given position of the builder on to the value of its lowest
+   * bits, read as signed or unsigned number. C computes operations on operands narrower than {@code
+   * int} in {@code int}, so their result can leave the range of the bit-width.
+   *
+   * <p>For example, {@code (bvnot c)} becomes {@code ( unsigned char ) ( ~ ( unsigned char ) c )},
+   * or {@code ( signed char ) ( ~ ( signed char ) c )} below {@code bvslt}. Without a C type of the
+   * bit-width, only the unsigned value is possible: the C expression {@code E} of a 4-bit bitvector
+   * becomes {@code ( E & 15 )}.
+   *
+   * @return whether C can express the conversion
+   */
+  private boolean convertToBitWidth(int pStart, int pBitWidth, boolean pSigned) {
+    Optional<CSimpleType> type = integerTypeOf(pBitWidth, pSigned);
+    if (type.isPresent()) {
+      builder.insert(pStart, "( " + type.orElseThrow() + " ) ");
+      return true;
+    }
+    if (pSigned || pBitWidth >= intWidthInBits) {
+      // without a C type, a mask can only compute the unsigned value of a narrow bitvector
+      return false;
+    }
+    builder.insert(pStart, "( ").append(" & ").append((1L << pBitWidth) - 1).append(" )");
+    return true;
+  }
+
+  /**
+   * Converts the expression of the given formula from the given position of the builder on to the
+   * value that the context reads, if the formula is a bitvector narrower than {@code int}: {@code
+   * c} becomes {@code ( unsigned char ) c}, or {@code ( signed char ) c} below {@code bvslt}, and
+   * {@code x} stays {@code x}.
+   *
+   * @return whether C can express the conversion
+   */
+  private boolean convertIfNarrowBitvector(Formula pFormula, int pStart) {
+    if (!fmgr.getFormulaType(pFormula).isBitvectorType()) {
+      return true;
+    }
+    int bitWidth = bitWidthOf(pFormula);
+    return bitWidth >= intWidthInBits
+        || convertToBitWidth(pStart, bitWidth, isReadAsSigned(bitWidth));
+  }
+
+  private int bitWidthOf(Formula pBitvector) {
+    FormulaType<?> type = fmgr.getFormulaType(pBitvector);
+    return ((FormulaType.BitvectorType) type).getSize();
+  }
+
+  /**
+   * Appends the C operation of the function application. The operands of a signed operation keep
+   * their C type, because most variables of C programs are signed. Operations that read their
+   * operands as unsigned numbers cast them to the unsigned type of their bit-width. The result of
+   * an operation on bitvectors narrower than {@code int} is converted to its bit-width, cf. {@link
+   * #convertIfNarrowBitvector}:
+   *
+   * <ul>
+   *   <li>{@code (bvadd x y)} becomes {@code ( x + y )}
+   *   <li>{@code (bvneg x)} becomes {@code ( - x )}
+   *   <li>{@code (bvslt x y)} becomes {@code ( x < y )}
+   *   <li>{@code (bvult x y)} becomes {@code ( ( unsigned int ) x < ( unsigned int ) y )}
+   *   <li>{@code (bvnot c)} becomes {@code ( unsigned char ) ( ~ ( unsigned char ) c )}
+   *   <li>{@code ((_ sign_extend 32) x)} becomes {@code ( long long int ) ( int ) x}, cf. {@link
+   *       #appendExtension}
+   *   <li>{@code ((_ extract 15 8) x)} becomes {@code ( unsigned char ) ( x >> 8 )}, cf. {@link
+   *       #appendExtraction}
+   *   <li>{@code (concat x y)} becomes {@code ( long long int ) ( ( ( unsigned long long int ) (
+   *       unsigned int ) x << 32 ) | ( unsigned int ) y )}, cf. {@link #appendConcatenation}
+   *   <li>{@code (ite b x y)} becomes {@code ( b ? x : y )}
+   *   <li>{@code (and b (not (= x y)))} becomes {@code ( b && ( ! ( x == y ) ) )}
+   * </ul>
+   */
   @Override
   public Boolean visitFunction(
       Formula pF, List<Formula> pArgs, FunctionDeclaration<?> pFunctionDeclaration) {
+    if (builder.length() > MAX_LENGTH) {
+      return false;
+    }
     String op;
     FunctionDeclarationKind kind = pFunctionDeclaration.getKind();
 
@@ -230,6 +379,18 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
           op = null;
       case BV_SHL -> op = "<<";
       case BV_LSHR, BV_ASHR -> op = ">>";
+      case BV_SIGN_EXTENSION -> {
+        return appendExtension(pF, pArgs.getFirst(), true);
+      }
+      case BV_ZERO_EXTENSION -> {
+        return appendExtension(pF, pArgs.getFirst(), false);
+      }
+      case BV_EXTRACT -> {
+        return appendExtraction(pF, pArgs.getFirst());
+      }
+      case BV_CONCAT -> {
+        return appendConcatenation(pF, pArgs);
+      }
       default -> {
         return false;
       }
@@ -242,7 +403,7 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     // operands as unsigned numbers need an explicit cast.
     String cast = "";
     if (UNSIGNED_OPS.contains(kind)) {
-      Optional<CSimpleType> unsignedType = unsignedTypeOf(pArgs.getFirst());
+      Optional<CSimpleType> unsignedType = integerTypeOf(bitWidthOf(pArgs.getFirst()), false);
       if (unsignedType.isEmpty()) {
         // there is no C type with the bit-width of the operands
         return false;
@@ -250,6 +411,7 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
       cast = "( " + unsignedType.orElseThrow() + " ) ";
     }
 
+    int start = builder.length();
     builder.append("( ");
     if (pArgs.size() == 3 && pFunctionDeclaration.getKind() == FunctionDeclarationKind.ITE) {
       if (!fmgr.visit(pArgs.getFirst(), this)) {
@@ -298,7 +460,151 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     // of the translation
     bvSigned = signedCarryThrough;
 
-    return true;
+    return BIT_WIDTH_PRESERVING_OPS.contains(kind) || convertIfNarrowBitvector(pF, start);
+  }
+
+  /**
+   * Appends the extension of the given operand to the bit-width of the given extension. C extends a
+   * value by the signedness of its type, so the operand is first converted to the type of its own
+   * bit-width with the signedness of the extension:
+   *
+   * <ul>
+   *   <li>{@code ((_ sign_extend 32) x)} becomes {@code ( long long int ) ( int ) x}
+   *   <li>{@code ((_ zero_extend 32) x)} becomes {@code ( long long int ) ( unsigned int ) x}
+   *   <li>{@code ((_ zero_extend 24) c)} becomes {@code ( unsigned char ) c}, because the integer
+   *       promotion extends it
+   *   <li>{@code ((_ sign_extend 8) c)} becomes {@code ( unsigned short int ) ( signed char ) c},
+   *       or {@code ( short int ) ( signed char ) c} below {@code bvslt}
+   * </ul>
+   */
+  private boolean appendExtension(Formula pExtension, Formula pOperand, boolean pSigned) {
+    int start = builder.length();
+    if (!appendValueOf(pOperand, pSigned)) {
+      return false;
+    }
+    int bitWidth = bitWidthOf(pExtension);
+    if (bitWidth == intWidthInBits && bitWidthOf(pOperand) < intWidthInBits) {
+      // the integer promotion extends the operand
+      return true;
+    }
+    return convertToBitWidth(start, bitWidth, isReadAsSigned(bitWidth));
+  }
+
+  /**
+   * Appends the bits that the given extraction extracts from the given operand: the operand shifted
+   * right to the lowest extracted bit and converted to the bit-width of the extraction. A test of
+   * the sign bit becomes a comparison with zero:
+   *
+   * <ul>
+   *   <li>{@code ((_ extract 15 8) x)} becomes {@code ( unsigned char ) ( x >> 8 )}, or {@code (
+   *       signed char ) ( x >> 8 )} below {@code bvslt}
+   *   <li>{@code ((_ extract 31 0) ll)} becomes {@code ( int ) ll}
+   *   <li>{@code ((_ extract 7 4) c)} becomes {@code ( ( ( unsigned char ) c >> 4 ) & 15 )}
+   *   <li>{@code ((_ extract 31 31) x)} becomes {@code ( ( int ) x < 0 )}
+   * </ul>
+   */
+  private boolean appendExtraction(Formula pExtraction, Formula pOperand) {
+    OptionalInt lowestBit = lowestExtractedBit(pExtraction, pOperand);
+    if (lowestBit.isEmpty()) {
+      return false;
+    }
+    int start = builder.length();
+    int bitWidth = bitWidthOf(pExtraction);
+    int operandBitWidth = bitWidthOf(pOperand);
+    boolean isSignBit = bitWidth == 1 && lowestBit.orElseThrow() == operandBitWidth - 1;
+    if (isSignBit
+        && !isReadAsSigned(bitWidth)
+        && integerTypeOf(operandBitWidth, true).isPresent()) {
+      builder.append("( ");
+      if (!appendValueOf(pOperand, true)) {
+        return false;
+      }
+      builder.append(" < 0 )");
+      return true;
+    }
+
+    if (!fmgr.visit(pOperand, this)) {
+      return false;
+    }
+    if (lowestBit.orElseThrow() > 0) {
+      // the bits above the extracted ones do not matter, so the shift may be arithmetic
+      builder.insert(start, "( ").append(" >> ").append(lowestBit.orElseThrow()).append(" )");
+    }
+    return convertToBitWidth(start, bitWidth, isReadAsSigned(bitWidth));
+  }
+
+  /**
+   * Returns the index of the lowest bit that the given extraction extracts from the given operand.
+   * JavaSMT does not provide the indices, so we search for the extraction of the operand that is
+   * equal to the given one. For example, the lowest bit of {@code ((_ extract 15 8) x)} is 8.
+   */
+  private OptionalInt lowestExtractedBit(Formula pExtraction, Formula pOperand) {
+    BitvectorFormulaManagerView bvmgr = fmgr.getBitvectorFormulaManager();
+    BitvectorFormula operand = (BitvectorFormula) pOperand;
+    int bitWidth = bitWidthOf(pExtraction);
+    return IntStream.rangeClosed(0, bitWidthOf(pOperand) - bitWidth)
+        .filter(lowestBit ->
+            pExtraction.equals(bvmgr.extract(operand, lowestBit + bitWidth - 1, lowestBit)))
+        .findFirst();
+  }
+
+  /**
+   * Appends the concatenation of the given operands, the first one being the most significant: the
+   * unsigned value of each operand, shifted left by the bit-width of the operands after it:
+   *
+   * <ul>
+   *   <li>{@code (concat x y)} becomes {@code ( long long int ) ( ( ( unsigned long long int ) (
+   *       unsigned int ) x << 32 ) | ( unsigned int ) y )}
+   *   <li>{@code (concat ((_ extract 3 0) x) ((_ extract 3 0) y))} becomes {@code ( ( ( x & 15 ) <<
+   *       4 ) | ( y & 15 ) )}, or {@code ( signed char ) ( ( ( x & 15 ) << 4 ) | ( y & 15 ) )}
+   *       below {@code bvslt}
+   * </ul>
+   */
+  private boolean appendConcatenation(Formula pConcatenation, List<Formula> pOperands) {
+    int bitWidth = bitWidthOf(pConcatenation);
+    String cast = "";
+    if (bitWidth >= intWidthInBits) {
+      // the shifts must not overflow
+      Optional<CSimpleType> unsignedType = integerTypeOf(bitWidth, false);
+      if (unsignedType.isEmpty()) {
+        return false;
+      }
+      cast = "( " + unsignedType.orElseThrow() + " ) ";
+    }
+
+    int start = builder.length();
+    int shift = bitWidth;
+    for (Formula operand : pOperands) {
+      builder.append(shift == bitWidth ? "( " : " | ");
+      shift -= bitWidthOf(operand);
+      int operandStart = builder.length();
+      if (!appendValueOf(operand, false)) {
+        return false;
+      }
+      if (shift > 0) {
+        builder.insert(operandStart, "( " + cast).append(" << ").append(shift).append(" )");
+      }
+    }
+    builder.append(" )");
+    return !isReadAsSigned(bitWidth) || convertToBitWidth(start, bitWidth, true);
+  }
+
+  /**
+   * Appends the value of the given bitvector, read as signed or unsigned number: {@code x} read as
+   * unsigned becomes {@code ( unsigned int ) x}, and {@code c} read as signed becomes {@code (
+   * signed char ) c}.
+   */
+  private boolean appendValueOf(Formula pBitvector, boolean pSigned) {
+    int start = builder.length();
+    boolean enclosingSignedness = bvSigned;
+    bvSigned = pSigned;
+    if (!fmgr.visit(pBitvector, this)) {
+      return false;
+    }
+    bvSigned = enclosingSignedness;
+    int bitWidth = bitWidthOf(pBitvector);
+    // a narrow bitvector is already converted, cf. convertIfNarrowBitvector
+    return bitWidth < intWidthInBits || convertToBitWidth(start, bitWidth, pSigned);
   }
 
   @Override

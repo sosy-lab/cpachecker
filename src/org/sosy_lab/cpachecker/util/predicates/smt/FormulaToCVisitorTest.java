@@ -30,6 +30,7 @@ import org.sosy_lab.cpachecker.util.predicates.pathformula.PathFormulaManager;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.PathFormulaManagerImpl;
 import org.sosy_lab.cpachecker.util.test.TestCfaUtils;
 import org.sosy_lab.java_smt.SolverContextFactory.Solvers;
+import org.sosy_lab.java_smt.api.BitvectorFormula;
 import org.sosy_lab.java_smt.api.BooleanFormula;
 
 /**
@@ -44,14 +45,14 @@ import org.sosy_lab.java_smt.api.BooleanFormula;
 public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
 
   /** The variables that the C expressions of the tests may use. */
-  private static final String DECLARATIONS = "int x; int y; unsigned int u; long long ll;";
+  private static final String DECLARATIONS =
+      "int x; int y; unsigned int u; long long ll; signed char c; unsigned char uc; char ch;";
 
   @Parameters(name = "{0} {1}")
   public static ImmutableList<Object[]> getAllSolversAndMachineModels() {
     ImmutableList.Builder<Object[]> parameters = ImmutableList.builder();
     for (Solvers solver : Solvers.values()) {
-      for (MachineModel machineModel :
-          ImmutableList.of(MachineModel.LINUX32, MachineModel.LINUX64)) {
+      for (MachineModel machineModel : MachineModel.values()) {
         parameters.add(new Object[] {solver, machineModel});
       }
     }
@@ -89,9 +90,20 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
    * Asserts that converting the formula of the given C expression back to C preserves its meaning.
    */
   private void assertRoundTrip(String pExpression) throws Exception {
-    BooleanFormula formula = toFormula(pExpression);
-    String roundTripped = toCExpression(formula);
-    assertThatFormula(toFormula(roundTripped)).isEquivalentTo(formula);
+    assertTranslationPreservesMeaning(toFormula(pExpression));
+  }
+
+  /**
+   * Asserts that the C expression of the given formula has the same meaning as the formula. The
+   * formula may use the variables of {@link #DECLARATIONS} with the prefix {@code main::}.
+   */
+  private void assertTranslationPreservesMeaning(BooleanFormula pFormula) throws Exception {
+    assertThatFormula(toFormula(toCExpression(pFormula))).isEquivalentTo(pFormula);
+  }
+
+  /** Returns the variable of {@link #DECLARATIONS} with the given name and bit-width. */
+  private BitvectorFormula variable(String pName, int pBitWidth) {
+    return mgrv.getBitvectorFormulaManager().makeVariable(pBitWidth, "main::" + pName);
   }
 
   /** Returns the formula of the given C expression, with the variables not instantiated. */
@@ -192,6 +204,13 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
     assertRoundTrip("(x << 1) < -2147483647");
   }
 
+  /** The literal {@code 1} has type {@code int}, so it would be shifted in 32 bits. */
+  @Test
+  public void roundTripShiftOfLongLongConstant() throws Exception {
+    requireBitvectorEncoding();
+    assertRoundTrip("(1LL << ll) > ll");
+  }
+
   /** A negation of a comparison over a sum, as exported for the bitvector tasks. */
   @Test
   public void roundTripNegatedComparisonOverSum() throws Exception {
@@ -209,5 +228,184 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
   @Test
   public void roundTripPositiveConstant() throws Exception {
     assertRoundTrip("x < 100");
+  }
+
+  /** C has no sharing of subexpressions, so the C expression can grow exponentially. */
+  @Test
+  public void rejectExponentiallyLargeExpression() {
+    BooleanFormulaManagerView bfmgrv = mgrv.getBooleanFormulaManager();
+    BooleanFormula formula = bfmgrv.makeVariable("main::b");
+    for (int i = 0; i < 64; i++) {
+      formula =
+          bfmgrv.or(
+              bfmgrv.and(formula, bfmgrv.makeVariable("main::p" + i)),
+              bfmgrv.and(bfmgrv.not(formula), bfmgrv.makeVariable("main::q" + i)));
+    }
+    FormulaToCVisitor visitor = new FormulaToCVisitor(mgrv, Function.identity(), machineModel);
+    assertThat(mgrv.visit(formula, visitor)).isFalse();
+  }
+
+  /**
+   * C computes the bitwise negation of an {@code unsigned char} in {@code int}, so the result has
+   * to be converted back to {@code unsigned char}.
+   */
+  @Test
+  public void translateNegationOfNarrowBitvector() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(
+        bvmgrv.equal(bvmgrv.not(variable("uc", 8)), bvmgrv.makeBitvector(8, 0)));
+  }
+
+  /**
+   * An equality reads a bitvector narrower than {@code int} as unsigned number, so it has to read a
+   * {@code signed char} variable as {@code unsigned char}. MathSAT creates such equalities from the
+   * C expression {@code c == -1}.
+   */
+  @Test
+  public void translateNarrowVariableInEquality() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(bvmgrv.equal(variable("c", 8), bvmgrv.makeBitvector(8, 255)));
+  }
+
+  /** A signed comparison has to read an {@code unsigned char} variable as {@code signed char}. */
+  @Test
+  public void translateNarrowVariablesInSignedComparison() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(bvmgrv.lessThan(variable("uc", 8), variable("c", 8), true));
+  }
+
+  /** C extends a {@code signed char} by its sign and an {@code unsigned char} by zeros. */
+  @Test
+  public void roundTripExtensionsToInt() throws Exception {
+    assertRoundTrip("c < uc");
+  }
+
+  /** Whether C extends a plain {@code char} by its sign depends on the machine model. */
+  @Test
+  public void roundTripExtensionOfPlainChar() throws Exception {
+    assertRoundTrip("ch < c");
+  }
+
+  @Test
+  public void roundTripSignExtensionInEquality() throws Exception {
+    assertRoundTrip("c == -56");
+  }
+
+  @Test
+  public void roundTripZeroExtensionInEquality() throws Exception {
+    assertRoundTrip("uc == 200");
+  }
+
+  /** The integer promotion does not extend an operand beyond {@code int}. */
+  @Test
+  public void roundTripSignExtensionToLongLong() throws Exception {
+    assertRoundTrip("(long long) x < ll");
+  }
+
+  @Test
+  public void roundTripZeroExtensionToLongLong() throws Exception {
+    assertRoundTrip("(long long) u < ll");
+  }
+
+  /** An equality reads a bitvector narrower than {@code int} as unsigned number. */
+  @Test
+  public void translateSignExtensionToNarrowBitvector() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(
+        bvmgrv.equal(bvmgrv.extend(variable("c", 8), 8, true), bvmgrv.makeBitvector(16, 0xFFFF)));
+  }
+
+  /** MathSAT writes this comparison as a test of the sign bit. */
+  @Test
+  public void roundTripSignBitTest() throws Exception {
+    assertRoundTrip("x < 0");
+  }
+
+  /** MathSAT writes this comparison as a test of the sign bit of the extended operand. */
+  @Test
+  public void roundTripSignBitTestOfExtension() throws Exception {
+    assertRoundTrip("c < 0");
+  }
+
+  @Test
+  public void roundTripTruncation() throws Exception {
+    assertRoundTrip("(int) ll == x");
+  }
+
+  @Test
+  public void roundTripTruncationToNarrowType() throws Exception {
+    assertRoundTrip("(unsigned char) x == 200");
+  }
+
+  @Test
+  public void translateBitsInTheMiddle() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(
+        bvmgrv.equal(bvmgrv.extract(variable("x", 32), 15, 8), bvmgrv.makeBitvector(8, 0xAB)));
+  }
+
+  @Test
+  public void translateBitsInTheMiddleInSignedComparison() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(
+        bvmgrv.lessThan(
+            bvmgrv.extract(variable("x", 32), 15, 8), bvmgrv.makeBitvector(8, 0x10), true));
+  }
+
+  /** MathSAT creates such predicates over single bits from programs that btor2c generates. */
+  @Test
+  public void translateLogicOfSingleBits() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    BitvectorFormula x = variable("x", 32);
+    assertTranslationPreservesMeaning(
+        bvmgrv.equal(
+            bvmgrv.and(bvmgrv.not(bvmgrv.extract(x, 3, 3)), bvmgrv.extract(x, 2, 2)),
+            bvmgrv.makeBitvector(1, 0)));
+  }
+
+  @Test
+  public void translateZeroExtensionOfSingleBit() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(
+        bvmgrv.equal(
+            bvmgrv.extend(bvmgrv.extract(variable("x", 32), 5, 5), 31, false),
+            bvmgrv.makeBitvector(32, 1)));
+  }
+
+  @Test
+  public void translateConcatenation() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    assertTranslationPreservesMeaning(
+        bvmgrv.equal(bvmgrv.concat(variable("x", 32), variable("y", 32)), variable("ll", 64)));
+  }
+
+  @Test
+  public void translateNarrowConcatenationInSignedComparison() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    BitvectorFormula concatenation =
+        bvmgrv.concat(
+            bvmgrv.extract(variable("x", 32), 3, 0), bvmgrv.extract(variable("y", 32), 3, 0));
+    assertTranslationPreservesMeaning(
+        bvmgrv.lessThan(concatenation, bvmgrv.makeBitvector(8, 0x10), true));
+  }
+
+  /** A sum of {@code signed char} operands can leave the range of {@code signed char} in C. */
+  @Test
+  public void translateSumOfNarrowBitvectorsInSignedComparison() throws Exception {
+    requireBitvectorEncoding();
+    BitvectorFormulaManagerView bvmgrv = mgrv.getBitvectorFormulaManager();
+    BitvectorFormula c = variable("c", 8);
+    assertTranslationPreservesMeaning(
+        bvmgrv.lessThan(bvmgrv.add(c, bvmgrv.makeBitvector(8, 1)), c, true));
   }
 }
