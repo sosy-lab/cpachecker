@@ -260,7 +260,6 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
 
     while (configFilesIterator.hasNext()) {
       stats.totalTime.start();
-
       @Nullable ConfigurableProgramAnalysis currentCpa = null;
       ReachedSet currentReached;
       ShutdownManager singleShutdownManager = ShutdownManager.createWithParent(shutdownNotifier);

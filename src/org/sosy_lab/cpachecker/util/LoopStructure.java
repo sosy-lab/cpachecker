@@ -178,6 +178,7 @@ public final class LoopStructure {
 
     private void addNodes(Loop l) {
       nodes = ImmutableSortedSet.<CFANode>naturalOrder().addAll(nodes).addAll(l.nodes).build();
+
       edgeSets = Suppliers.memoize(this::computeSets);
       modifiedVariables = null;
     }
