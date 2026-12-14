@@ -26,6 +26,10 @@ import com.google.common.collect.Iterables;
 import com.google.common.collect.Multimap;
 import com.google.common.collect.MultimapBuilder;
 import com.google.common.collect.SetMultimap;
+import de.uni_freiburg.informatik.ultimate.lassoranker.nontermination.GeometricNonTerminationArgument;
+import de.uni_freiburg.informatik.ultimate.lassoranker.nontermination.NonTerminationArgument;
+import de.uni_freiburg.informatik.ultimate.lib.modelcheckerutils.cfg.variables.IProgramVar;
+import de.uni_freiburg.informatik.ultimate.logic.Rational;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -34,6 +38,8 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.SequencedSet;
 import java.util.Set;
@@ -143,8 +149,9 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
   @Option(
       secure = true,
       description =
-          "Consider variables with unsigned types in ranking function synthesis.This can lead to"
-              + " unsound results as LassoRanker assumes infinite domain for these variables.")
+          "Consider variables with unsigned types in termination and non-termination arguments."
+              + " This can lead to unsound results as LassoRanker assumes infinite domain for these"
+              + " variables.")
   private boolean ignoreOverflowsForUnsignedVariables = false;
 
   @Option(
@@ -275,9 +282,7 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
       if (!ignoreOverflowsForUnsignedVariables && loopTermination == Result.TRUE) {
         // LassoRanker handles unsigned types incorrectly as it does not account for overflows
         for (CVariableDeclaration variable : getRelevantVariables(loop)) {
-          if (variable.getType().getCanonicalType() instanceof CSimpleType pType
-              && !cfa.getMachineModel().isSigned(pType)
-              && mayInfluenceControlFlow(variable)) {
+          if (isUnsignedControlFlowVariable(variable)) {
             // We cannot determine the loop terminating because it contains unsigned integers and
             // the analysis is possibly unsound.
             logger.log(
@@ -364,6 +369,16 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
             removeDummyLocationsFromCounterExample(originalCounterexample, nonTerminationLoopHead);
         LassoAnalysisResult lassoAnalysisResult =
             lassoAnalysis.checkTermination(pLoop, counterexample, relevantVariables);
+        if (!ignoreOverflowsForUnsignedVariables
+            && lassoAnalysisResult.hasNonTerminationArgument()
+            && changesUnsignedControlFlowVariable(
+                lassoAnalysisResult.getNonTerminationArgument(), relevantVariables)) {
+          logger.log(
+              WARNING,
+              "The non-termination argument changes a variable with unsigned type, which may wrap"
+                  + " around, so, it does not prove non-termination.");
+          lassoAnalysisResult = LassoAnalysisResult.unknown();
+        }
 
         if (lassoAnalysisResult.hasNonTerminationArgument()) {
           removeIntermediateStates(pReachedSet, targetState);
@@ -632,6 +647,42 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
     public String toString() {
       return TerminationInvariantSupplierState.class.getSimpleName() + "[" + invariant + "]";
     }
+  }
+
+  /**
+   * Returns whether {@code pVariable} has an unsigned type and may influence a branch. LassoRanker
+   * assumes an infinite domain, so it misses wrap-arounds of such a variable.
+   */
+  private boolean isUnsignedControlFlowVariable(CVariableDeclaration pVariable) {
+    return pVariable.getType().getCanonicalType() instanceof CSimpleType type
+        && !cfa.getMachineModel().isSigned(type)
+        && mayInfluenceControlFlow(pVariable);
+  }
+
+  /**
+   * Returns whether a generalized eigenvector of the non-termination argument changes an unsigned
+   * variable that may influence a branch. The infinite run of the argument may then not exist in
+   * the program, because the variable wraps around.
+   */
+  private boolean changesUnsignedControlFlowVariable(
+      NonTerminationArgument pArgument, Set<CVariableDeclaration> pRelevantVariables) {
+    if (!(pArgument instanceof GeometricNonTerminationArgument geometricArgument)) {
+      return false;
+    }
+    ImmutableSet<String> unsignedVariables =
+        FluentIterable.from(pRelevantVariables)
+            .filter(this::isUnsignedControlFlowVariable)
+            .transform(CVariableDeclaration::getQualifiedName)
+            .toSet();
+    for (Map<IProgramVar, Rational> eigenvector : geometricArgument.getGEVs()) {
+      for (Entry<IProgramVar, Rational> component : eigenvector.entrySet()) {
+        if (component.getValue().signum() != 0
+            && unsignedVariables.contains(component.getKey().getGloballyUniqueId())) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
