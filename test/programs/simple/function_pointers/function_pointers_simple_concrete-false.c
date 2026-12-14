@@ -7,7 +7,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 
-#include <stdlib.h>
+// Declarations from <stdlib.h>, such that no preprocessor is needed
+// (size_t is defined as the type of sizeof, because this program is used for ILP32 and LP64)
+typedef __typeof__(sizeof(int)) size_t;
+
+extern void *malloc(size_t size);
+extern void free(void *ptr);
 
 
 int fooPlus(int a, int b) {

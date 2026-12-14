@@ -19,4 +19,5 @@ public record ImportedBlock(
     List<List<Integer>> edges,
     int abstractionLocation,
     List<String> loopPredecessors,
-    List<String> loopSuccessors) {}
+    List<String> loopSuccessors,
+    boolean containsTarget) {}

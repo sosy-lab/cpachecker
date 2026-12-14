@@ -92,8 +92,7 @@ final class AutomatonWitnessCorrectnessV2Parser extends AutomatonWitnessV2Parser
 
     List<AutomatonInternalState> automatonStates =
         ImmutableList.of(
-            new AutomatonInternalState(
-                ENTRY_STATE_ID, createTransitions(contents), false, true, true),
+            new AutomatonInternalState(ENTRY_STATE_ID, createTransitions(contents), false, true),
             AutomatonInternalState.ERROR);
 
     Automaton automaton;

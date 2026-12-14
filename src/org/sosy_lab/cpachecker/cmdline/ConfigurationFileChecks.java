@@ -308,16 +308,9 @@ public class ConfigurationFileChecks {
       checkOption(config, "analysis.machineModel");
 
       if (!configFile.toString().contains("svcomp")) {
-
         if (!configFile.toString().contains("lockator")) {
           checkOption(config, "cpa.predicate.memoryAllocationsAlwaysSucceed");
         }
-
-        // Should not be changed for SV-COMP configs, but was in 2016 and 2017
-        checkOption(config, "cpa.smg.arrayAllocationFunctions");
-        checkOption(config, "cpa.smg.deallocationFunctions");
-        checkOption(config, "cpa.smg.memoryAllocationFunctions");
-        checkOption(config, "cpa.smg.zeroingMemoryAllocation");
       }
 
       checkOption(config, "cfa.assumeFunctions");
@@ -327,7 +320,6 @@ public class ConfigurationFileChecks {
       checkOption(config, "cpa.predicate.memoryAllocationFunctions");
       checkOption(config, "cpa.predicate.memoryFreeFunctionName");
       checkOption(config, "cpa.predicate.nondetFunctionsRegexp");
-      checkOption(config, "cpa.smg.externalAllocationFunction");
     }
   }
 
@@ -444,14 +436,6 @@ public class ConfigurationFileChecks {
         "cpa.singleSuccessorCompactor.SingleSuccessorCompactorCPA")) {
       assertThat(spec)
           .isAnyOf("specification/multiPropertyCex.spc", "../specification/default.spc");
-    } else if (cpas.contains("cpa.smg.SMGCPA")) {
-      if (isSvcompConfig) {
-        assertThat(spec).matches(".*specification/sv-comp-memory(cleanup|safety).spc$");
-      } else {
-        if (!spec.contains("specification/sv-comp-memorycleanup.spc")) {
-          assertThat(spec).contains("specification/memorysafety.spc");
-        }
-      }
     } else if (cpas.contains("cpa.smg2.SMGCPA")
         || Ascii.toLowerCase(basePath.toString()).contains("memorysafety")
         || Ascii.toLowerCase(basePath.toString()).contains("memorycleanup")) {
@@ -502,6 +486,8 @@ public class ConfigurationFileChecks {
               Path.of("craigInterpolation-violationWitness.properties"),
               Path.of("wacsl.properties"),
               Path.of("importFaults.properties"),
+              // only options for the induction step case, see bmc.overwriteStepCaseConfig
+              Path.of("kInduction-step-case-relaxed.properties"),
               Path.of("distributed-summary-synthesis"));
     }
 

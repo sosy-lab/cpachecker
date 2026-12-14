@@ -1819,12 +1819,14 @@ class ASTConverter {
             || e.getOperator() == IASTUnaryExpression.op_sizeof) {
           // C11 §6.5.3.4 (5) type is always size_t (CDT has wrong type for _Alignof)
           type = CNumericTypes.SIZE_T;
-        } else if (e.getOperator() == IASTUnaryExpression.op_minus
-            && operand.getExpressionType() instanceof CSimpleType innerType) {
+        } else if ((e.getOperator() == IASTUnaryExpression.op_minus
+                || e.getOperator() == IASTUnaryExpression.op_tilde)
+            && operandType.getCanonicalType() instanceof CSimpleType innerType) {
           // CDT parser might get the type wrong in this case, e.g.:
           // literals that should be of type long would still be int instead of long,
           // because CDT only makes the operand long if there is a 'L' at the end
           // => we cannot use e.getExpressionType() here!
+          // Without the program, e.g., for an expression of a witness, CDT has no type at all.
 
           // now do not forget: operand should get promoted to int if its type is smaller than int:
           type =

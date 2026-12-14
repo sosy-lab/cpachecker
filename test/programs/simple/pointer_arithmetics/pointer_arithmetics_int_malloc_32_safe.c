@@ -6,8 +6,13 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-#include <stdlib.h>
-#include <stdint.h>
+// Declarations from <stdlib.h> and <stdint.h> (ILP32), such that no preprocessor is needed
+typedef unsigned int size_t;
+typedef int intptr_t;
+typedef unsigned int uintptr_t;
+
+extern void *malloc(size_t size);
+extern void free(void *ptr);
 
 // Safe for reach- and memsafety
 // This tests address comparison using ==, !=, as well as <, >, <=, >=, and pointer arithmetics.
