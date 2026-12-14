@@ -101,8 +101,7 @@ public class DssObserverWorker extends DssWorker {
         switch (witnessMessage) {
           case DssViolationWitnessMessage violationWitnessMessage ->
               violationWitness = Optional.of(violationWitnessMessage.getViolationPath());
-          case DssCorrectnessWitnessMessage correctnessWitnessMessage ->
-              stateCollector.collectFromMessage(witnessMessage);
+          case DssCorrectnessWitnessMessage _ -> stateCollector.collectFromMessage(witnessMessage);
         }
         witnessMessagesReceived++;
         shutdown = allPostAnalysisMessagesReceived();
