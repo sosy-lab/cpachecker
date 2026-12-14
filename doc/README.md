@@ -13,26 +13,27 @@ SPDX-License-Identifier: Apache-2.0
 ## General
 
 - Achievements of the project
-  - [Achievements](Achievements.md)
-  - [Competitions and Medals](https://cpachecker.sosy-lab.org/achieve.php)
+    - [Achievements](Achievements.md)
+    - [Competitions and Medals](https://cpachecker.sosy-lab.org/achieve.php)
 - [Mailing](Mailing.md)
 - References
-  - [List of Publications](https://cpachecker.sosy-lab.org/publications.php) generated from the below bib file
-  - [Bib file](cpachecker.bib): Please add work based on CPAchecker
+    - [List of Publications](https://cpachecker.sosy-lab.org/publications.php) generated from the
+      below bib file
+    - [Bib file](cpachecker.bib): Please add work based on CPAchecker
 
 ## Using CPAchecker
 
 - [Benchmarking](Benchmark.md) CPAchecker
 - [Configuring](Configuration.md) CPAchecker's analyses
-  - [List of Configuration Options](ConfigurationOptions.txt)
+    - [List of Configuration Options](ConfigurationOptions.txt)
 - [Report](Report.md)
 - Specifications
-  - [Automata](SpecificationAutomata.md)
-  - LTL
-  - [Properties used in SV-COMP](https://gitlab.com/sosy-lab/benchmarking/sv-benchmarks/-/tree/main/c/properties)
+    - [Automata](SpecificationAutomata.md)
+    - LTL
+    - [Properties used in SV-COMP](https://gitlab.com/sosy-lab/benchmarking/sv-benchmarks/-/tree/main/c/properties)
       (mostly supported by CPAchecker)
 - [Tutorials](tutorials)
-  - [Examples](examples) for tutorials
+    - [Examples](examples) for tutorials
 
 ## Developing with CPAchecker
 
@@ -40,11 +41,12 @@ SPDX-License-Identifier: Apache-2.0
 - [Developing](Developing.md)
 - [Logging](Logging.md)
 - [Profiling](Profile.md)
+- [Generating the DSS JSON schema](dss-schema/README.md)
 - Style Guides for CPAchecker
-  - [Java](StyleGuide.md)
-  - [Python](PythonStyleGuide.md)
-  - [for Report Template](ReportTemplateStyleGuide.md)
+    - [Java](StyleGuide.md)
+    - [Python](PythonStyleGuide.md)
+    - [for Report Template](ReportTemplateStyleGuide.md)
 - Testing
-  - [Javascript Testing](JavascriptTesting.md)
-  - [Testing](Test.md)
+    - [Javascript Testing](JavascriptTesting.md)
+    - [Testing](Test.md)
 

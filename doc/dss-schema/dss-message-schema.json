@@ -1,0 +1,327 @@
+{
+  "$schema" : "https://json-schema.org/draft/2019-09/schema",
+  "$defs" : {
+    "DssHeaderPayload" : {
+      "type" : "object",
+      "properties" : {
+        "identifier" : {
+          "type" : "integer"
+        },
+        "senderId" : {
+          "type" : "string"
+        },
+        "timestamp" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "identifier", "senderId" ]
+    },
+    "DssStateAndPrecisionPayload" : {
+      "type" : "object",
+      "properties" : {
+        "precision" : {
+          "anyOf" : [ {
+            "type" : "object",
+            "properties" : {
+              "functionPredicates" : {
+                "type" : "object"
+              },
+              "globalPredicates" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "string"
+                }
+              },
+              "localPredicates" : {
+                "type" : "object"
+              },
+              "locationInstances" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "object",
+                  "properties" : {
+                    "locationInstance" : {
+                      "type" : "object",
+                      "properties" : {
+                        "instance" : {
+                          "type" : "integer"
+                        },
+                        "nodeId" : {
+                          "type" : "integer"
+                        }
+                      }
+                    },
+                    "predicates" : {
+                      "type" : "array",
+                      "items" : {
+                        "type" : "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }, {
+            "type" : "object",
+            "properties" : {
+              "components" : {
+                "type" : "object"
+              },
+              "type" : {
+                "const" : "compositePrecision"
+              }
+            },
+            "required" : [ "type" ]
+          }, {
+            "type" : "object",
+            "properties" : {
+              "type" : {
+                "const" : "noPrecision"
+              }
+            },
+            "required" : [ "type" ]
+          } ]
+        },
+        "state" : {
+          "anyOf" : [ {
+            "type" : "object",
+            "properties" : {
+              "nodeId" : {
+                "type" : "integer"
+              },
+              "type" : {
+                "const" : "locationState"
+              }
+            },
+            "required" : [ "type" ]
+          }, {
+            "type" : "object",
+            "properties" : {
+              "blockId" : {
+                "type" : "string"
+              },
+              "history" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "string"
+                }
+              },
+              "uid" : {
+                "type" : "string"
+              },
+              "witness" : {
+                "type" : "string"
+              },
+              "type" : {
+                "const" : "blockState"
+              }
+            },
+            "required" : [ "type" ]
+          }, {
+            "type" : "object",
+            "properties" : {
+              "canBeTopState" : {
+                "type" : "boolean"
+              },
+              "states" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "object",
+                  "properties" : {
+                    "function" : {
+                      "type" : "string"
+                    },
+                    "nodeId" : {
+                      "type" : "integer"
+                    }
+                  }
+                }
+              },
+              "type" : {
+                "const" : "callstackState"
+              }
+            },
+            "required" : [ "type" ]
+          }, {
+            "type" : "object",
+            "properties" : {
+              "entries" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "object",
+                  "properties" : {
+                    "functionName" : {
+                      "type" : "string"
+                    },
+                    "kind" : {
+                      "type" : "string",
+                      "enum" : [ "INVALID", "NULL", "UNKNOWN", "NAMED" ]
+                    },
+                    "pointerVariable" : {
+                      "type" : "string"
+                    }
+                  }
+                }
+              },
+              "type" : {
+                "const" : "functionPointerState"
+              }
+            },
+            "required" : [ "type" ]
+          }, {
+            "type" : "object",
+            "properties" : {
+              "formula" : {
+                "type" : "string"
+              },
+              "pointerTargetSet" : {
+                "type" : "string"
+              },
+              "readableFormula" : {
+                "type" : "string"
+              },
+              "ssaMap" : {
+                "type" : "object"
+              },
+              "type" : {
+                "const" : "predicateState"
+              }
+            },
+            "required" : [ "type" ]
+          }, {
+            "type" : "object",
+            "properties" : {
+              "components" : {
+                "type" : "object"
+              },
+              "type" : {
+                "const" : "compositeState"
+              }
+            },
+            "required" : [ "type" ]
+          } ]
+        }
+      },
+      "required" : [ "precision", "state" ]
+    },
+    "DssStatusPayload" : {
+      "type" : "object",
+      "properties" : {
+        "precise" : {
+          "type" : "boolean"
+        },
+        "property" : {
+          "type" : "boolean"
+        },
+        "sound" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [ "precise", "property", "sound" ]
+    }
+  },
+  "anyOf" : [ {
+    "type" : "object",
+    "properties" : {
+      "header" : {
+        "$ref" : "#/$defs/DssHeaderPayload"
+      },
+      "states" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/DssStateAndPrecisionPayload"
+        }
+      },
+      "status" : {
+        "$ref" : "#/$defs/DssStatusPayload"
+      },
+      "unreachableBlockEnd" : {
+        "type" : "boolean"
+      },
+      "type" : {
+        "const" : "postCondition"
+      }
+    },
+    "required" : [ "header", "states", "status", "unreachableBlockEnd", "type" ]
+  }, {
+    "type" : "object",
+    "properties" : {
+      "header" : {
+        "$ref" : "#/$defs/DssHeaderPayload"
+      },
+      "states" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/DssStateAndPrecisionPayload"
+        }
+      },
+      "status" : {
+        "$ref" : "#/$defs/DssStatusPayload"
+      },
+      "type" : {
+        "const" : "violationCondition"
+      }
+    },
+    "required" : [ "header", "states", "status", "type" ]
+  }, {
+    "type" : "object",
+    "properties" : {
+      "header" : {
+        "$ref" : "#/$defs/DssHeaderPayload"
+      },
+      "result" : {
+        "type" : "string",
+        "enum" : [ "NOT_YET_STARTED", "DONE", "UNKNOWN", "FALSE", "TRUE" ]
+      },
+      "type" : {
+        "const" : "result"
+      }
+    },
+    "required" : [ "header", "result", "type" ]
+  }, {
+    "type" : "object",
+    "properties" : {
+      "exception" : {
+        "type" : "string"
+      },
+      "header" : {
+        "$ref" : "#/$defs/DssHeaderPayload"
+      },
+      "type" : {
+        "const" : "exception"
+      }
+    },
+    "required" : [ "exception", "header", "type" ]
+  }, {
+    "type" : "object",
+    "properties" : {
+      "header" : {
+        "$ref" : "#/$defs/DssHeaderPayload"
+      },
+      "violationPath" : {
+        "type" : "string"
+      },
+      "type" : {
+        "const" : "violationWitness"
+      }
+    },
+    "required" : [ "header", "violationPath", "type" ]
+  }, {
+    "type" : "object",
+    "properties" : {
+      "header" : {
+        "$ref" : "#/$defs/DssHeaderPayload"
+      },
+      "states" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/DssStateAndPrecisionPayload"
+        }
+      },
+      "type" : {
+        "const" : "correctnessWitness"
+      }
+    },
+    "required" : [ "header", "states", "type" ]
+  } ]
+}

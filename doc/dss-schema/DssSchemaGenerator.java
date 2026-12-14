@@ -27,6 +27,7 @@ public final class DssSchemaGenerator {
 
   public static void main(String[] args) throws Exception {
     Path output = Path.of(args.length > 0 ? args[0] : "output/dss-schema/dss-message-schema.json");
+    System.out.println("Generating DSS message schema...");
 
     if (output.getParent() != null) {
       Files.createDirectories(output.getParent());
@@ -48,5 +49,6 @@ public final class DssSchemaGenerator {
 
     JsonNode schema = generator.generateSchema(DssMessagePayload.class);
     mapper.writerWithDefaultPrettyPrinter().writeValue(output.toFile(), schema);
+    System.out.println("DSS message schema saved to " + output);
   }
 }

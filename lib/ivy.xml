@@ -186,10 +186,6 @@ SPDX-License-Identifier: Apache-2.0
         <!-- YAML parser -->
         <dependency org="com.fasterxml.jackson.dataformat" name="jackson-dataformat-yaml" rev="2.12.3" conf="runtime->default"/>
 
-        <!-- JSON schema generator -->
-        <dependency org="com.github.victools" name="jsonschema-generator" rev="4.38.0" conf="runtime->default"/>
-        <dependency org="com.github.victools" name="jsonschema-module-jackson" rev="4.38.0" conf="runtime->default"/>
-
         <!-- LassoRanker
              Synthesis of ranking functions for termination analysis. -->
         <dependency org="de.uni-freiburg.informatik.ultimate" name="lasso-ranker" rev="2022-10-13-r05bfb7ad3d" conf="runtime->runtime; contrib->sources"/>
