@@ -41,10 +41,11 @@ import org.sosy_lab.cpachecker.cfa.types.c.CType;
 import org.sosy_lab.cpachecker.cfa.types.c.CTypedefType;
 import org.sosy_lab.cpachecker.cfa.types.c.CVoidType;
 import org.sosy_lab.cpachecker.cfa.types.c.DefaultCTypeVisitor;
-import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationParseTest;
 import org.sosy_lab.cpachecker.exceptions.NoException;
 
 public class PthreadObjectSubstitution {
+
+  public static final String ANON_TYPE_KEYWORD = "__anon_type_";
 
   public static CIdExpression substitutePthreadObjectType(CIdExpression pIdExpression) {
     CType typeSubstitute =
@@ -92,8 +93,7 @@ public class PthreadObjectSubstitution {
           CTypeSubstitutionVisitor substitutionVisitor =
               new CTypeSubstitutionVisitor(
                   ImmutableSet.of(
-                      currentObjectType.getName(),
-                      SequentializationParseTest.ANON_TYPE_KEYWORD + currentObjectType.getName()),
+                      currentObjectType.getName(), ANON_TYPE_KEYWORD + currentObjectType.getName()),
                   substituteType);
 
           CTypeSubstitutionResult currentResult =
@@ -151,17 +151,13 @@ public class PthreadObjectSubstitution {
       case CBitFieldType bitFieldType -> isPthreadObjectType(bitFieldType.getType(), pObjectType);
       case CTypedefType typedefType ->
           typedefType.getName().equals(name)
-              || typedefType.getName().equals(SequentializationParseTest.ANON_TYPE_KEYWORD + name);
+              || typedefType.getName().equals(ANON_TYPE_KEYWORD + name);
       case CElaboratedType elaboratedType ->
           elaboratedType.getName().equals(name)
-              || elaboratedType
-                  .getName()
-                  .equals(SequentializationParseTest.ANON_TYPE_KEYWORD + name);
+              || elaboratedType.getName().equals(ANON_TYPE_KEYWORD + name);
       case CCompositeType compositeType ->
           compositeType.getName().equals(name)
-              || compositeType
-                  .getName()
-                  .equals(SequentializationParseTest.ANON_TYPE_KEYWORD + name);
+              || compositeType.getName().equals(ANON_TYPE_KEYWORD + name);
       default -> false;
     };
   }

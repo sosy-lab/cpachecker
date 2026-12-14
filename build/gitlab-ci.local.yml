@@ -204,12 +204,14 @@ javascript-e2e-tests:
     - bin/cpachecker -predicateAnalysis test/programs/simple/SSAMap-bug.c
     - cd src/org/sosy_lab/cpachecker/core/counterexample/
     - npm ci
-    - "npx webdriver-manager update --versions.chrome $(dpkg-query --showformat='${Version}' --show google-chrome-stable)"
   script:
     - npm run e2e-test
+  variables:
+    WDM_LOCAL: 1
   cache:
     paths:
     - src/org/sosy_lab/cpachecker/core/counterexample/node_modules/
+    - src/org/sosy_lab/cpachecker/core/counterexample/.wdm/
   artifacts:
     paths:
       - output/Counterexample.1.html

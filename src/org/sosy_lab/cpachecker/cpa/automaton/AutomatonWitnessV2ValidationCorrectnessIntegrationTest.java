@@ -272,4 +272,17 @@ public final class AutomatonWitnessV2ValidationCorrectnessIntegrationTest {
         "loop-with-call-in-body-invalid-loop-invariant.yml",
         Result.FALSE);
   }
+
+  /** The witness automaton without invariants must not hide the lasso of the loop. */
+  @Test(timeout = 9000)
+  public void validate_termination_witness_without_invariants_of_nonterminating_loop()
+      throws Exception {
+    WitnessV2ValidationTestUtils.performValidationTest(
+        PROGRAMS_PATH.resolve("swap-loop-nontermination.c"),
+        Result.FALSE,
+        Path.of(SPECIFICATION_PATH, "termination.prp"),
+        Path.of(
+            "test/programs/witness-v2-validation/termination",
+            "swap-loop-nontermination-without-invariants.witness-2.1.yml"));
+  }
 }

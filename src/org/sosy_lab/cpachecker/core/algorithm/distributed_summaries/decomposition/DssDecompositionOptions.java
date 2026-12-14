@@ -27,6 +27,7 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decompositio
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.ImportedBlock;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.inlining.InliningDecomposition;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.linear_decomposition.LinearBlockNodeDecomposition;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.worker.DssAnalysisOptions;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
 import org.sosy_lab.cpachecker.util.predicates.BlockOperator;
 
@@ -89,6 +90,7 @@ public class DssDecompositionOptions {
   private boolean mergeBranchBoundaries = false;
 
   private final BlockOperator blockOperator;
+  private final boolean debugMode;
 
   public DssDecompositionOptions(Configuration pConfiguration, CFA pCFA)
       throws InvalidConfigurationException {
@@ -104,6 +106,7 @@ public class DssDecompositionOptions {
       // if blockOperator.setCFA throws a CPAexception, this is because of an invalid configuration
       throw new InvalidConfigurationException("Initialization of block operator failed", e);
     }
+    debugMode = new DssAnalysisOptions(pConfiguration).isDebugModeEnabled();
   }
 
   public DssBlockDecomposition getConfiguredDecomposition() throws IOException {
@@ -127,7 +130,8 @@ public class DssDecompositionOptions {
                   true);
           case INLINING_DECOMPOSITION ->
               new MergeBlockNodesDecomposition(
-                  new InliningDecomposition(new LinearBlockNodeDecomposition(isBlockEnd)),
+                  new InliningDecomposition(
+                      new LinearBlockNodeDecomposition(isBlockEnd), debugMode),
                   2,
                   largestHorizontalMerge,
                   Comparator.comparing(BlockNodeWithoutGraphInformation::getId),
