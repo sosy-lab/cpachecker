@@ -86,9 +86,10 @@ public final class StackFrame {
     variableArguments = Optional.ofNullable(pVariableArguments);
   }
 
+  /** Dummy Stackframe for tests */
   private StackFrame() {
     stackVariables = PathCopyingPersistentTreeMap.of();
-    stackFunction = null;
+    stackFunction = CFunctionDeclaration.DUMMY;
     // use a plain int as return type for void functions
     returnValueObject = Optional.empty();
     variableArguments = Optional.empty();
@@ -207,6 +208,9 @@ public final class StackFrame {
   @Override
   public String toString() {
     StringBuilder builder = new StringBuilder();
+    if (stackFunction != null) {
+      builder.append(stackFunction + ": ");
+    }
     for (Entry<String, SMGObject> entry : stackVariables.entrySet()) {
       builder.append(entry.getKey() + " -> " + entry.getValue() + "  ");
     }

@@ -13,19 +13,17 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.collect.FluentIterable.from;
 import static org.sosy_lab.cpachecker.util.CFAUtils.hasBackWardsEdges;
 
+import com.google.common.base.Suppliers;
 import com.google.common.collect.Comparators;
 import com.google.common.collect.ComparisonChain;
-import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableCollection;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSortedSet;
 import com.google.common.collect.Maps;
-import com.google.common.collect.Multimap;
 import com.google.common.collect.Sets;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
-import java.io.Serializable;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -34,42 +32,59 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.NavigableSet;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.SequencedSet;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.Language;
 import org.sosy_lab.cpachecker.cfa.MutableCFA;
+import org.sosy_lab.cpachecker.cfa.ast.c.CArraySubscriptExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CAssignment;
 import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpression.BinaryOperator;
+import org.sosy_lab.cpachecker.cfa.ast.c.CComplexCastExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CFieldReference;
 import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CLeftHandSide;
 import org.sosy_lab.cpachecker.cfa.ast.c.CLiteralExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CParameterDeclaration;
+import org.sosy_lab.cpachecker.cfa.ast.c.CPointerExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
+import org.sosy_lab.cpachecker.cfa.model.BlankEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdgeType;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.cfa.model.FunctionEntryNode;
 import org.sosy_lab.cpachecker.cfa.model.FunctionExitNode;
 import org.sosy_lab.cpachecker.cfa.model.c.CAssumeEdge;
+import org.sosy_lab.cpachecker.cfa.model.c.CDeclarationEdge;
+import org.sosy_lab.cpachecker.cfa.model.c.CFunctionCallEdge;
+import org.sosy_lab.cpachecker.cfa.model.c.CFunctionReturnEdge;
+import org.sosy_lab.cpachecker.cfa.model.c.CFunctionSummaryEdge;
+import org.sosy_lab.cpachecker.cfa.model.c.CReturnStatementEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CStatementEdge;
 import org.sosy_lab.cpachecker.cpa.arg.ARGState;
 import org.sosy_lab.cpachecker.exceptions.CParserException;
 import org.sosy_lab.cpachecker.exceptions.JParserException;
 import org.sosy_lab.cpachecker.exceptions.ParserException;
+import org.sosy_lab.cpachecker.util.CFATraversal.CFAVisitor;
+import org.sosy_lab.cpachecker.util.CFATraversal.DefaultCFAVisitor;
+import org.sosy_lab.cpachecker.util.CFATraversal.NodeCollectingCFAVisitor;
+import org.sosy_lab.cpachecker.util.CFATraversal.TraversalProcess;
 import org.sosy_lab.cpachecker.util.variableclassification.VariableClassification;
 
 /** Class collecting and containing information about all loops in a CFA. */
-public final class LoopStructure implements Serializable {
-
-  private static final long serialVersionUID = 1L;
+public final class LoopStructure {
 
   /**
    * Class representing one loop in a CFA. A loop is a subset of CFA nodes which are strongly
@@ -96,9 +111,7 @@ public final class LoopStructure implements Serializable {
    * the inner loop directly leaving both loops). In such cases, both loops are considered only one
    * loop (which is legal according to the definition above).
    */
-  public static class Loop implements Serializable, Comparable<Loop> {
-
-    private static final long serialVersionUID = 1L;
+  public static class Loop implements Comparable<Loop> {
 
     private static final Comparator<Iterable<CFANode>> NODES_COMPARATOR =
         Comparators.lexicographical(Comparator.<CFANode>naturalOrder());
@@ -113,55 +126,60 @@ public final class LoopStructure implements Serializable {
 
     private ImmutableSortedSet<CFANode> nodes;
 
-    // the following sets are computed lazily by calling {@link #computeSets()}
-    private ImmutableSet<CFAEdge> innerLoopEdges;
-    private ImmutableSet<CFAEdge> incomingEdges;
-    private ImmutableSet<CFAEdge> outgoingEdges;
+    private record EdgeSets(
+        ImmutableSet<CFAEdge> innerLoopEdges,
+        ImmutableSet<CFAEdge> incomingEdges,
+        ImmutableSet<CFAEdge> outgoingEdges) {}
 
-    private final ReentrantLock computeSetLock = new ReentrantLock();
+    // Computed lazily, because the CFA is still modified after the loops are found
+    // (CFASecondPassBuilder replaces function calls). The memoizing supplier is thread-safe,
+    // because several analyses may share the CFA in parallel.
+    private Supplier<EdgeSets> edgeSets = Suppliers.memoize(this::computeSets);
 
-    private Loop(CFANode loopHead, Set<CFANode> pNodes) {
-      loopHeads = ImmutableSet.of(loopHead);
-      nodes = ImmutableSortedSet.<CFANode>naturalOrder().addAll(pNodes).add(loopHead).build();
+    // computed lazily by calling {@link #getModifiedVariables()}
+    private @Nullable ImmutableSet<CVariableDeclaration> modifiedVariables;
+
+    private Loop(Set<CFANode> pLoopHeads, Set<CFANode> pNodes) {
+      loopHeads = ImmutableSet.copyOf(pLoopHeads);
+      nodes = ImmutableSortedSet.<CFANode>naturalOrder().addAll(pNodes).addAll(pLoopHeads).build();
     }
 
-    private void computeSets() {
-      computeSetLock.lock();
-      try {
-        if (innerLoopEdges != null) {
-          assert incomingEdges != null;
-          assert outgoingEdges != null;
-          return;
-        }
+    private Loop(CFANode loopHead, Set<CFANode> pNodes) {
+      this(ImmutableSet.of(loopHead), pNodes);
+    }
 
-        Set<CFAEdge> newIncomingEdges = new HashSet<>();
-        Set<CFAEdge> newOutgoingEdges = new HashSet<>();
+    public static Loop fromLoopHeadsAndNodes(Set<CFANode> pLoopHeads, Set<CFANode> pNodes) {
+      return new Loop(pLoopHeads, pNodes);
+    }
 
-        for (CFANode n : nodes) {
-          CFAUtils.enteringEdges(n).copyInto(newIncomingEdges);
-          CFAUtils.leavingEdges(n).copyInto(newOutgoingEdges);
-        }
+    private EdgeSets computeSets() {
+      SequencedSet<CFAEdge> newIncomingEdges = new LinkedHashSet<>();
+      SequencedSet<CFAEdge> newOutgoingEdges = new LinkedHashSet<>();
 
-        innerLoopEdges = Sets.intersection(newIncomingEdges, newOutgoingEdges).immutableCopy();
-        newIncomingEdges.removeAll(innerLoopEdges);
-        newIncomingEdges.removeIf(e -> e.getEdgeType().equals(CFAEdgeType.FunctionReturnEdge));
-        newOutgoingEdges.removeAll(innerLoopEdges);
-        newOutgoingEdges.removeIf(e -> e.getEdgeType().equals(CFAEdgeType.FunctionCallEdge));
-
-        assert !newIncomingEdges.isEmpty() : "Unreachable loop?";
-
-        incomingEdges = ImmutableSet.copyOf(newIncomingEdges);
-        outgoingEdges = ImmutableSet.copyOf(newOutgoingEdges);
-      } finally {
-        computeSetLock.unlock();
+      for (CFANode n : nodes) {
+        n.getEnteringEdges().copyInto(newIncomingEdges);
+        n.getLeavingEdges().copyInto(newOutgoingEdges);
       }
+
+      ImmutableSet<CFAEdge> innerLoopEdges =
+          Sets.intersection(newIncomingEdges, newOutgoingEdges).immutableCopy();
+      newIncomingEdges.removeAll(innerLoopEdges);
+      newIncomingEdges.removeIf(e -> e.getEdgeType().equals(CFAEdgeType.FunctionReturnEdge));
+      newOutgoingEdges.removeAll(innerLoopEdges);
+      newOutgoingEdges.removeIf(e -> e.getEdgeType().equals(CFAEdgeType.FunctionCallEdge));
+
+      assert !newIncomingEdges.isEmpty() : "Unreachable loop?";
+
+      return new EdgeSets(
+          innerLoopEdges,
+          ImmutableSet.copyOf(newIncomingEdges),
+          ImmutableSet.copyOf(newOutgoingEdges));
     }
 
     private void addNodes(Loop l) {
       nodes = ImmutableSortedSet.<CFANode>naturalOrder().addAll(nodes).addAll(l.nodes).build();
-      innerLoopEdges = null;
-      incomingEdges = null;
-      outgoingEdges = null;
+      edgeSets = Suppliers.memoize(this::computeSets);
+      modifiedVariables = null;
     }
 
     private void mergeWith(Loop l) {
@@ -178,11 +196,8 @@ public final class LoopStructure implements Serializable {
      * {@link Loop}).
      */
     public boolean isOuterLoopOf(Loop other) {
-      computeSets();
-      other.computeSets();
-
-      return innerLoopEdges.containsAll(other.incomingEdges)
-          && innerLoopEdges.containsAll(other.outgoingEdges);
+      return getInnerLoopEdges().containsAll(other.getIncomingEdges())
+          && getInnerLoopEdges().containsAll(other.getOutgoingEdges());
     }
 
     /**
@@ -202,8 +217,102 @@ public final class LoopStructure implements Serializable {
      * @return a non-empty set of CFA edges
      */
     public ImmutableSet<CFAEdge> getInnerLoopEdges() {
-      computeSets();
-      return innerLoopEdges;
+      return edgeSets.get().innerLoopEdges();
+    }
+
+    /**
+     * Get the variables that an iteration of this loop may assign, including in the functions that
+     * it calls. Memory that is written through pointers, including array elements, is not
+     * represented.
+     */
+    public ImmutableSet<CVariableDeclaration> getModifiedVariables() {
+      if (modifiedVariables == null) {
+        modifiedVariables = computeModifiedVariables();
+      }
+      return modifiedVariables;
+    }
+
+    private ImmutableSet<CVariableDeclaration> computeModifiedVariables() {
+      ImmutableSet.Builder<CVariableDeclaration> variables = ImmutableSet.builder();
+      for (CFAEdge edge : getEdgesWithCalledFunctions()) {
+        switch (edge) {
+          case CDeclarationEdge e
+              when e.getDeclaration() instanceof CVariableDeclaration variable ->
+              variables.add(variable);
+          case CStatementEdge e when e.getStatement() instanceof CAssignment assignment ->
+              getAssignedVariable(assignment.getLeftHandSide()).ifPresent(variables::add);
+          case CReturnStatementEdge e ->
+              e.asAssignment()
+                  .flatMap(assignment -> getAssignedVariable(assignment.getLeftHandSide()))
+                  .ifPresent(variables::add);
+          case CFunctionCallEdge e -> {
+            for (CParameterDeclaration parameter : e.getSuccessor().getFunctionParameters()) {
+              variables.add(parameter.asVariableDeclaration());
+            }
+          }
+          case CFunctionReturnEdge e when e.getFunctionCall() instanceof CAssignment assignment ->
+              getAssignedVariable(assignment.getLeftHandSide()).ifPresent(variables::add);
+          case BlankEdge _ -> {}
+          case CAssumeEdge _ -> {}
+          case CDeclarationEdge _ -> {}
+          case CStatementEdge _ -> {}
+          case CFunctionReturnEdge _ -> {}
+          // The effects of a call are on its function-call and function-return edges
+          case CFunctionSummaryEdge _ -> {}
+          default -> throw new AssertionError("unexpected edge: " + edge);
+        }
+      }
+      return variables.build();
+    }
+
+    /** Returns nothing if the expression is in memory that is written through a pointer. */
+    private static Optional<CVariableDeclaration> getAssignedVariable(CLeftHandSide pLeftHandSide) {
+      return switch (pLeftHandSide) {
+        case CIdExpression id when id.getDeclaration() instanceof CVariableDeclaration variable ->
+            Optional.of(variable);
+        case CIdExpression id when id.getDeclaration() instanceof CParameterDeclaration parameter ->
+            Optional.of(parameter.asVariableDeclaration());
+        case CIdExpression id -> throw new AssertionError("unexpected assignment to " + id);
+        case CFieldReference field when !field.isPointerDereference() ->
+            getAssignedVariable((CLeftHandSide) field.getFieldOwner());
+        case CFieldReference _ -> Optional.empty();
+        // TODO: return the variable for arrays that are not parameters once #297 is resolved
+        case CArraySubscriptExpression _ -> Optional.empty();
+        case CComplexCastExpression cast -> getAssignedVariable((CLeftHandSide) cast.getOperand());
+        case CPointerExpression _ -> Optional.empty();
+      };
+    }
+
+    /**
+     * Get the set of all CFA edges that an iteration of this loop may take, i.e., the inner loop
+     * edges and all edges of the functions called from the loop, including the function-call and
+     * function-return edges.
+     */
+    private ImmutableSet<CFAEdge> getEdgesWithCalledFunctions() {
+      ImmutableSet.Builder<CFAEdge> edges = ImmutableSet.builder();
+      edges.addAll(getInnerLoopEdges());
+      // Return edges are not followed, because they may lead to other callers.
+      // A caller continues via the summary edge of its call.
+      CFAVisitor visitor =
+          new NodeCollectingCFAVisitor(
+              new DefaultCFAVisitor() {
+                @Override
+                public TraversalProcess visitEdge(CFAEdge pEdge) {
+                  edges.add(pEdge);
+                  return pEdge.getEdgeType() == CFAEdgeType.FunctionReturnEdge
+                      ? TraversalProcess.SKIP
+                      : TraversalProcess.CONTINUE;
+                }
+              });
+      for (CFANode node : nodes) {
+        for (CFAEdge edge : node.getLeavingEdges()) {
+          if (edge.getEdgeType() == CFAEdgeType.FunctionCallEdge) {
+            edges.add(edge);
+            CFATraversal.dfs().traverse(edge.getSuccessor(), visitor);
+          }
+        }
+      }
+      return edges.build();
     }
 
     /**
@@ -235,8 +344,7 @@ public final class LoopStructure implements Serializable {
      * @return a non-empty set of CFA edges
      */
     public ImmutableSet<CFAEdge> getIncomingEdges() {
-      computeSets();
-      return incomingEdges;
+      return edgeSets.get().incomingEdges();
     }
 
     /**
@@ -247,21 +355,19 @@ public final class LoopStructure implements Serializable {
      * @return a possibly empty (if the loop does never terminate) set of CFA edges
      */
     public ImmutableSet<CFAEdge> getOutgoingEdges() {
-      computeSets();
-      return outgoingEdges;
+      return edgeSets.get().outgoingEdges();
     }
 
     @Override
     public String toString() {
-      computeSets();
       return "Loop with heads "
           + loopHeads
           + "\n"
           + "  incoming: "
-          + incomingEdges
+          + getIncomingEdges()
           + "\n"
           + "  outgoing: "
-          + outgoingEdges
+          + getOutgoingEdges()
           + "\n"
           + "  nodes:    "
           + nodes
@@ -280,7 +386,7 @@ public final class LoopStructure implements Serializable {
 
     @Override
     public int hashCode() {
-      return Objects.hash(loopHeads);
+      return Objects.hashCode(loopHeads);
     }
 
     @Override
@@ -294,17 +400,11 @@ public final class LoopStructure implements Serializable {
 
   private final ImmutableListMultimap<String, Loop> loops;
 
-  private transient @Nullable ImmutableSet<CFANode> loopHeads = null; // computed lazily
+  private @Nullable ImmutableSet<CFANode> loopHeads = null; // computed lazily
 
   // computed lazily
-  private transient @Nullable ImmutableSet<String> loopExitConditionVariables;
-  private transient @Nullable ImmutableSet<String> loopIncDecVariables;
-
-  // computed lazily
-  private transient @Nullable Multimap<CFANode, Loop> nodeToLoops = null;
-
-  // computed lazily on demand per edge
-  private Map<CFAEdge, List<Loop>> loopsContainingEdge = new HashMap<>();
+  private @Nullable ImmutableSet<String> loopExitConditionVariables;
+  private @Nullable ImmutableSet<String> loopIncDecVariables;
 
   private LoopStructure(ImmutableListMultimap<String, Loop> pLoops) {
     loops = pLoops;
@@ -338,19 +438,6 @@ public final class LoopStructure implements Serializable {
 
   public ImmutableSet<Loop> getLoopsForLoopHead(final CFANode loopHead) {
     return from(loops.values()).filter(loop -> loop.getLoopHeads().contains(loopHead)).toSet();
-  }
-
-  /** Get all loops containing this edge */
-  public List<Loop> getLoopsForEdge(CFAEdge pEdge) {
-    if (!loopsContainingEdge.containsKey(pEdge)) {
-      loopsContainingEdge.put(
-          pEdge,
-          FluentIterable.from(getAllLoops())
-              .filter(loop -> loop.getInnerLoopEdges().contains(pEdge))
-              .toList());
-    }
-
-    return loopsContainingEdge.get(pEdge);
   }
 
   /**
@@ -409,8 +496,7 @@ public final class LoopStructure implements Serializable {
   @Nullable
   private static String obtainIncDecVariable(CFAEdge e) {
     if ((e instanceof CStatementEdge stmtEdge)
-        && (stmtEdge.getStatement() instanceof CAssignment)) {
-      CAssignment assign = (CAssignment) stmtEdge.getStatement();
+        && (stmtEdge.getStatement() instanceof CAssignment assign)) {
 
       if (assign.getLeftHandSide() instanceof CIdExpression assignementToId) {
         String assignToVar = assignementToId.getDeclaration().getQualifiedName();
@@ -424,11 +510,11 @@ public final class LoopStructure implements Serializable {
                 || binExpr.getOperand2() instanceof CLiteralExpression) {
               CIdExpression operandId = null;
 
-              if (binExpr.getOperand1() instanceof CIdExpression) {
-                operandId = (CIdExpression) binExpr.getOperand1();
+              if (binExpr.getOperand1() instanceof CIdExpression cIdExpression) {
+                operandId = cIdExpression;
               }
-              if (binExpr.getOperand2() instanceof CIdExpression) {
-                operandId = (CIdExpression) binExpr.getOperand2();
+              if (binExpr.getOperand2() instanceof CIdExpression cIdExpression) {
+                operandId = cIdExpression;
               }
 
               if (operandId != null) {
@@ -463,8 +549,8 @@ public final class LoopStructure implements Serializable {
   }
 
   /**
-   * Build loop-structure information for a CFA. Do not call this method outside of the frontend,
-   * use {@link org.sosy_lab.cpachecker.cfa.CFA#getLoopStructure()} instead.
+   * Build loop-structure information for a CFA. Do not call this method outside the frontend, use
+   * {@link org.sosy_lab.cpachecker.cfa.CFA#getLoopStructure()} instead.
    *
    * @throws ParserException If the structure of the CFA is too complex for determining loops.
    */
@@ -478,9 +564,13 @@ public final class LoopStructure implements Serializable {
     return new LoopStructure(loops.build());
   }
 
+  public static LoopStructure of(ImmutableListMultimap<String, Loop> pLoops) {
+    return new LoopStructure(pLoops);
+  }
+
   /**
    * Find all loops inside a given set of CFA nodes. The nodes in the given set may not be connected
-   * with any nodes outside of this set. This method tries to differentiate nested loops.
+   * with any nodes outside this set. This method tries to differentiate nested loops.
    *
    * @param pNodes the set of nodes to look for loops in
    * @param language The source language.
@@ -498,9 +588,9 @@ public final class LoopStructure implements Serializable {
     List<CFANode> initialChain = new ArrayList<>();
     @Nullable CFANode nodeAfterInitialChain = null;
     {
-      CFANode functionExitNode = pNodes.first(); // The function exit node is always the first
-      if (functionExitNode instanceof FunctionExitNode) {
-        CFANode startNode = ((FunctionExitNode) functionExitNode).getEntryNode();
+      // The function exit node is always the first
+      if (pNodes.getFirst() instanceof FunctionExitNode functionExitNode) {
+        CFANode startNode = functionExitNode.getEntryNode();
         while (startNode.getNumLeavingEdges() == 1 && startNode.getNumEnteringEdges() <= 1) {
           initialChain.add(startNode);
           startNode = startNode.getLeavingEdge(0).getSuccessor();
@@ -511,7 +601,7 @@ public final class LoopStructure implements Serializable {
         // of loop head nodes that does not contain what most users would consider
         // the most important loop head node of a function.
         if (!initialChain.isEmpty()) {
-          nodeAfterInitialChain = initialChain.remove(initialChain.size() - 1);
+          nodeAfterInitialChain = initialChain.removeLast();
         }
 
         if (!hasBackWardsEdges(startNode)) {
@@ -526,7 +616,7 @@ public final class LoopStructure implements Serializable {
 
     // We need to store some information per pair of CFANodes.
     // We could use Map<Pair<CFANode, CFANode>> but it would be very memory
-    // inefficient. Instead we use some arrays.
+    // inefficient. Instead, we use some arrays.
     // We use the reverse post-order id of each node as the array index for that node,
     // because this id is unique, without gaps, and its minimum is 0.
     // (Note that all removed nodes from initialChain
@@ -618,7 +708,7 @@ public final class LoopStructure implements Serializable {
         // We just pick a node randomly and merge it into others.
         // This is imprecise, but not wrong.
 
-        CFANode currentNode = nodes.last();
+        CFANode currentNode = nodes.getLast();
         final int current = arrayIndexForNode.apply(currentNode);
 
         // Mark this node as a loop head
@@ -638,12 +728,13 @@ public final class LoopStructure implements Serializable {
     // check that the complete graph has collapsed
     if (!nodes.isEmpty()) {
       switch (language) {
-        case C:
-          throw new CParserException("Code structure is too complex, could not detect all loops!");
-        case JAVA:
-          throw new JParserException("Code structure is too complex, could not detect all loops!");
-        default:
-          throw new AssertionError("unknown language");
+        case C ->
+            throw new CParserException(
+                "Code structure is too complex, could not detect all loops!");
+        case JAVA ->
+            throw new JParserException(
+                "Code structure is too complex, could not detect all loops!");
+        default -> throw new AssertionError("unknown language");
       }
     }
 
@@ -829,7 +920,7 @@ public final class LoopStructure implements Serializable {
     }
   }
 
-  /** Copy all outgoing edges of "from" to "to", and delete them from "from" afterwards. */
+  /** Copy all outgoing edges of "from" to "to", and delete them from "from" afterward. */
   private static void moveOutgoingEdges(
       final CFANode fromNode, final int from, final int to, final Edge[][] edges) {
     Edge edgeToFrom = edges[to][from];

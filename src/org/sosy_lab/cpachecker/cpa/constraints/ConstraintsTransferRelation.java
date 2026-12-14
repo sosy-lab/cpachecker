@@ -19,7 +19,6 @@ import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
 import org.sosy_lab.common.configuration.Option;
 import org.sosy_lab.common.configuration.Options;
-import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.common.log.LogManagerWithoutDuplicates;
 import org.sosy_lab.cpachecker.cfa.ast.ADeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.AExpression;
@@ -43,6 +42,7 @@ import org.sosy_lab.cpachecker.cfa.types.MachineModel;
 import org.sosy_lab.cpachecker.core.defaults.ForwardingTransferRelation;
 import org.sosy_lab.cpachecker.core.defaults.SingletonPrecision;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
+import org.sosy_lab.cpachecker.core.interfaces.AbstractStateWithAssumptions;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonState;
 import org.sosy_lab.cpachecker.cpa.constraints.constraint.Constraint;
@@ -56,6 +56,8 @@ import org.sosy_lab.cpachecker.cpa.value.ValueAnalysisState;
 import org.sosy_lab.cpachecker.cpa.value.symbolic.type.SymbolicValueFactory;
 import org.sosy_lab.cpachecker.exceptions.CPATransferException;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
+import org.sosy_lab.cpachecker.exceptions.UnsupportedCodeException;
+import org.sosy_lab.cpachecker.util.AbstractStates;
 import org.sosy_lab.java_smt.api.SolverException;
 
 /** Transfer relation for Symbolic Execution Analysis. */
@@ -84,13 +86,13 @@ public class ConstraintsTransferRelation
       final ConstraintsSolver pSolver,
       final ConstraintsStatistics pStats,
       final MachineModel pMachineModel,
-      final LogManager pLogger,
+      final LogManagerWithoutDuplicates pLogger,
       final Configuration pConfig)
       throws InvalidConfigurationException {
 
     pConfig.inject(this);
 
-    logger = new LogManagerWithoutDuplicates(pLogger);
+    logger = pLogger;
     machineModel = pMachineModel;
     simplifier = new StateSimplifier(pConfig, pStats);
     solver = pSolver;
@@ -172,7 +174,8 @@ public class ConstraintsTransferRelation
       // If a constraint is trivial, its satisfiability is not influenced by other constraints.
       // So to evade more expensive SAT checks, we just check the constraint on its own.
       if (newConstraint.isTrivial()) {
-        if (solver.checkUnsat(newConstraint, functionName) == Satisfiability.UNSAT) {
+        if (solver.checkUnsatWithOptionDefinedSolverReuse(newConstraint, functionName)
+            == Satisfiability.UNSAT) {
           return null;
         }
       } else {
@@ -187,22 +190,21 @@ public class ConstraintsTransferRelation
       AExpression pExpression, ConstraintFactory pFactory, boolean pTruthAssumption)
       throws UnrecognizedCodeException {
 
-    if (pExpression instanceof JBinaryExpression) {
-      return createConstraint((JBinaryExpression) pExpression, pFactory, pTruthAssumption);
-
-    } else if (pExpression instanceof JUnaryExpression) {
-      return createConstraint((JUnaryExpression) pExpression, pFactory, pTruthAssumption);
-
-    } else if (pExpression instanceof CBinaryExpression) {
-      return createConstraint((CBinaryExpression) pExpression, pFactory, pTruthAssumption);
-
-    } else if (pExpression instanceof AIdExpression) {
+    return switch (pExpression) {
+      case JBinaryExpression jBinaryExpression ->
+          createConstraint(jBinaryExpression, pFactory, pTruthAssumption);
+      case JUnaryExpression jUnaryExpression ->
+          createConstraint(jUnaryExpression, pFactory, pTruthAssumption);
+      case CBinaryExpression cBinaryExpression ->
+          createConstraint(cBinaryExpression, pFactory, pTruthAssumption);
       // id expressions in assume edges are created by a call of __VERIFIER_assume(x), for example
-      return createConstraint((AIdExpression) pExpression, pFactory, pTruthAssumption);
-
-    } else {
-      throw new AssertionError("Unhandled expression type " + pExpression.getClass());
-    }
+      case AIdExpression aIdExpression ->
+          createConstraint(aIdExpression, pFactory, pTruthAssumption);
+      default ->
+          throw new UnsupportedCodeException(
+              "Unhandled expression type " + pExpression.getClass(),
+              pFactory.getCfaEdgeForDebugging());
+    };
   }
 
   private Optional<Constraint> createConstraint(
@@ -288,7 +290,7 @@ public class ConstraintsTransferRelation
     boolean nothingChanged = true;
 
     for (AbstractState currStrengtheningState : pStrengtheningStates) {
-      ConstraintsState currStateToStrengthen = newStates.get(0);
+      ConstraintsState currStateToStrengthen = newStates.getFirst();
       StrengthenOperator strengthenOperator = null;
 
       if (currStrengtheningState instanceof ValueAnalysisState) {
@@ -296,6 +298,12 @@ public class ConstraintsTransferRelation
 
       } else if (currStrengtheningState instanceof AutomatonState) {
         strengthenOperator = new AutomatonStrengthenOperator();
+
+      } else if (currStrengtheningState instanceof AbstractStateWithAssumptions) {
+        ValueAnalysisState valueState =
+            Iterables.getOnlyElement(
+                AbstractStates.projectToType(pStrengtheningStates, ValueAnalysisState.class));
+        strengthenOperator = new AssumptionsStrengthenOperator(valueState);
       }
 
       if (strengthenOperator != null) {
@@ -332,7 +340,8 @@ public class ConstraintsTransferRelation
   private static ConstraintsState getIfSatisfiable(
       ConstraintsState pStateToCheck, String functionName, ConstraintsSolver solver)
       throws UnrecognizedCodeException, SolverException, InterruptedException {
-    SolverResult solverResult = solver.checkUnsat(pStateToCheck, functionName);
+    SolverResult solverResult =
+        solver.checkUnsatWithOptionDefinedSolverReuse(pStateToCheck, functionName);
     if (solverResult.satisfiability() == Satisfiability.SAT) {
       ConstraintsState newState = pStateToCheck;
       if (solverResult.model().isPresent()) {
@@ -360,18 +369,17 @@ public class ConstraintsTransferRelation
 
       assert pValueState instanceof ValueAnalysisState;
 
-      if (!(pCfaEdge instanceof AssumeEdge)) {
+      if (!(pCfaEdge instanceof AssumeEdge assume)) {
         return Optional.empty();
       }
 
       final ValueAnalysisState valueState = (ValueAnalysisState) pValueState;
-      final AssumeEdge assume = (AssumeEdge) pCfaEdge;
 
       final boolean truthAssumption = assume.getTruthAssumption();
       final AExpression edgeExpression = assume.getExpression();
 
       final ConstraintFactory factory =
-          ConstraintFactory.getInstance(pFunctionName, valueState, machineModel, logger);
+          ConstraintFactory.getInstance(pFunctionName, valueState, machineModel, logger, pCfaEdge);
 
       ConstraintsState newState;
       try {
@@ -433,6 +441,67 @@ public class ConstraintsTransferRelation
         }
       } catch (SolverException e) {
         throw new CPATransferException("Error while strengthening.", e);
+      }
+    }
+  }
+
+  /**
+   * Adds the assumptions of an {@link AbstractStateWithAssumptions} (e.g., the ones of the
+   * OverflowCPA) as constraints.
+   */
+  private final class AssumptionsStrengthenOperator implements StrengthenOperator {
+
+    private final ValueAnalysisState valueState;
+
+    private AssumptionsStrengthenOperator(ValueAnalysisState pValueState) {
+      valueState = pValueState;
+    }
+
+    @Override
+    public Optional<Collection<ConstraintsState>> strengthen(
+        final ConstraintsState pStateToStrengthen,
+        final AbstractState pStrengtheningState,
+        final String pFunctionName,
+        final CFAEdge pCfaEdge)
+        throws CPATransferException, InterruptedException {
+
+      List<? extends AExpression> assumptions =
+          ((AbstractStateWithAssumptions) pStrengtheningState).getAssumptions();
+      if (assumptions.isEmpty()) {
+        return Optional.empty();
+      }
+
+      // The assumptions are about the successor state, so they are in the scope of its function
+      final String successorFunctionName = pCfaEdge.getSuccessor().getFunctionName();
+      final ConstraintFactory factory =
+          ConstraintFactory.getInstance(
+              successorFunctionName, valueState, machineModel, logger, pCfaEdge);
+
+      try {
+        ConstraintsState newState = pStateToStrengthen;
+        for (AExpression assumption : assumptions) {
+          newState = getNewState(newState, assumption, factory, true);
+          if (newState == null) {
+            return Optional.of(ImmutableList.of());
+          }
+        }
+
+        if (newState.equals(pStateToStrengthen)) {
+          return Optional.empty();
+        }
+
+        newState = simplify(newState, valueState);
+        if (checkStrategy == CheckStrategy.AT_ASSUME) {
+          newState = getIfSatisfiable(newState, successorFunctionName, solver);
+          if (newState == null) {
+            return Optional.of(ImmutableList.of());
+          }
+        }
+        return Optional.of(ImmutableList.of(newState));
+
+      } catch (SolverException e) {
+        throw new CPATransferException(
+            "Error while strengthening ConstraintsState with assumptions", e);
       }
     }
   }

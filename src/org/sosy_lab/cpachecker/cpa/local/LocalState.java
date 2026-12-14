@@ -93,8 +93,8 @@ public final class LocalState implements LatticeAbstractState<LocalState> {
   }
 
   public boolean checkIsAlwaysLocal(AbstractIdentifier name) {
-    return name instanceof SingleIdentifier
-        && alwaysLocalData.contains(((SingleIdentifier) name).getName());
+    return name instanceof SingleIdentifier singleIdentifier
+        && alwaysLocalData.contains(singleIdentifier.getName());
   }
 
   private void putIntoDataInfo(AbstractIdentifier name, DataType type) {
@@ -190,10 +190,9 @@ public final class LocalState implements LatticeAbstractState<LocalState> {
     LocalState joinState = this.clone(joinedPreviousState);
 
     Sets.union(DataInfo.keySet(), pState2.DataInfo.keySet())
-        .forEach(
-            id ->
-                joinState.putIntoDataInfo(
-                    id, DataType.max(DataInfo.get(id), pState2.DataInfo.get(id))));
+        .forEach(id ->
+            joinState.putIntoDataInfo(
+                id, DataType.max(DataInfo.get(id), pState2.DataInfo.get(id))));
 
     return joinState;
   }

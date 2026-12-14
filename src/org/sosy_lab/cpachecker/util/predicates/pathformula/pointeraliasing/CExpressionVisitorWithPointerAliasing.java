@@ -10,6 +10,8 @@ package org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing;
 
 import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.base.Verify.verify;
+import static org.sosy_lab.cpachecker.cpa.threading.ThreadingTransferRelation.THREAD_JOIN;
+import static org.sosy_lab.cpachecker.cpa.threading.ThreadingTransferRelation.createNondetMemoryCallModellingJoin;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
@@ -18,7 +20,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.logging.Level;
+import org.sosy_lab.common.collect.PersistentLinkedList;
+import org.sosy_lab.common.collect.PersistentList;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
 import org.sosy_lab.cpachecker.cfa.ast.c.AdaptingCExpressionVisitor;
 import org.sosy_lab.cpachecker.cfa.ast.c.CArraySubscriptExpression;
@@ -41,29 +46,35 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CUnaryExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CUnaryExpression.UnaryOperator;
 import org.sosy_lab.cpachecker.cfa.ast.c.DefaultCExpressionVisitor;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
+import org.sosy_lab.cpachecker.cfa.model.c.CStatementEdge;
 import org.sosy_lab.cpachecker.cfa.types.c.CArrayType;
+import org.sosy_lab.cpachecker.cfa.types.c.CBitFieldType;
 import org.sosy_lab.cpachecker.cfa.types.c.CCompositeType;
 import org.sosy_lab.cpachecker.cfa.types.c.CFunctionType;
 import org.sosy_lab.cpachecker.cfa.types.c.CNumericTypes;
 import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
 import org.sosy_lab.cpachecker.cfa.types.c.CSimpleType;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
-import org.sosy_lab.cpachecker.cfa.types.c.CTypes;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
 import org.sosy_lab.cpachecker.util.BuiltinFloatFunctions;
 import org.sosy_lab.cpachecker.util.BuiltinFunctions;
 import org.sosy_lab.cpachecker.util.BuiltinOverflowFunctions;
+import org.sosy_lab.cpachecker.util.CFAUtils;
 import org.sosy_lab.cpachecker.util.OverflowAssumptionManager;
+import org.sosy_lab.cpachecker.util.StandardFunctions;
+import org.sosy_lab.cpachecker.util.VerifierNondetFunctions;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.ErrorConditions;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.SSAMap.SSAMapBuilder;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.ctoformula.Constraints;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.ctoformula.CtoFormulaConverter;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.ctoformula.ExpressionToFormulaVisitor;
-import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.Location.AliasedLocation;
-import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.Location.UnaliasedLocation;
+import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.AliasedLocation;
+import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.UnaliasedLocation;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.Value;
+import org.sosy_lab.cpachecker.util.predicates.smt.BooleanFormulaManagerView;
 import org.sosy_lab.java_smt.api.BooleanFormula;
 import org.sosy_lab.java_smt.api.Formula;
+import org.sosy_lab.java_smt.api.FormulaType;
 
 /** A visitor the handle C expressions with the support for pointer aliasing. */
 class CExpressionVisitorWithPointerAliasing
@@ -309,16 +320,16 @@ class CExpressionVisitorWithPointerAliasing
     final Variable variable = e.accept(baseVisitor);
     if (variable != null) {
       // return the unaliased location corresponding to variable
-      final String variableName = variable.getName();
+      final String variableName = variable.name();
       return UnaliasedLocation.ofVariableName(variableName);
     } else {
       // expressing as unaliased location failed, return a corresponding aliased location
       final CType fieldOwnerType = typeHandler.getSimplifiedType(e.getFieldOwner());
-      if (fieldOwnerType instanceof CCompositeType) {
+      if (fieldOwnerType instanceof CCompositeType cCompositeType) {
         // visit the field owner to get the base aliased location
         final AliasedLocation base = e.getFieldOwner().accept(this).asAliasedLocation();
         // make the field
-        CompositeField field = CompositeField.of((CCompositeType) fieldOwnerType, e.getFieldName());
+        CompositeField field = CompositeField.of(cCompositeType, e.getFieldName());
         // add the field to used fields for use by UF finishing assignments
         usedFields.add(field);
         // apply the field offset to base aliased location
@@ -370,7 +381,7 @@ class CExpressionVisitorWithPointerAliasing
       return Value.ofValue(
           conv.makeCast(
               operandType, resultType, asValueFormula(result, operandType), constraints, edge));
-    } else if (CTypes.withoutConst(resultType).equals(CTypes.withoutConst(operandType))) {
+    } else if (resultType.withoutConst().equals(operandType.withoutConst())) {
       // Special case: conversion of non-scalar type to itself is allowed (and ignored)
       // Change of const modifier is ignored, too.
       return result;
@@ -387,7 +398,7 @@ class CExpressionVisitorWithPointerAliasing
   }
 
   /**
-   * Evaluates the expression of a identification expression.
+   * Evaluates the expression of an identification expression.
    *
    * @param e The C id expression.
    * @return The expression.
@@ -401,21 +412,21 @@ class CExpressionVisitorWithPointerAliasing
     final CType resultType = typeHandler.getSimplifiedType(e);
 
     final String variableName = e.getDeclaration().getQualifiedName();
-    if (!pts.isActualBase(variableName)
-        && !CTypeUtils.containsArray(resultType, e.getDeclaration())) {
+    final PointerBase base = new PointerBase(e.getDeclaration());
+    if (!pts.isActualBase(base) && !CTypeUtils.containsArray(resultType, e.getDeclaration())) {
       if (!(e.getDeclaration() instanceof CFunctionDeclaration)) {
         return UnaliasedLocation.ofVariableName(variableName);
       } else {
         return Value.ofValue(conv.makeConstant(variableName, resultType));
       }
     } else {
-      final Formula address = conv.makeBaseAddress(variableName, resultType);
+      final Formula address = conv.makeBaseAddress(base, resultType);
       return AliasedLocation.ofAddress(address);
     }
   }
 
   /**
-   * Evaluates the value of an unary expression in C.
+   * Evaluates the value of a unary expression in C.
    *
    * @param e The C expression.
    * @return The value of the expression.
@@ -429,9 +440,8 @@ class CExpressionVisitorWithPointerAliasing
       BaseVisitor baseVisitor = new BaseVisitor(edge, pts, typeHandler);
       final Variable baseVariable = operand.accept(baseVisitor);
       // Whether the addressed location was previously aliased (tracked with UFs)
-      // If it was, there was no base variable/prefix used to hold its value and we simply return
-      // the
-      // aliased location
+      // If it was, there was no base variable/prefix used to hold its value, and we simply return
+      // the aliased location.
       // Otherwise, we should make it aliased by importing the value into the UF
       // There is an exception, though: arrays in function parameters are tracked as variables
       // (unaliased locations),
@@ -465,7 +475,7 @@ class CExpressionVisitorWithPointerAliasing
 
         if (errorConditions.isEnabled() && operand instanceof CFieldReference field) {
           // for &(s->f) and &((*s).f) do special case because the pointer is
-          // not actually dereferenced and thus we don't want to add error conditions
+          // not actually dereferenced, and thus we don't want to add error conditions
           // for invalid-deref
           CExpression fieldOwner = field.getFieldOwner();
           boolean isDeref = field.isPointerDereference();
@@ -481,13 +491,15 @@ class CExpressionVisitorWithPointerAliasing
             final CCompositeType compositeType =
                 (CCompositeType) CTypeUtils.checkIsSimplified(pointerType.getType());
             usedFields.add(CompositeField.of(compositeType, fieldName));
+            if (typeHandler.getSimplifiedType(field) instanceof CBitFieldType) {
+              throw new UnrecognizedCodeException("Taking address of bit fields is not allowed", e);
+            }
             final long fieldOffset =
                 typeHandler
                     .getOffset(compositeType, fieldName)
-                    .orElseThrow(
-                        () ->
-                            new UnrecognizedCodeException(
-                                "Taking address of bit fields is not allowed", e));
+                    .orElseThrow(() ->
+                        new UnrecognizedCodeException(
+                            "Taking address of bit fields is not allowed", e));
             final Formula offset = conv.fmgr.makeNumber(conv.voidPointerFormulaType, fieldOffset);
             addressExpression = AliasedLocation.ofAddress(conv.fmgr.makePlus(base, offset));
             addressHandler.addEqualBaseAddressConstraint(base, addressExpression.getAddress());
@@ -502,24 +514,30 @@ class CExpressionVisitorWithPointerAliasing
         usedFields.addAll(alreadyUsedFields);
 
         return Value.ofValue(addressExpression.getAddress());
-      } else if (operand instanceof CIdExpression
+      } else if (operand instanceof CIdExpression cIdExpression
           && typeHandler.simplifyType(operand.getExpressionType()) instanceof CArrayType
-          && ((CIdExpression) operand).getDeclaration() instanceof CParameterDeclaration) {
+          && cIdExpression.getDeclaration() instanceof CParameterDeclaration) {
         return Value.ofValue(dereference(operand, operand.accept(this)).getAddress());
       } else {
         final Variable base = baseVisitor.getLastBase();
-        final Formula baseAddress = conv.makeBaseAddress(base.getName(), base.getType());
+        final Formula baseAddress = conv.makeBaseAddress(base.asPointerBase(), base.type());
         conv.addValueImportConstraints(
-            baseAddress, base.getName(), base.getType(), initializedFields, ssa, constraints, null);
-        if (pts.isPreparedBase(base.getName())) {
-          pts.shareBase(base.getName(), base.getType());
+            baseAddress,
+            base.asPointerBase(),
+            base.type(),
+            initializedFields,
+            ssa,
+            constraints,
+            null);
+        if (pts.isPreparedBase(base.asPointerBase())) {
+          pts.shareBase(base.asPointerBase(), base.type());
         } else {
           Formula size =
               conv.fmgr.makeNumber(
-                  conv.voidPointerFormulaType, typeHandler.getExactSizeof(base.getType()));
+                  conv.voidPointerFormulaType, typeHandler.getExactSizeof(base.type()));
           pts.addNextBaseAddressConstraints(
-              base.getName(), base.getType(), size, false, constraints);
-          pts.addBase(base.getName(), base.getType());
+              base.asPointerBase(), base.type(), size, false, constraints);
+          pts.addBase(base.asPointerBase(), base.type());
         }
         return visit(e);
       }
@@ -578,19 +596,20 @@ class CExpressionVisitorWithPointerAliasing
     final BinaryOperator op = exp.getOperator();
 
     switch (op) {
-      case PLUS:
+      case PLUS -> {
         if (t1 instanceof CPointerType) {
           addressHandler.addEqualBaseAddressConstraint(result, f1);
         }
         if (t2 instanceof CPointerType) {
           addressHandler.addEqualBaseAddressConstraint(result, f2);
         }
-        break;
-      case MINUS:
+      }
+      case MINUS -> {
         // TODO addEqualBaseAddressConstraints here, too?
-      default:
+      }
+      default -> {
         // Does not occur for pointers
-        break;
+      }
     }
 
     return Value.ofValue(result);
@@ -620,8 +639,8 @@ class CExpressionVisitorWithPointerAliasing
     final CExpression functionNameExpression = e.getFunctionNameExpression();
 
     // First let's handle special cases such as allocations
-    if (functionNameExpression instanceof CIdExpression) {
-      final String functionName = ((CIdExpression) functionNameExpression).getName();
+    if (functionNameExpression instanceof CIdExpression cIdExpression) {
+      final String functionName = cIdExpression.getName();
 
       if (conv.options.isDynamicMemoryFunction(functionName)) {
         DynamicMemoryHandler memoryHandler =
@@ -634,7 +653,7 @@ class CExpressionVisitorWithPointerAliasing
         }
       }
 
-      // modf, modff, and modfl raise a side-effect by writing
+      // modf, modff, and modfl raise a side effect by writing
       // the integral part of their first parameter into the
       // pointer-address given as the second parameter,
       // which is handled here
@@ -661,7 +680,7 @@ class CExpressionVisitorWithPointerAliasing
                 dummy,
                 returnType,
                 new CIdExpression(dummy, functionDecl),
-                Collections.singletonList(parameters.get(0)),
+                Collections.singletonList(parameters.getFirst()),
                 functionDecl);
 
         BooleanFormula form = null;
@@ -684,7 +703,7 @@ class CExpressionVisitorWithPointerAliasing
           final int maxIndex = conv.options.maxPreciseStrFunctionSize();
           List<CExpression> parameters = e.getParameterExpressions();
           verify(parameters.size() == 1);
-          CExpression parameter = parameters.get(0);
+          CExpression parameter = parameters.getFirst();
           final CType returnType = e.getExpressionType();
 
           Formula f = conv.makeNondet(functionName, returnType, ssa, constraints);
@@ -695,13 +714,15 @@ class CExpressionVisitorWithPointerAliasing
           }
           return Value.ofValue(f);
 
+        } else if (functionName.equals("strcpy")) {
+          return handleStrcpy(e);
+
         } else if (functionName.equals("memcmp")
             || functionName.equals("strcmp")
             || functionName.equals("strncmp")) {
           return handleCmpFunction(functionName, e);
-        }
 
-        if (functionName.equals("memcpy")
+        } else if (functionName.equals("memcpy")
             || functionName.equals("memmove")
             || functionName.equals("memset")) {
           if (!conv.options.enableMemoryAssignmentFunctions()) {
@@ -724,12 +745,43 @@ class CExpressionVisitorWithPointerAliasing
               memoryFunctionHandler.handleMemoryAssignmentFunction(functionName, e);
           // Result value creation
 
-          // all of the functions just return destination
+          // all the functions just return destination
           // we convert the destination to a formula, and return it as a value
           AliasedLocation destinationAsAliasedLocation =
               dereference(resultExpression, resultExpression.accept(this));
           Formula destinationFormula = destinationAsAliasedLocation.getAddress();
           return Value.ofValue(destinationFormula);
+
+        } else if (functionName.equals(VerifierNondetFunctions.getFunctionNameNondetMemory())) {
+          // Setting each byte to a nondet value explicitly is expensive for large blocks,
+          // so we only do it if we have to.
+          // One case where we can avoid it:
+          // Fresh allocations (for example malloc(..)) already have unconstrained content in our
+          // encoding.
+          // So the havoc of an allocation that wasn't touched yet does not change the abstract
+          // program state
+          // and can be skipped.
+          if (!(edge instanceof CStatementEdge statementEdge)
+              || !isHavocOfFreshlyAllocatedMemory(statementEdge)) {
+            MemoryManipulationFunctionHandler memoryFunctionHandler =
+                new MemoryManipulationFunctionHandler(
+                    conv, edge, functionName, ssa, pts, constraints, errorConditions, regionMgr);
+            memoryFunctionHandler.handleNondetMemoryAssignment(e);
+          }
+
+        } else if (functionName.equals(THREAD_JOIN)) {
+          // pthread_join(t, p) writes the result of thread t to *p. The encoding does not know
+          // this result, so it only makes *p nondeterministic, and the ThreadingCPA provides the
+          // assignment of the result, cf. ThreadingState#resultEdge. The nondeterministic value is
+          // still needed for formulas without that assignment, e.g. in the PathChecker.
+          Optional<CFunctionCallExpression> nondetMemory =
+              createNondetMemoryCallModellingJoin(e, conv.machineModel);
+          if (nondetMemory.isPresent()) {
+            MemoryManipulationFunctionHandler memoryFunctionHandler =
+                new MemoryManipulationFunctionHandler(
+                    conv, edge, functionName, ssa, pts, constraints, errorConditions, regionMgr);
+            memoryFunctionHandler.handleNondetMemoryAssignment(nondetMemory.orElseThrow());
+          }
         }
 
       } catch (InterruptedException exc) {
@@ -739,7 +791,7 @@ class CExpressionVisitorWithPointerAliasing
       if (BuiltinOverflowFunctions.isBuiltinOverflowFunction(functionName)) {
         List<CExpression> parameters = e.getParameterExpressions();
         verify(parameters.size() == 3);
-        CExpression var1 = parameters.get(0);
+        CExpression var1 = parameters.getFirst();
         CExpression var2 = parameters.get(1);
         CExpression var3 = parameters.get(2);
         Expression overflows =
@@ -748,9 +800,12 @@ class CExpressionVisitorWithPointerAliasing
         Formula f = asValueFormula(overflows, CNumericTypes.BOOL);
 
         if (!BuiltinOverflowFunctions.isFunctionWithoutSideEffect(functionName)) {
-          CLeftHandSide lhs =
-              new CPointerExpression(
-                  FileLocation.DUMMY, ((CPointerType) var3.getExpressionType()).getType(), var3);
+          CType resultPointerType = var3.getExpressionType().getCanonicalType();
+          CType resultType =
+              resultPointerType instanceof CArrayType arrayType
+                  ? arrayType.getType()
+                  : ((CPointerType) resultPointerType).getType();
+          CLeftHandSide lhs = new CPointerExpression(FileLocation.DUMMY, resultType, var3);
           CRightHandSide rhs =
               BuiltinOverflowFunctions.handleOverflowSideeffects(
                   ofmgr, var1, var2, var3, functionName);
@@ -770,6 +825,14 @@ class CExpressionVisitorWithPointerAliasing
       }
     }
 
+    // An unknown function may write through its pointer arguments, which we do not encode, but it
+    // would make facts about equal strings and zeroed memory wrong.
+    if ((!pts.getStringFacts().isEmpty() || !pts.getZeroedMemoryFacts().isEmpty())
+        && mayWriteThroughPointerArguments(e)) {
+      pts.setStringFacts(PersistentLinkedList.of());
+      pts.setZeroedMemoryFacts(ImmutableList.of());
+    }
+
     // Pure functions returning composites are unsupported, return a nondet value
     final CType resultType = conv.getReturnType(e, edge);
     if (resultType instanceof CCompositeType
@@ -783,12 +846,21 @@ class CExpressionVisitorWithPointerAliasing
     return Value.ofValue(delegate.visit(e));
   }
 
+  private boolean isHavocOfFreshlyAllocatedMemory(CStatementEdge pEdge) {
+
+    return CFAUtils.isHavocOfUntouchedAllocation(
+        pEdge,
+        name ->
+            conv.options.isMemoryAllocationFunction(name)
+                && !conv.options.isMemoryAllocationFunctionWithZeroing(name));
+  }
+
   /** This method provides approximations of the builtin functions memcmp, strcmp, and strncmp. */
   private Value handleCmpFunction(final String functionName, final CFunctionCallExpression e)
       throws UnrecognizedCodeException {
     final List<CExpression> parameters = e.getParameterExpressions();
     verify(parameters.size() == 2 || parameters.size() == 3);
-    final CExpression s1 = parameters.get(0);
+    final CExpression s1 = parameters.getFirst();
     final CExpression s2 = parameters.get(1);
     final CSimpleType returnType = (CSimpleType) e.getExpressionType().getCanonicalType();
 
@@ -804,8 +876,8 @@ class CExpressionVisitorWithPointerAliasing
     long maxIndex = conv.options.maxPreciseStrFunctionSize();
     if (hasBounds) {
       CExpression size = parameters.get(2);
-      if (size instanceof CIntegerLiteralExpression) {
-        maxIndex = Math.min(maxIndex, ((CIntegerLiteralExpression) size).asLong());
+      if (size instanceof CIntegerLiteralExpression cIntegerLiteralExpression) {
+        maxIndex = Math.min(maxIndex, cIntegerLiteralExpression.asLong());
       }
       sizeType = e.getDeclaration().getParameters().get(2).getType().getCanonicalType();
       sizeFormula = asValueFormula(size.accept(this), sizeType);
@@ -826,7 +898,7 @@ class CExpressionVisitorWithPointerAliasing
     // ...)". Furthermore, additional clauses at each recursive step check for the string end
     // (in case of strcmp/strncmp) or "cut off" the chain if the bound is reached (in case of
     // strncmp/memcmp).
-    // Creating these constraints is done starting with the inner-most term (with highest index).
+    // Creating these constraints is done starting with the innermost term (with highest index).
     // We also need a base case for the recursive constraints, and this needs to make our bounded
     // approximation sound: if the strings are longer than our approximation bound and equal up to
     // the approximation bound, we need to make both constraints have nondeterministic value.
@@ -881,10 +953,125 @@ class CExpressionVisitorWithPointerAliasing
       }
     }
 
-    constraints.addConstraint(conv.bfmgr.equivalence(resultIsPos, isGreater));
-    constraints.addConstraint(conv.bfmgr.equivalence(resultIsNeg, isLess));
+    BooleanFormula isGreaterConstraint = conv.bfmgr.equivalence(resultIsPos, isGreater);
+    BooleanFormula isLessConstraint = conv.bfmgr.equivalence(resultIsNeg, isLess);
+    if (checkStringEnd && !pts.getStringFacts().isEmpty()) {
+      // If a fact says that the strings are equal, the result is 0, otherwise we use the contents.
+      Formula s1Address = pointerValue(s1);
+      Formula s2Address = pointerValue(s2);
+      BooleanFormula equalByFact = conv.bfmgr.makeFalse();
+      for (StringEqualityFact fact : pts.getStringFacts()) {
+        equalByFact = conv.bfmgr.or(equalByFact, fact.equates(s1Address, s2Address, conv.fmgr));
+      }
+      constraints.addConstraint(
+          conv.bfmgr.implication(equalByFact, conv.fmgr.makeEqual(result, zero)));
+      isGreaterConstraint = conv.bfmgr.or(equalByFact, isGreaterConstraint);
+      isLessConstraint = conv.bfmgr.or(equalByFact, isLessConstraint);
+    }
+    constraints.addConstraint(isGreaterConstraint);
+    constraints.addConstraint(isLessConstraint);
 
     return Value.ofValue(result);
+  }
+
+  /**
+   * Whether a call to a function without body may write to memory through its arguments in a way
+   * that the encoding ignores.
+   */
+  private static boolean mayWriteThroughPointerArguments(final CFunctionCallExpression e) {
+    if (e.getFunctionNameExpression() instanceof CIdExpression idExpression) {
+      String name = idExpression.getName();
+      if (StandardFunctions.neverWritesThroughPointerArguments(name)
+          || BuiltinFloatFunctions.matchesModf(name) // write is encoded
+          || name.equals(VerifierNondetFunctions.getFunctionNameNondetMemory()) // write is encoded
+          || name.equals(THREAD_JOIN)) { // write is encoded
+        return false;
+      }
+    }
+    for (CExpression argument : e.getParameterExpressions()) {
+      CType type = argument.getExpressionType().getCanonicalType();
+      if (type instanceof CPointerType || type instanceof CArrayType) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The address that a pointer-like expression (pointer or array) points to. */
+  private Formula pointerValue(final CExpression e) throws UnrecognizedCodeException {
+    return dereference(e, e.accept(this)).getAddress();
+  }
+
+  /**
+   * Encodes {@code strcpy(destination, source)}, which copies the string at source including its
+   * terminating null character to destination and returns destination.
+   *
+   * <p>We do not copy the characters but record a {@link StringEqualityFact}, which strcmp uses.
+   * Reading the characters of destination directly thus still yields its old contents. The fact
+   * only holds if source is terminated within the first {@link
+   * CFormulaEncodingWithPointerAliasingOptions#maxPreciseStrFunctionSize()} characters.
+   */
+  private Value handleStrcpy(final CFunctionCallExpression e) throws UnrecognizedCodeException {
+    final List<CExpression> parameters = e.getParameterExpressions();
+    verify(parameters.size() == 2);
+    final CExpression destination = parameters.getFirst();
+    final CExpression source = parameters.get(1);
+    final Formula destinationAddress = pointerValue(destination);
+    final Formula sourceAddress = pointerValue(source);
+    final BooleanFormulaManagerView bfmgr = conv.bfmgr;
+
+    // the length of source, which may itself only be known from a fact
+    final StringExtent sourceExtent =
+        getStringExtent(source, conv.fmgr.getFormulaType(sourceAddress));
+    Formula size = sourceExtent.size();
+    BooleanFormula terminated = sourceExtent.terminated();
+    for (StringEqualityFact fact : pts.getStringFacts()) {
+      BooleanFormula isAboutSource = fact.isAbout(sourceAddress, conv.fmgr);
+      size = bfmgr.ifThenElse(isAboutSource, fact.size(), size);
+      terminated = bfmgr.or(isAboutSource, terminated);
+    }
+
+    // strcpy writes size characters to destination, or arbitrarily many if not terminated
+    PersistentList<StringEqualityFact> facts =
+        StringEqualityFact.afterWrite(
+            pts.getStringFacts(), destinationAddress, size, terminated, conv.fmgr);
+    pts.setStringFacts(
+        facts.with(new StringEqualityFact(destinationAddress, sourceAddress, size, terminated)));
+
+    // strcpy returns destination
+    return Value.ofValue(destinationAddress);
+  }
+
+  /** The number of characters of a string including its terminator, as far as it is read. */
+  private record StringExtent(Formula size, BooleanFormula terminated) {}
+
+  /**
+   * Reads the string at the given expression up to {@link
+   * CFormulaEncodingWithPointerAliasingOptions#maxPreciseStrFunctionSize()} characters: size =
+   * (string[0]==0 ? 1 : (string[1]==0 ? 2 : ...)), terminated = some string[i]==0.
+   */
+  private StringExtent getStringExtent(final CExpression string, final FormulaType<?> sizeType)
+      throws UnrecognizedCodeException {
+    final BooleanFormulaManagerView bfmgr = conv.bfmgr;
+    final long maxChars = conv.options.maxPreciseStrFunctionSize() + 1L;
+    final Formula nullTerminator =
+        delegate.visit(CIntegerLiteralExpression.createDummyLiteral(0, CNumericTypes.CHAR));
+    Formula size = conv.fmgr.makeNumber(sizeType, maxChars);
+    BooleanFormula terminated = bfmgr.makeFalse();
+    for (long i = maxChars - 1; i >= 0; i--) {
+      AliasedLocation charAtIndex =
+          this.visit(
+              new CArraySubscriptExpression(
+                  FileLocation.DUMMY,
+                  CNumericTypes.CHAR,
+                  string,
+                  CIntegerLiteralExpression.createDummyLiteral(i, CNumericTypes.UNSIGNED_INT)));
+      BooleanFormula endsAtIndex =
+          conv.fmgr.makeEqual(asValueFormula(charAtIndex, CNumericTypes.CHAR), nullTerminator);
+      size = bfmgr.ifThenElse(endsAtIndex, conv.fmgr.makeNumber(sizeType, i + 1), size);
+      terminated = bfmgr.or(endsAtIndex, terminated);
+    }
+    return new StringExtent(size, terminated);
   }
 
   /**
@@ -911,9 +1098,7 @@ class CExpressionVisitorWithPointerAliasing
     BooleanFormula condition =
         conv.fmgr.makeEqual(asValueFormula(parameterAtIndex, CNumericTypes.CHAR), nullTerminator);
     return conv.bfmgr.ifThenElse(
-        condition,
-        conv.fmgr.makeNumber(conv.getFormulaTypeFromCType(returnType), index),
-        otherwise);
+        condition, conv.fmgr.makeNumber(conv.getFormulaTypeFromType(returnType), index), otherwise);
   }
 
   /**
@@ -948,7 +1133,7 @@ class CExpressionVisitorWithPointerAliasing
    *
    * @return A map of the used deferred allocation pointers.
    */
-  Map<String, CType> getLearnedPointerTypes() {
+  Map<PointerBase, CType> getLearnedPointerTypes() {
     return Collections.unmodifiableMap(learnedPointerTypes);
   }
 
@@ -970,5 +1155,5 @@ class CExpressionVisitorWithPointerAliasing
   private final List<CompositeField> usedFields = new ArrayList<>(1);
   private final List<CompositeField> initializedFields = new ArrayList<>();
   private final List<CompositeField> addressedFields = new ArrayList<>();
-  private final Map<String, CType> learnedPointerTypes = Maps.newHashMapWithExpectedSize(1);
+  private final Map<PointerBase, CType> learnedPointerTypes = Maps.newHashMapWithExpectedSize(1);
 }

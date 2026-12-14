@@ -10,6 +10,7 @@ package org.sosy_lab.cpachecker.util.resources;
 
 import com.google.common.base.Joiner;
 import com.google.common.base.Strings;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.io.PrintStream;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
@@ -27,6 +28,7 @@ import javax.management.MBeanServer;
 import javax.management.MalformedObjectNameException;
 import javax.management.ObjectName;
 import javax.management.RuntimeErrorException;
+import org.sosy_lab.common.annotations.SuppressForbidden;
 import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.common.time.TimeSpan;
 
@@ -107,7 +109,7 @@ public class MemoryStatistics implements Runnable {
   private static final String MEMORY_SIZE = "CommittedVirtualMemorySize";
 
   /**
-   * Instantiate this thread. You need to call {@link Thread#start()} afterwards to start measuring.
+   * Instantiate this thread. You need to call {@link Thread#start()} afterward to start measuring.
    */
   public MemoryStatistics(LogManager pLogger) {
     //    super("CPAchecker memory statistics collector");
@@ -137,6 +139,12 @@ public class MemoryStatistics implements Runnable {
   }
 
   @Override
+  @SuppressFBWarnings(
+      value = {"AT_NONATOMIC_64BIT_PRIMITIVE", "AT_NONATOMIC_OPERATIONS_ON_SHARED_VARIABLE"},
+      justification =
+          "synchronization guaranteed externally, "
+              + "printStatistics is called only after thread is stopped")
+  @SuppressForbidden("sleep is fine for running in time-based intervals")
   public void run() {
     while (true) { // no stop condition, call Thread#interrupt() to stop it
       count++;

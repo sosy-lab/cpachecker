@@ -12,29 +12,38 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkNotNull;
 
 import com.google.common.collect.ImmutableMap;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.math.BigInteger;
 import java.nio.ByteOrder;
 import java.util.Map;
 import java.util.Optional;
+import org.sosy_lab.cpachecker.cfa.types.c.CArrayType;
 import org.sosy_lab.cpachecker.cfa.types.c.CBasicType;
 import org.sosy_lab.cpachecker.cfa.types.c.CBitFieldType;
 import org.sosy_lab.cpachecker.cfa.types.c.CComplexType.ComplexTypeKind;
 import org.sosy_lab.cpachecker.cfa.types.c.CCompositeType;
 import org.sosy_lab.cpachecker.cfa.types.c.CCompositeType.CCompositeTypeMemberDeclaration;
+import org.sosy_lab.cpachecker.cfa.types.c.CElaboratedType;
+import org.sosy_lab.cpachecker.cfa.types.c.CEnumType;
+import org.sosy_lab.cpachecker.cfa.types.c.CFunctionType;
 import org.sosy_lab.cpachecker.cfa.types.c.CNumericTypes;
+import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
+import org.sosy_lab.cpachecker.cfa.types.c.CProblemType;
 import org.sosy_lab.cpachecker.cfa.types.c.CSimpleType;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
-import org.sosy_lab.cpachecker.cfa.types.c.CTypeVisitor;
+import org.sosy_lab.cpachecker.cfa.types.c.CTypedefType;
 import org.sosy_lab.cpachecker.cfa.types.c.CTypes;
 import org.sosy_lab.cpachecker.cfa.types.c.CVoidType;
 import org.sosy_lab.cpachecker.exceptions.NoException;
+import org.sosy_lab.cpachecker.util.floatingpoint.FloatValue;
 
 /** This enum stores the sizes for all the basic types that exist. */
 public enum MachineModel {
   /** Machine model representing a 32bit Linux machine with alignment: */
   LINUX32(
-      // numeric types
+      // precision float
+      FloatValue.Format.Float80, // long double
+
+      // sizeof numeric types
       2, // short
       4, // int
       4, // long int
@@ -43,7 +52,7 @@ public enum MachineModel {
       8, // double
       12, // long double
 
-      // other
+      // sizeof other
       1, // void
       1, // bool
       4, // pointer
@@ -73,7 +82,10 @@ public enum MachineModel {
 
   /** Machine model representing a 64bit Linux machine with alignment: */
   LINUX64(
-      // numeric types
+      // precision float
+      FloatValue.Format.Float80, // long double
+
+      // sizeof numeric types
       2, // short int
       4, // int
       8, // long int
@@ -82,7 +94,7 @@ public enum MachineModel {
       8, // double
       16, // long double
 
-      // other
+      // sizeof other
       1, // void
       1, // bool
       8, // pointer
@@ -112,7 +124,10 @@ public enum MachineModel {
 
   /** Machine model representing an ARM machine with alignment: */
   ARM(
-      // numeric types
+      // precision float
+      FloatValue.Format.Float64, // long double
+
+      // sizeof numeric types
       2, // short int
       4, // int
       4, // long int
@@ -121,7 +136,7 @@ public enum MachineModel {
       8, // double
       8, // long double
 
-      // other
+      // sizeof other
       1, // void
       1, // bool
       4, // pointer
@@ -152,7 +167,10 @@ public enum MachineModel {
 
   /** Machine model representing an ARM64 machine with alignment: */
   ARM64(
-      // numeric types
+      // precision float
+      FloatValue.Format.Float64, // long double
+
+      // sizeof numeric types
       2, // short int
       4, // int
       8, // long int
@@ -161,7 +179,7 @@ public enum MachineModel {
       8, // double
       16, // long double
 
-      // other
+      // sizeof other
       1, // void
       1, // bool
       8, // pointer
@@ -190,7 +208,10 @@ public enum MachineModel {
     }
   };
 
-  // numeric types
+  // floating point format used for `long double`
+  private final FloatValue.Format longDoubleFormat;
+
+  // sizeof numeric types
   private final int sizeofShortInt;
   private final int sizeofInt;
   private final int sizeofLongInt;
@@ -199,12 +220,12 @@ public enum MachineModel {
   private final int sizeofDouble;
   private final int sizeofLongDouble;
 
-  // other
+  // sizeof other
   private final int sizeofVoid;
   private final int sizeofBool;
   private final int sizeofPtr;
 
-  private final transient ByteOrder endianness;
+  private final ByteOrder endianness;
 
   // alignof numeric types
   private final int alignofShortInt;
@@ -232,6 +253,7 @@ public enum MachineModel {
   private final CSimpleType uintptr_t;
 
   MachineModel(
+      FloatValue.Format pLongDoubleFormat,
       int pSizeofShort,
       int pSizeofInt,
       int pSizeofLongInt,
@@ -255,6 +277,7 @@ public enum MachineModel {
       int pAlignofMalloc,
       boolean pDefaultCharSigned,
       ByteOrder pEndianness) {
+    longDoubleFormat = pLongDoubleFormat;
     sizeofShortInt = pSizeofShort;
     sizeofInt = pSizeofInt;
     sizeofLongInt = pSizeofLongInt;
@@ -368,7 +391,7 @@ public enum MachineModel {
   }
 
   /**
-   * This method returns the <code>ssize_t</code> type. This is an signed integer type capable of
+   * This method returns the <code>ssize_t</code> type. This is a signed integer type capable of
    * representing allocation sizes and -1.
    */
   public CSimpleType getSignedSizeType() {
@@ -417,6 +440,27 @@ public enum MachineModel {
     };
   }
 
+  /**
+   * Returns the floating point format used for `long double` on this platform
+   *
+   * <p>Depending on the compiler and the CPU architecture `long double` can mean on of these
+   * things:
+   *
+   * <ul>
+   *   <li>Double precision (64 bits)
+   *   <li>Extended precision (80 bits)
+   *   <li>Quadruple precision (128 bits)
+   *   <li>A non-IEC 60559 extended format (must include all IEC 60559 "double precision" values)
+   * </ul>
+   *
+   * Note that the format for `long double` can not be calculated from {@link
+   * MachineModel#getSizeofLongDouble} as additional padding bits may be included in the size of the
+   * type.
+   */
+  public FloatValue.Format getLongDoubleFormat() {
+    return longDoubleFormat;
+  }
+
   public int getSizeofCharInBits() {
     return mSizeofCharInBits;
   }
@@ -449,6 +493,14 @@ public enum MachineModel {
     return sizeofDouble;
   }
 
+  /**
+   * The size of a `long double` variable in bytes as returned by the `sizeof` operator
+   *
+   * <p>Note that the size of a `long double` is different from its precision as it may include
+   * additional padding bits. Use {@link MachineModel#getLongDoubleFormat()} to get the {@link
+   * org.sosy_lab.cpachecker.util.floatingpoint.FloatValue.Format} used for `long double` variables
+   * on this platform.
+   */
   public int getSizeofLongDouble() {
     return sizeofLongDouble;
   }
@@ -474,37 +526,36 @@ public enum MachineModel {
   }
 
   public int getSizeof(CSimpleType type) {
-    switch (type.getType()) {
-      case BOOL:
-        return getSizeofBool();
-      case CHAR:
-        return getSizeofChar();
-      case FLOAT:
-        return getSizeofFloat();
-      case UNSPECIFIED: // unspecified is the same as int
-      case INT:
+    return switch (type.getType()) {
+      case BOOL -> getSizeofBool();
+
+      case CHAR -> getSizeofChar();
+
+      case FLOAT -> getSizeofFloat();
+
+      case UNSPECIFIED, INT -> {
+        // unspecified is the same as int
         if (type.hasLongLongSpecifier()) {
-          return getSizeofLongLongInt();
+          yield getSizeofLongLongInt();
         } else if (type.hasLongSpecifier()) {
-          return getSizeofLongInt();
+          yield getSizeofLongInt();
         } else if (type.hasShortSpecifier()) {
-          return getSizeofShortInt();
+          yield getSizeofShortInt();
         } else {
-          return getSizeofInt();
+          yield getSizeofInt();
         }
-      case INT128:
-        return getSizeofInt128();
-      case DOUBLE:
+      }
+      case INT128 -> getSizeofInt128();
+
+      case DOUBLE -> {
         if (type.hasLongSpecifier()) {
-          return getSizeofLongDouble();
+          yield getSizeofLongDouble();
         } else {
-          return getSizeofDouble();
+          yield getSizeofDouble();
         }
-      case FLOAT128:
-        return getSizeofFloat128();
-      default:
-        throw new AssertionError("Unrecognized CBasicType " + type.getType());
-    }
+      }
+      case FLOAT128 -> getSizeofFloat128();
+    };
   }
 
   public ByteOrder getEndianness() {
@@ -631,7 +682,6 @@ public enum MachineModel {
     return result;
   }
 
-  @SuppressFBWarnings("SE_BAD_FIELD")
   @SuppressWarnings("ImmutableEnumChecker")
   private final BaseSizeofVisitor<NoException> sizeofVisitor = new BaseSizeofVisitor<>(this);
 
@@ -660,20 +710,119 @@ public enum MachineModel {
   public <X extends Exception> BigInteger getSizeofInBits(
       CType pType, BaseSizeofVisitor<X> pSizeofVisitor) throws X {
     checkNotNull(pSizeofVisitor);
-    if (pType instanceof CBitFieldType) {
-      return BigInteger.valueOf(((CBitFieldType) pType).getBitFieldSize());
+    if (pType instanceof CBitFieldType cBitFieldType) {
+      return BigInteger.valueOf(cBitFieldType.getBitFieldSize());
     } else {
       return getSizeof(pType, pSizeofVisitor).multiply(BigInteger.valueOf(getSizeofCharInBits()));
     }
   }
 
-  @SuppressFBWarnings("SE_BAD_FIELD_STORE")
-  @SuppressWarnings("ImmutableEnumChecker")
-  private final CTypeVisitor<Integer, IllegalArgumentException> alignofVisitor =
-      new BaseAlignofVisitor(this);
-
   public int getAlignof(CType type) {
-    return type.accept(alignofVisitor);
+    int alignof = getAlignofNonAtomic(type);
+    if (type.isAtomic()) {
+      // C11 § 6.2.5 (27) / C23 § 6.2.5 (32): an atomic type may require a stricter alignment than
+      // its non-atomic version. Following the platform ABI (and GCC), an atomic type whose size is
+      // a power of two of at most 16 bytes is aligned to its size to allow lock-free access. This
+      // applies uniformly to scalar and composite (struct/union) atomic types alike. Cf.
+      // https://gcc.gnu.org/wiki/Atomic/GCCMM/UnalignedPolicy and
+      // https://docs.oracle.com/cd/E60778_01/html/E60745/gqfbq.html.
+      int sizeof = getSizeof(type).intValueExact();
+      if (sizeof > alignof && sizeof <= 16 && Integer.bitCount(sizeof) == 1) {
+        return sizeof;
+      }
+    }
+    return alignof;
+  }
+
+  /**
+   * Return the alignment of a member within its composite type (GCC semantics). This includes the
+   * attributes of the composite type, cf. {@link CCompositeType}.
+   */
+  public int getAlignof(CCompositeTypeMemberDeclaration pMember) {
+    int alignof = pMember.isPacked() ? 1 : getAlignof(pMember.getType());
+    return Math.max(alignof, pMember.getAlignment());
+  }
+
+  private int getAlignofNonAtomic(CType type) {
+    return switch (type) {
+      case CArrayType pArrayType ->
+          // the alignment of an array is the same as the alignment of a member of the array
+          getAlignof(pArrayType.getType());
+
+      case CCompositeType pCompositeType ->
+          switch (pCompositeType.getKind()) {
+            case STRUCT, UNION -> {
+              int alignof = 1;
+              for (CCompositeTypeMemberDeclaration decl : pCompositeType.getMembers()) {
+                alignof = Math.max(alignof, getAlignof(decl));
+              }
+              yield alignof;
+            }
+            case ENUM -> throw new AssertionError(); // There is no such kind of Composite Type.
+          };
+
+      case CElaboratedType pElaboratedType -> {
+        CType def = pElaboratedType.getRealType();
+        if (def != null) {
+          yield getAlignof(def);
+        }
+
+        if (pElaboratedType.getKind() == ComplexTypeKind.ENUM) {
+          yield getAlignofInt();
+        }
+
+        throw new IllegalArgumentException(
+            "Cannot compute alignment of incomplete type " + pElaboratedType);
+      }
+
+      case CEnumType pEnumType -> getAlignof(pEnumType.getCompatibleType());
+
+      case CFunctionType _ ->
+          1; // function types have per definition the value 1 if compiled with gcc
+
+      case CPointerType _ -> getAlignofPtr();
+
+      case CProblemType pProblemType ->
+          throw new IllegalArgumentException("Unknown C-Type: " + pProblemType.getClass());
+
+      case CSimpleType pSimpleType ->
+          switch (pSimpleType.getType()) {
+            case BOOL -> getAlignofBool();
+
+            case CHAR -> getAlignofChar();
+
+            case FLOAT -> getAlignofFloat();
+
+            case UNSPECIFIED, INT -> {
+              // unspecified is the same as int
+              if (pSimpleType.hasLongLongSpecifier()) {
+                yield getAlignofLongLongInt();
+              } else if (pSimpleType.hasLongSpecifier()) {
+                yield getAlignofLongInt();
+              } else if (pSimpleType.hasShortSpecifier()) {
+                yield getAlignofShortInt();
+              } else {
+                yield getAlignofInt();
+              }
+            }
+            case INT128 -> getAlignofInt128();
+
+            case DOUBLE -> {
+              if (pSimpleType.hasLongSpecifier()) {
+                yield getAlignofLongDouble();
+              } else {
+                yield getAlignofDouble();
+              }
+            }
+            case FLOAT128 -> getAlignofFloat128();
+          };
+
+      case CTypedefType pTypedefType -> getAlignof(pTypedefType.getRealType());
+
+      case CVoidType _ -> getAlignofVoid();
+
+      case CBitFieldType pCBitFieldType -> getAlignof(pCBitFieldType.getType());
+    };
   }
 
   /**
@@ -685,7 +834,7 @@ public enum MachineModel {
    * @param pOwnerType a {@link CCompositeType} to calculate its fields offsets
    * @return a mapping of typeMemberDeclarations to there corresponding offsets in pOwnerType
    */
-  public Map<CCompositeTypeMemberDeclaration, BigInteger> getAllFieldOffsetsInBits(
+  public ImmutableMap<CCompositeTypeMemberDeclaration, BigInteger> getAllFieldOffsetsInBits(
       CCompositeType pOwnerType) {
     ImmutableMap.Builder<CCompositeTypeMemberDeclaration, BigInteger> outParameterMap =
         ImmutableMap.builder();
@@ -732,14 +881,14 @@ public enum MachineModel {
     // gcc -std=c11 implements bitfields such, that it only positions a bitfield 'B'
     // directly adjacent to its preceding bitfield 'A', if 'B' fits into the
     // remainder of its own alignment unit that is already partially occupied by
-    // 'A'. Otherwise 'B' is pushed into its corresponding next alignment unit.
+    // 'A'. Otherwise, 'B' is pushed into its corresponding next alignment unit.
     //
     // E.g., in 'struct s { char a: 7; int b: 25; };', 'b' is placed directly
     // preceding 'a' and a 'struct s' allocates 4 bytes.
     // On the other hand, in 'struct s { char a: 7; int b: 26; };', the 25 remaining
     // bits int the first integer alignment of 'struct s' are padded and 'b' is pushed
     // to the next integer-aligned unit, resulting in 'struct s' having 8 bytes size.
-    BigInteger paddingBitSpace = getPaddingInBits(pBitFieldOffset, pType, pSizeOfByte);
+    BigInteger paddingBitSpace = getPaddingInBits(pBitFieldOffset, getAlignof(pType), pSizeOfByte);
 
     if (paddingBitSpace.compareTo(pBitFieldLength) < 0) {
       pBitFieldOffset = pBitFieldOffset.add(paddingBitSpace);
@@ -753,21 +902,32 @@ public enum MachineModel {
       BigInteger pSizeOfConsecutiveBitFields,
       CType pType,
       long pSizeOfByte) {
+    return calculatePaddedBitsize(
+        pBitOffset, pSizeOfConsecutiveBitFields, getAlignof(pType), pSizeOfByte);
+  }
+
+  BigInteger calculatePaddedBitsize(
+      BigInteger pBitOffset,
+      BigInteger pSizeOfConsecutiveBitFields,
+      int pAlignof,
+      long pSizeOfByte) {
     pBitOffset = pBitOffset.add(pSizeOfConsecutiveBitFields);
     // once pad the bits to full bytes, then pad bytes to the
     // alignment of the current type
     pBitOffset = sizeofVisitor.calculateByteSize(pBitOffset);
 
-    return pBitOffset.add(getPadding(pBitOffset, pType)).multiply(BigInteger.valueOf(pSizeOfByte));
+    return pBitOffset
+        .add(getPaddingInBits(pBitOffset, pAlignof, 1L))
+        .multiply(BigInteger.valueOf(pSizeOfByte));
   }
 
   @Deprecated // should be private in BaseSizeofVisitor
   public BigInteger getPadding(BigInteger pOffset, CType pType) {
-    return getPaddingInBits(pOffset, pType, 1L);
+    return getPaddingInBits(pOffset, getAlignof(pType), 1L);
   }
 
-  private BigInteger getPaddingInBits(BigInteger pOffset, CType pType, long pSizeOfByte) {
-    BigInteger alignof = BigInteger.valueOf(getAlignof(pType) * pSizeOfByte);
+  private BigInteger getPaddingInBits(BigInteger pOffset, int pAlignof, long pSizeOfByte) {
+    BigInteger alignof = BigInteger.valueOf(pAlignof * pSizeOfByte);
     BigInteger padding = alignof.subtract(pOffset.mod(alignof));
     if (padding.compareTo(alignof) < 0) {
       return padding;

@@ -41,7 +41,6 @@ import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdgeType;
 import org.sosy_lab.cpachecker.cfa.types.AFunctionType;
 import org.sosy_lab.cpachecker.cfa.types.Type;
-import org.sosy_lab.cpachecker.cfa.types.c.CBasicType;
 import org.sosy_lab.cpachecker.cfa.types.c.CCompositeType;
 import org.sosy_lab.cpachecker.cfa.types.c.CElaboratedType;
 import org.sosy_lab.cpachecker.cfa.types.c.CEnumType;
@@ -55,15 +54,14 @@ import org.sosy_lab.cpachecker.core.interfaces.Statistics;
 import org.sosy_lab.cpachecker.core.interfaces.StatisticsProvider;
 import org.sosy_lab.cpachecker.core.reachedset.ReachedSet;
 import org.sosy_lab.cpachecker.core.reachedset.UnmodifiableReachedSet;
-import org.sosy_lab.cpachecker.util.Pair;
 import org.sosy_lab.cpachecker.util.StandardFunctions;
+import org.sosy_lab.cpachecker.util.VerifierNondetFunctions;
 
 @Options(prefix = "undefinedFunctionsCollector")
 public class UndefinedFunctionCollectorAlgorithm
     implements Algorithm, StatisticsProvider, Statistics {
 
   private static final String ASSUME_FUNCTION_NAME = "__VERIFIER_assume";
-  private static final String NONDET_FUNCTION_PREFIX = "__VERIFIER_nondet_";
   private static final String ASSUME_FUNCTION_DECL = "void " + ASSUME_FUNCTION_NAME + "(int);\n";
 
   @Option(secure = true, description = "export undefined functions as C file")
@@ -139,8 +137,8 @@ public class UndefinedFunctionCollectorAlgorithm
       shutdownNotifier.shutdownIfNecessary();
       if (edge.getEdgeType() == CFAEdgeType.StatementEdge) {
         final AStatementEdge stmtEdge = (AStatementEdge) edge;
-        if (stmtEdge.getStatement() instanceof AFunctionCall) {
-          collectUndefinedFunction((AFunctionCall) stmtEdge.getStatement());
+        if (stmtEdge.getStatement() instanceof AFunctionCall aFunctionCall) {
+          collectUndefinedFunction(aFunctionCall);
         }
       }
     }
@@ -151,9 +149,9 @@ public class UndefinedFunctionCollectorAlgorithm
 
     if (functionDecl == null) {
       AExpression functionName = call.getFunctionCallExpression().getFunctionNameExpression();
-      if (functionName instanceof AIdExpression) {
+      if (functionName instanceof AIdExpression aIdExpression) {
         // no declaration, but regular function call (no function pointer)
-        String name = ((AIdExpression) functionName).getName();
+        String name = aIdExpression.getName();
         logger.log(Level.FINE, "Call to undeclared function", name, "found.");
         undeclaredFunctions.add(name);
       }
@@ -250,93 +248,57 @@ public class UndefinedFunctionCollectorAlgorithm
 
   private boolean printType(String indent, StringBuilder prepend, StringBuilder buf, CType rt) {
     boolean couldBeHandled = true;
-    if (rt instanceof CVoidType) {
-      buf.append(indent + "// Void type\n");
-      buf.append(indent + "return;\n");
-    } else if (rt instanceof CPointerType) {
-      buf.append(indent + "// Pointer type\n");
-      prepend.append(odmFunctionDecl);
-      buf.append(indent + "return (" + rt.toASTString("") + ")" + externAllocFunction + "();\n");
-    } else if (rt instanceof CSimpleType ct) {
-      Pair<String, String> pair = convertType(ct);
-      String nondetFunc = NONDET_FUNCTION_PREFIX + pair.getSecond();
-      prepend.append(pair.getFirst() + " " + nondetFunc + "(void);\n");
-      buf.append(indent + "// Simple type\n");
-      buf.append(indent + "return " + nondetFunc + "();\n");
-    } else if (rt instanceof CEnumType) {
-      buf.append(indent + "// Enum type\n");
-      String nondetFunc = NONDET_FUNCTION_PREFIX + "int";
-      prepend.append("int " + nondetFunc + "(void);\n");
-      buf.append(indent + "return " + nondetFunc + "();\n");
-    } else if (rt instanceof CCompositeType) {
-      buf.append(indent + "// Composite type\n");
-      prepend.append(odmFunctionDecl);
-      // We can not use rt.toASTString(), as it produces full definition with all fields
-      buf.append(indent + rt + " *tmp = (" + rt + "*)" + externAllocFunction + "();\n");
-      prepend.append(ASSUME_FUNCTION_DECL);
-      buf.append(indent + ASSUME_FUNCTION_NAME + "(tmp != 0);\n");
-      buf.append(indent + "return *tmp;\n");
-    } else if (rt instanceof CElaboratedType) {
-      CType real = ((CElaboratedType) rt).getRealType();
-      if (real == null) {
-        couldBeHandled = false;
-      } else {
+    switch (rt) {
+      case CVoidType _ -> {
+        buf.append(indent + "// Void type\n");
+        buf.append(indent + "return;\n");
+      }
+      case CPointerType _ -> {
+        buf.append(indent + "// Pointer type\n");
+        prepend.append(odmFunctionDecl);
+        buf.append(indent + "return (" + rt.toASTString("") + ")" + externAllocFunction + "();\n");
+      }
+      case CSimpleType ct -> {
+        String nondetFunc = VerifierNondetFunctions.getFunctionName(ct);
+        prepend.append(VerifierNondetFunctions.getFunctionDeclaration(ct) + "\n");
+        buf.append(indent + "// Simple type\n");
+        buf.append(indent + "return " + nondetFunc + "();\n");
+      }
+      case CEnumType _ -> {
+        buf.append(indent + "// Enum type\n");
+        String nondetFunc = VerifierNondetFunctions.PREFIX + "int";
+        prepend.append("int " + nondetFunc + "(void);\n");
+        buf.append(indent + "return " + nondetFunc + "();\n");
+      }
+      case CCompositeType _ -> {
+        buf.append(indent + "// Composite type\n");
+        prepend.append(odmFunctionDecl);
+        // We can not use rt.toASTString(), as it produces full definition with all fields
+        buf.append(indent + rt + " *tmp = (" + rt + "*)" + externAllocFunction + "();\n");
+        prepend.append(ASSUME_FUNCTION_DECL);
+        buf.append(indent + ASSUME_FUNCTION_NAME + "(tmp != 0);\n");
+        buf.append(indent + "return *tmp;\n");
+      }
+      case CElaboratedType cElaboratedType -> {
+        CType real = cElaboratedType.getRealType();
+        if (real == null) {
+          couldBeHandled = false;
+        } else {
+          couldBeHandled = printType(indent, prepend, buf, real);
+        }
+      }
+      case CTypedefType tt -> {
+        buf.append(indent + "// Typedef type\n");
+
+        CType real = tt.getRealType();
+        buf.append(indent + "// Real type: " + real + "\n");
         couldBeHandled = printType(indent, prepend, buf, real);
       }
-    } else if (rt instanceof CTypedefType) {
-      buf.append(indent + "// Typedef type\n");
-      CTypedefType tt = (CTypedefType) rt;
-      CType real = tt.getRealType();
-      buf.append(indent + "// Real type: " + real + "\n");
-      couldBeHandled = printType(indent, prepend, buf, real);
-    } else {
-      throw new AssertionError(
-          "Unexpected type '" + rt + "' of class " + rt.getClass().getSimpleName());
+      default ->
+          throw new AssertionError(
+              "Unexpected type '" + rt + "' of class " + rt.getClass().getSimpleName());
     }
     return couldBeHandled;
-  }
-
-  // Copied from SV-COMP rules:
-  // bool, char, int, float, double, loff_t, long,
-  // pchar, pointer, pthread_t, sector_t, short,
-  // size_t, u32, uchar, uint, ulong, unsigned, ushort
-  private Pair<String, String> convertType(CSimpleType ct) {
-    CBasicType bt = ct.getType();
-    if (bt == CBasicType.BOOL) {
-      return Pair.of("bool", "bool");
-    } else if (bt == CBasicType.CHAR) {
-      if (ct.hasUnsignedSpecifier()) {
-        return Pair.of("unsigned char", "uchar");
-      } else {
-        return Pair.of("char", "char");
-      }
-    } else if (bt == CBasicType.DOUBLE) {
-      return Pair.of("double", "double");
-    } else if (bt == CBasicType.FLOAT) {
-      return Pair.of("float", "float");
-    } else if (bt == CBasicType.INT || bt == CBasicType.UNSPECIFIED) {
-      if (ct.hasShortSpecifier()) {
-        if (ct.hasUnsignedSpecifier()) {
-          return Pair.of("unsigned short", "ushort");
-        } else {
-          return Pair.of("short", "short");
-        }
-      } else if (ct.hasLongSpecifier() || ct.hasLongLongSpecifier()) {
-        if (ct.hasUnsignedSpecifier()) {
-          return Pair.of("unsigned long", "ulong");
-        } else {
-          return Pair.of("long", "long");
-        }
-      } else {
-        if (ct.hasUnsignedSpecifier()) {
-          return Pair.of("unsigned int", "uint");
-        } else {
-          return Pair.of("int", "int");
-        }
-      }
-    } else {
-      throw new RuntimeException("Unknown type " + ct);
-    }
   }
 
   @Override

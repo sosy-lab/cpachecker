@@ -59,6 +59,14 @@ final class FormulaWrappingHandler {
     return encodeBitvectorAs == Theory.BITVECTOR;
   }
 
+  boolean useIntForBitvectors() {
+    return encodeBitvectorAs == Theory.INTEGER;
+  }
+
+  boolean useFloatForFloats() {
+    return encodeFloatAs == Theory.FLOAT;
+  }
+
   @SuppressWarnings("unchecked")
   <T extends Formula> FormulaType<T> getFormulaType(T pFormula) {
     checkNotNull(pFormula);
@@ -77,11 +85,11 @@ final class FormulaWrappingHandler {
 
   @SuppressWarnings("unchecked")
   <T1 extends Formula, T2 extends Formula> T1 wrap(FormulaType<T1> targetType, T2 toWrap) {
-    if (toWrap instanceof WrappingFormula<?, ?>) {
+    if (toWrap instanceof WrappingFormula<?, ?> wrappingFormula) {
       throw new IllegalArgumentException(
           String.format(
               "Cannot double-wrap a formula %s, which has already been wrapped as %s, as %s.",
-              toWrap, ((WrappingFormula<?, ?>) toWrap).getType(), targetType));
+              toWrap, wrappingFormula.getType(), targetType));
     }
 
     if (targetType.isIntegerType() && (encodeIntegerAs != Theory.INTEGER)) {
@@ -110,8 +118,8 @@ final class FormulaWrappingHandler {
   }
 
   <T extends Formula> Formula unwrap(T f) {
-    if (f instanceof WrappingFormula<?, ?>) {
-      return ((WrappingFormula<?, ?>) f).getWrapped();
+    if (f instanceof WrappingFormula<?, ?> wrappingFormula) {
+      return wrappingFormula.getWrapped();
     } else {
       return f;
     }
@@ -133,7 +141,10 @@ final class FormulaWrappingHandler {
         case BITVECTOR -> FormulaType.getBitvectorTypeWithSize(intOptions.getBitsize());
         case INTEGER -> FormulaType.IntegerType;
         case RATIONAL -> FormulaType.RationalType;
-        default -> throw new AssertionError("unexpected encoding for integers: " + type);
+        case UNSUPPORTED ->
+            throw new AssertionError(
+                "encodeIntegerAs set to UNSUPPORTED, but integers were attempted to be used");
+        default -> throw new AssertionError("unexpected encoding for integers: " + encodeIntegerAs);
       };
     }
 
@@ -142,7 +153,11 @@ final class FormulaWrappingHandler {
         case BITVECTOR -> type;
         case INTEGER -> FormulaType.IntegerType;
         case RATIONAL -> FormulaType.RationalType;
-        default -> throw new AssertionError("unexpected encoding for bitvectors: " + type);
+        case UNSUPPORTED ->
+            throw new AssertionError(
+                "encodeBitvectorAs set to UNSUPPORTED, but bitvectors were attempted to be used");
+        default ->
+            throw new AssertionError("unexpected encoding for bitvectors: " + encodeBitvectorAs);
       };
     }
 
@@ -151,7 +166,10 @@ final class FormulaWrappingHandler {
         case FLOAT -> type;
         case INTEGER -> FormulaType.IntegerType;
         case RATIONAL -> FormulaType.RationalType;
-        default -> throw new AssertionError("unexpected encoding for floats: " + type);
+        case UNSUPPORTED ->
+            throw new AssertionError(
+                "encodeFloatAs set to UNSUPPORTED, but floats  were attempted to be used");
+        default -> throw new AssertionError("unexpected encoding for floats: " + encodeFloatAs);
       };
     }
 

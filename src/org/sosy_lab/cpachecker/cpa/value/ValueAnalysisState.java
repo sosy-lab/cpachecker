@@ -12,23 +12,29 @@ import static com.google.common.base.Preconditions.checkNotNull;
 
 import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
+import com.google.common.base.Predicates;
 import com.google.common.base.Splitter;
+import com.google.common.collect.FluentIterable;
+import com.google.common.collect.ImmutableSet;
+import java.io.Serial;
 import java.io.Serializable;
-import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.common.collect.PathCopyingPersistentTreeMap;
 import org.sosy_lab.common.collect.PersistentMap;
 import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.ast.AIdExpression;
+import org.sosy_lab.cpachecker.cfa.ast.AbstractSimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
 import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpression.BinaryOperator;
 import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpressionBuilder;
@@ -66,10 +72,12 @@ import org.sosy_lab.cpachecker.cpa.value.type.NumericValue;
 import org.sosy_lab.cpachecker.cpa.value.type.Value;
 import org.sosy_lab.cpachecker.exceptions.InvalidQueryException;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
+import org.sosy_lab.cpachecker.util.ast.AstCfaRelation;
 import org.sosy_lab.cpachecker.util.expressions.And;
 import org.sosy_lab.cpachecker.util.expressions.ExpressionTree;
 import org.sosy_lab.cpachecker.util.expressions.ExpressionTrees;
 import org.sosy_lab.cpachecker.util.expressions.LeafExpression;
+import org.sosy_lab.cpachecker.util.floatingpoint.FloatValue;
 import org.sosy_lab.cpachecker.util.predicates.smt.BitvectorFormulaManagerView;
 import org.sosy_lab.cpachecker.util.predicates.smt.FloatingPointFormulaManagerView;
 import org.sosy_lab.cpachecker.util.predicates.smt.FormulaManagerView;
@@ -92,7 +100,7 @@ public final class ValueAnalysisState
         LatticeAbstractState<ValueAnalysisState>,
         PseudoPartitionable {
 
-  private static final long serialVersionUID = -3152134511524554358L;
+  @Serial private static final long serialVersionUID = -3152134511524554358L;
 
   private static final Set<MemoryLocation> blacklist = new HashSet<>();
 
@@ -115,26 +123,36 @@ public final class ValueAnalysisState
 
   private final @Nullable MachineModel machineModel;
 
+  /** The variables whose value 1 stands for any nonzero value (cf. optimizeBooleanVariables). */
+  private final ImmutableSet<String> booleanVariables;
+
   public ValueAnalysisState(MachineModel pMachineModel) {
-    this(checkNotNull(pMachineModel), PathCopyingPersistentTreeMap.of());
+    this(pMachineModel, ImmutableSet.of());
+  }
+
+  public ValueAnalysisState(MachineModel pMachineModel, ImmutableSet<String> pBooleanVariables) {
+    this(checkNotNull(pMachineModel), PathCopyingPersistentTreeMap.of(), pBooleanVariables);
   }
 
   public ValueAnalysisState(
       Optional<MachineModel> pMachineModel,
       PersistentMap<MemoryLocation, ValueAndType> pConstantsMap) {
-    this(pMachineModel.orElse(null), pConstantsMap);
+    this(pMachineModel.orElse(null), pConstantsMap, ImmutableSet.of());
   }
 
   private ValueAnalysisState(
       @Nullable MachineModel pMachineModel,
-      PersistentMap<MemoryLocation, ValueAndType> pConstantsMap) {
+      PersistentMap<MemoryLocation, ValueAndType> pConstantsMap,
+      ImmutableSet<String> pBooleanVariables) {
     machineModel = pMachineModel;
     constantsMap = checkNotNull(pConstantsMap);
+    booleanVariables = checkNotNull(pBooleanVariables);
     hashCode = constantsMap.hashCode();
   }
 
   private ValueAnalysisState(ValueAnalysisState state) {
     machineModel = state.machineModel;
+    booleanVariables = state.booleanVariables;
     constantsMap = checkNotNull(state.constantsMap);
     hashCode = state.hashCode;
     assert hashCode == constantsMap.hashCode();
@@ -294,8 +312,8 @@ public final class ValueAnalysisState
    * This method returns the value for the given variable.
    *
    * @param memLoc the name of the variable for which to get the value
-   * @throws NullPointerException - if no value is present in this state for the given variable
    * @return the value associated with the given variable
+   * @throws NullPointerException - if no value is present in this state for the given variable
    */
   public Value getValueFor(MemoryLocation memLoc) {
     return checkNotNull(getValueAndTypeFor(memLoc).getValue());
@@ -305,9 +323,9 @@ public final class ValueAnalysisState
    * This method returns the type for the given memory location.
    *
    * @param memLoc the memory location for which to get the type
+   * @return the type associated with the given memory location
    * @throws NullPointerException - if no type is present in this state for the given memory
    *     location
-   * @return the type associated with the given memory location
    */
   public @Nullable Type getTypeForMemoryLocation(MemoryLocation memLoc) {
     return getValueAndTypeFor(memLoc).getType();
@@ -317,18 +335,18 @@ public final class ValueAnalysisState
    * This method returns the value and type for the given variable.
    *
    * @param memLoc the name of the variable for which to get the value
-   * @throws NullPointerException - if no value is present in this state for the given variable
    * @return the value and type associated with the given variable
+   * @throws NullPointerException - if no value is present in this state for the given variable
    */
   public ValueAndType getValueAndTypeFor(MemoryLocation memLoc) {
     return checkNotNull(constantsMap.get(memLoc));
   }
 
   /**
-   * This method checks whether or not the given Memory Location is contained in this state.
+   * This method checks whether the given Memory Location is contained in this state.
    *
    * @param pMemoryLocation the location in the Memory to check for
-   * @return true, if the variable is contained, else false
+   * @return whether the variable is contained
    */
   public boolean contains(MemoryLocation pMemoryLocation) {
     return constantsMap.containsKey(pMemoryLocation);
@@ -384,7 +402,7 @@ public final class ValueAnalysisState
     if (newConstantsMap.size() == reachedState.constantsMap.size()) {
       return reachedState;
     } else {
-      return new ValueAnalysisState(machineModel, newConstantsMap);
+      return new ValueAnalysisState(machineModel, newConstantsMap, booleanVariables);
     }
   }
 
@@ -522,17 +540,18 @@ public final class ValueAnalysisState
               + "\" is invalid. Could not split the property string correctly.");
     } else {
       // The following is a hack
-      ValueAndType val = constantsMap.get(MemoryLocation.parseExtendedQualifiedName(parts.get(0)));
+      ValueAndType val =
+          constantsMap.get(MemoryLocation.parseExtendedQualifiedName(parts.getFirst()));
       if (val == null) {
         return false;
       }
-      Long value = val.getValue().asLong(CNumericTypes.INT);
+      OptionalLong value = val.getValue().asLong(CNumericTypes.INT);
 
-      if (value == null) {
+      if (value.isEmpty()) {
         return false;
       } else {
         try {
-          return value == Long.parseLong(parts.get(1));
+          return value.orElseThrow() == Long.parseLong(parts.get(1));
         } catch (NumberFormatException e) {
           // The command might contains something like "main::p==cmd" where the user wants to
           // compare the variable p to the variable cmd (nearest in scope)
@@ -591,7 +610,7 @@ public final class ValueAnalysisState
                   + pModification
                   + "\" is invalid. Could not split the property string correctly.");
         } else {
-          String varName = assignmentParts.get(0);
+          String varName = assignmentParts.getFirst();
           try {
             Value newValue = new NumericValue(Long.parseLong(assignmentParts.get(1)));
             this.assignConstant(varName, newValue);
@@ -615,6 +634,25 @@ public final class ValueAnalysisState
 
   @Override
   public BooleanFormula getFormulaApproximation(FormulaManagerView manager) {
+    return getFormulaApproximationWithSpecifiedVars(manager, Predicates.alwaysTrue(), true);
+  }
+
+  @Override
+  public BooleanFormula getScopedFormulaApproximation(
+      final FormulaManagerView pManager, final FunctionEntryNode pFunctionScope) {
+    return getFormulaApproximationWithSpecifiedVars(
+        pManager,
+        memLoc ->
+            !memLoc.getIdentifier().startsWith("__CPAchecker_TMP_")
+                && (!memLoc.isOnFunctionStack()
+                    || memLoc.isOnFunctionStack(pFunctionScope.getFunctionName())),
+        false);
+  }
+
+  private BooleanFormula getFormulaApproximationWithSpecifiedVars(
+      final FormulaManagerView manager,
+      final Predicate<MemoryLocation> considerVar,
+      final boolean useQualifiedNames) {
     BooleanFormulaManager bfmgr = manager.getBooleanFormulaManager();
     if (machineModel == null) {
       return bfmgr.makeTrue();
@@ -625,45 +663,55 @@ public final class ValueAnalysisState
     FloatingPointFormulaManagerView floatFMGR = manager.getFloatingPointFormulaManager();
 
     for (Entry<MemoryLocation, ValueAndType> entry : constantsMap.entrySet()) {
-      NumericValue num = entry.getValue().getValue().asNumericValue();
+      MemoryLocation memoryLocation = entry.getKey();
+      if (considerVar.test(memoryLocation)) {
+        NumericValue num = entry.getValue().getValue().asNumericValue();
 
-      if (num != null) {
-        MemoryLocation memoryLocation = entry.getKey();
-        Type type = entry.getValue().getType();
-        if (!memoryLocation.isReference() && type instanceof CSimpleType simpleType) {
-          if (simpleType.getType().isIntegerType()) {
-            int bitSize = machineModel.getSizeof(simpleType) * machineModel.getSizeofCharInBits();
-            BitvectorFormula var =
-                bitvectorFMGR.makeVariable(bitSize, entry.getKey().getExtendedQualifiedName());
+        if (num != null) {
+          Type type = entry.getValue().getType();
+          if (!memoryLocation.isReference() && type instanceof CSimpleType simpleType) {
+            if (simpleType.getType().isIntegerType()) {
+              int bitSize = machineModel.getSizeof(simpleType) * machineModel.getSizeofCharInBits();
+              BitvectorFormula var =
+                  bitvectorFMGR.makeVariable(
+                      bitSize,
+                      useQualifiedNames
+                          ? entry.getKey().getExtendedQualifiedName()
+                          : entry.getKey().getIdentifier());
 
-            Number value = num.getNumber();
-            final BitvectorFormula val;
-            if (value instanceof BigInteger) {
-              val = bitvectorFMGR.makeBitvector(bitSize, (BigInteger) value);
+              Number value = num.getNumber();
+              final BitvectorFormula val;
+              if (value instanceof BigInteger bigInteger) {
+                val = bitvectorFMGR.makeBitvector(bitSize, bigInteger);
+              } else {
+                val = bitvectorFMGR.makeBitvector(bitSize, num.longValue());
+              }
+              result.add(bitvectorFMGR.equal(var, val));
+            } else if (simpleType.getType().isFloatingPointType()) {
+              final FloatingPointType fpType =
+                  switch (simpleType.getType()) {
+                    case FLOAT -> FormulaType.getSinglePrecisionFloatingPointType();
+                    case DOUBLE -> FormulaType.getDoublePrecisionFloatingPointType();
+                    default ->
+                        throw new AssertionError("Unsupported floating point type: " + simpleType);
+                  };
+              FloatingPointFormula var =
+                  floatFMGR.makeVariable(
+                      useQualifiedNames
+                          ? entry.getKey().getExtendedQualifiedName()
+                          : entry.getKey().getIdentifier(),
+                      fpType);
+              FloatingPointFormula val = floatFMGR.makeNumber(num.doubleValue(), fpType);
+              result.add(floatFMGR.equalWithFPSemantics(var, val));
             } else {
-              val = bitvectorFMGR.makeBitvector(bitSize, num.longValue());
+              // ignore in formula-approximation
             }
-            result.add(bitvectorFMGR.equal(var, val));
-          } else if (simpleType.getType().isFloatingPointType()) {
-            final FloatingPointType fpType =
-                switch (simpleType.getType()) {
-                  case FLOAT -> FormulaType.getSinglePrecisionFloatingPointType();
-                  case DOUBLE -> FormulaType.getDoublePrecisionFloatingPointType();
-                  default ->
-                      throw new AssertionError("Unsupported floating point type: " + simpleType);
-                };
-            FloatingPointFormula var =
-                floatFMGR.makeVariable(entry.getKey().getExtendedQualifiedName(), fpType);
-            FloatingPointFormula val = floatFMGR.makeNumber(num.doubleValue(), fpType);
-            result.add(floatFMGR.equalWithFPSemantics(var, val));
           } else {
             // ignore in formula-approximation
           }
         } else {
           // ignore in formula-approximation
         }
-      } else {
-        // ignore in formula-approximation
       }
     }
 
@@ -700,7 +748,7 @@ public final class ValueAnalysisState
   }
 
   public Set<Entry<MemoryLocation, ValueAndType>> getConstants() {
-    return Collections.unmodifiableSet(constantsMap.entrySet());
+    return constantsMap.entrySet();
   }
 
   /**
@@ -775,7 +823,8 @@ public final class ValueAnalysisState
     return this;
   }
 
-  private Optional<CExpression> buildConstraint(CExpression pVar, CType pCType, NumericValue pNum) {
+  private Optional<CExpression> buildConstraint(
+      CExpression pVar, CType pCType, NumericValue pNum, boolean pIsBooleanVariable) {
     // TODO: Refactor the whole code to also handle JExpressions i.e. change CExpression to
     //  AExpression
     // TODO: Get real logger
@@ -785,28 +834,37 @@ public final class ValueAnalysisState
     CExpression val = null;
     if (pCType instanceof CSimpleType simpleType) {
       if (simpleType.getType().isIntegerType()) {
-        long value = pNum.getNumber().longValue();
-        val = new CIntegerLiteralExpression(loc, simpleType, BigInteger.valueOf(value));
-      } else if (simpleType.getType().isFloatingPointType()) {
-        double value = pNum.getNumber().doubleValue();
-        if (Double.isNaN(value) || Double.isInfinite(value)) {
-          // Cannot represent this here
-          return Optional.empty();
+        BigInteger value = getBigIntFromIntegerNumber(pNum.getNumber());
+        if (pIsBooleanVariable && value.signum() != 0) {
+          return Optional.of(
+              builder.buildBinaryExpressionUnchecked(
+                  pVar,
+                  new CIntegerLiteralExpression(loc, simpleType, BigInteger.ZERO),
+                  BinaryOperator.NOT_EQUALS));
         }
-        val = new CFloatLiteralExpression(loc, simpleType, BigDecimal.valueOf(value));
+        val = new CIntegerLiteralExpression(loc, simpleType, value);
+      } else if (simpleType.getType().isFloatingPointType()) {
+        FloatValue.Format precision = FloatValue.Format.fromCType(machineModel, simpleType);
+        FloatValue floatValue = pNum.floatingPointValue(precision);
+        if (floatValue.isNan()) {
+          // NaN is not equal to itself, so `x == NaN` would never hold
+          return Optional.of(
+              builder.buildBinaryExpressionUnchecked(pVar, pVar, BinaryOperator.NOT_EQUALS));
+        }
+        val = new CFloatLiteralExpression(loc, machineModel, simpleType, floatValue);
       } else {
         throw new AssertionError("Unexpected type: " + simpleType);
       }
     } else if (pCType instanceof CEnumType enumType) {
-      long value = pNum.getNumber().longValue();
+      BigInteger value = getBigIntFromIntegerNumber(pNum.getNumber());
       for (CEnumerator enumerator : enumType.getEnumerators()) {
-        if (value == enumerator.getValue()) {
+        if (value.equals(enumerator.getValue())) {
           val = new CIdExpression(loc, enumerator);
           break;
         }
       }
       if (val == null) {
-        val = new CIntegerLiteralExpression(loc, enumType, BigInteger.valueOf(value));
+        val = new CIntegerLiteralExpression(loc, enumType, value);
       }
     } else {
       // disabled since this blocks too many programs for which plenty other information
@@ -819,14 +877,22 @@ public final class ValueAnalysisState
     return Optional.of(builder.buildBinaryExpressionUnchecked(pVar, val, BinaryOperator.EQUALS));
   }
 
-  @Override
-  public ExpressionTree<Object> getFormulaApproximation(
+  private BigInteger getBigIntFromIntegerNumber(Number pNum) {
+    if (pNum instanceof BigInteger bigInteger) {
+      return bigInteger;
+    } else {
+      return BigInteger.valueOf(pNum.longValue());
+    }
+  }
+
+  private ExpressionTree<Object> getFormulaApproximation(
       FunctionEntryNode pFunctionScope,
       CFANode pLocation,
-      Optional<AIdExpression> pFunctionReturnVariable) {
-
+      Function<String, Boolean> variableNameIScope,
+      Function<String, String> variableRenamingFunction)
+      throws TranslationToExpressionTreeFailedException {
     if (machineModel == null) {
-      return ExpressionTrees.getTrue();
+      throw new TranslationToExpressionTreeFailedException("MachineModel is not available.");
     }
 
     List<ExpressionTree<Object>> result = new ArrayList<>();
@@ -852,33 +918,30 @@ public final class ValueAnalysisState
           }
           assert cType != null && CTypes.isArithmeticType(cType);
           String id = memoryLocation.getIdentifier();
-          if (!pFunctionScope.getReturnVariable().isPresent()
-              || !id.equals(pFunctionScope.getReturnVariable().get().getName())) {
+          if (variableNameIScope.apply(id)) {
             FileLocation loc =
                 pLocation.getNumEnteringEdges() > 0
                     ? pLocation.getEnteringEdge(0).getFileLocation()
                     : pFunctionScope.getFileLocation();
+            String newVariableName = variableRenamingFunction.apply(id);
             CVariableDeclaration decl =
                 new CVariableDeclaration(
                     loc,
                     false,
                     CStorageClass.AUTO,
                     cType,
-                    id,
-                    id,
+                    newVariableName,
+                    newVariableName,
                     memoryLocation.getExtendedQualifiedName(),
-                    null);
+                    null,
+                    /* pHasThreadLocalStorage= */ false);
             CExpression var = new CIdExpression(loc, decl);
-            Optional<CExpression> constraint = buildConstraint(var, cType, num);
-            if (constraint.isPresent()) {
-              result.add(LeafExpression.of(constraint.orElseThrow()));
-            }
-
-          } else if (pFunctionScope.getReturnVariable().isPresent()
-              && id.equals(pFunctionScope.getReturnVariable().orElseThrow().getName())
-              && pFunctionReturnVariable.isPresent()
-              && pFunctionReturnVariable.orElseThrow() instanceof CIdExpression var) {
-            Optional<CExpression> constraint = buildConstraint(var, cType, num);
+            Optional<CExpression> constraint =
+                buildConstraint(
+                    var,
+                    cType,
+                    num,
+                    booleanVariables.contains(memoryLocation.getExtendedQualifiedName()));
             if (constraint.isPresent()) {
               result.add(LeafExpression.of(constraint.orElseThrow()));
             }
@@ -889,8 +952,102 @@ public final class ValueAnalysisState
     return And.of(result);
   }
 
+  @Override
+  public ExpressionTree<Object> getFormulaApproximationAllVariablesInFunctionScope(
+      FunctionEntryNode pFunctionScope, CFANode pLocation, MachineModel pMachineModel)
+      throws TranslationToExpressionTreeFailedException {
+    return getFormulaApproximation(
+        pFunctionScope,
+        pLocation,
+        varName ->
+            pFunctionScope.getReturnVariable().isEmpty()
+                || !varName.equals(pFunctionScope.getReturnVariable().get().getName()),
+        Function.identity());
+  }
+
+  @Override
+  public ExpressionTree<Object> getFormulaApproximationInputProgramInScopeVariables(
+      FunctionEntryNode pFunctionScope,
+      CFANode pLocation,
+      AstCfaRelation pAstCfaRelation,
+      boolean useOldKeywordForVariables,
+      MachineModel pMachineModel)
+      throws InterruptedException,
+          ReportingMethodNotImplementedException,
+          TranslationToExpressionTreeFailedException {
+    FluentIterable<AbstractSimpleDeclaration> variablesInScope =
+        ExpressionTreeReportingState.variablesInScope(pAstCfaRelation, pLocation);
+
+    return getFormulaApproximation(
+        pFunctionScope,
+        pLocation,
+        varName ->
+            (pFunctionScope.getReturnVariable().isEmpty()
+                    || !varName.equals(pFunctionScope.getReturnVariable().get().getName()))
+                && variablesInScope.anyMatch(v -> v.getName().equals(varName))
+                && !varName.contains("__CPAchecker_"),
+        varName -> {
+          String name = pAstCfaRelation.getNameInInputProgram(pLocation, varName);
+          return useOldKeywordForVariables ? ExpressionTreeReportingState.oldValueOf(name) : name;
+        });
+  }
+
+  @Override
+  public ExpressionTree<Object> getFormulaApproximationFunctionReturnVariableOnly(
+      FunctionEntryNode pFunctionScope,
+      AIdExpression pFunctionReturnVariable,
+      MachineModel pMachineModel)
+      throws TranslationToExpressionTreeFailedException {
+    if (machineModel == null) {
+      throw new TranslationToExpressionTreeFailedException("MachineModel is not available.");
+    }
+
+    ExpressionTree<Object> result = ExpressionTrees.getTrue();
+
+    for (Entry<MemoryLocation, ValueAndType> entry : constantsMap.entrySet()) {
+      Value valueOfEntry = entry.getValue().getValue();
+      if (valueOfEntry instanceof EnumConstantValue) {
+        continue;
+      }
+      NumericValue num = valueOfEntry.asNumericValue();
+      if (num != null) {
+        MemoryLocation memoryLocation = entry.getKey();
+        Type type = entry.getValue().getType();
+        if (!memoryLocation.isReference()
+            && memoryLocation.isOnFunctionStack(pFunctionScope.getFunctionName())
+            && type instanceof CType cType
+            && CTypes.isArithmeticType((CType) type)) {
+          if (cType instanceof CBitFieldType) {
+            cType = ((CBitFieldType) cType).getType();
+          }
+          if (cType instanceof CElaboratedType) {
+            cType = ((CElaboratedType) cType).getRealType();
+          }
+          assert cType != null && CTypes.isArithmeticType(cType);
+          String id = memoryLocation.getIdentifier();
+          if (pFunctionScope.getReturnVariable().isPresent()
+              && id.equals(pFunctionScope.getReturnVariable().orElseThrow().getName())
+              && pFunctionReturnVariable instanceof CIdExpression var) {
+            Optional<CExpression> constraint =
+                buildConstraint(
+                    var,
+                    cType,
+                    num,
+                    booleanVariables.contains(memoryLocation.getExtendedQualifiedName()));
+            if (constraint.isPresent()) {
+              result = LeafExpression.of(constraint.orElseThrow());
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    return result;
+  }
+
   public static class ValueAndType implements Serializable {
-    private static final long serialVersionUID = 1L;
+    @Serial private static final long serialVersionUID = 1L;
     private final Value value;
     private final Type type;
 

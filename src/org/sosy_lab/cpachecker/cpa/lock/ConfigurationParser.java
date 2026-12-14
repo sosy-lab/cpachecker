@@ -89,12 +89,10 @@ public class ConfigurationParser {
 
       tmpString = CharMatcher.whitespace().removeFrom(tmpString);
       return from(Splitter.on(",").splitToList(tmpString))
-          .toMap(
-              f ->
-                  Pair.of(
-                      effect,
-                      new LockIdUnprepared(
-                          lockName, getValue(lockName + "." + f + ".parameters", 0))));
+          .toMap(f ->
+              Pair.of(
+                  effect,
+                  new LockIdUnprepared(lockName, getValue(lockName + "." + f + ".parameters", 0))));
     }
     return ImmutableMap.of();
   }
@@ -143,7 +141,7 @@ public class ConfigurationParser {
         if (fullName.matches(".*\\(.*")) {
           List<String> stringArray = Splitter.on("(").splitToList(fullName);
           assert stringArray.size() == 2;
-          parsedId = LockIdentifier.of(stringArray.get(0), stringArray.get(1));
+          parsedId = LockIdentifier.of(stringArray.getFirst(), stringArray.get(1));
         } else {
           parsedId = LockIdentifier.of(fullName, "");
         }

@@ -42,7 +42,7 @@ public class ExpressionTreeInvariantSupplier implements ExpressionTreeSupplier {
   public ExpressionTreeInvariantSupplier(AggregatedReachedSets pAggregated, CFA pCFA) {
     aggregatedReached = pAggregated;
     cfa = pCFA;
-    updateInvariants(); // at initialization we want to update the invariants the first time
+    updateInvariants(); // at initialization, we want to update the invariants the first time
   }
 
   @Override
@@ -58,10 +58,9 @@ public class ExpressionTreeInvariantSupplier implements ExpressionTreeSupplier {
       Set<UnmodifiableReachedSet> newElements = Sets.difference(newReached, lastUsedReachedSets);
 
       oldElements.forEach(r -> singleInvariantSuppliers.remove(r));
-      newElements.forEach(
-          r ->
-              singleInvariantSuppliers.put(
-                  r, new ReachedSetBasedExpressionTreeSupplier(new LazyLocationMapping(r), cfa)));
+      newElements.forEach(r ->
+          singleInvariantSuppliers.put(
+              r, new ReachedSetBasedExpressionTreeSupplier(new LazyLocationMapping(r), cfa)));
 
       lastUsedReachedSets = newReached;
       lastInvariantSupplier =

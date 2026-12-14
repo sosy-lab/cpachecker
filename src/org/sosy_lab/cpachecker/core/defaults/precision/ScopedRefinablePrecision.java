@@ -12,6 +12,7 @@ import static com.google.common.base.Preconditions.checkArgument;
 
 import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ImmutableCollection;
 import com.google.common.collect.ImmutableSortedSet;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Multimap;
@@ -24,6 +25,7 @@ import org.sosy_lab.cpachecker.cfa.types.Type;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
 
 public class ScopedRefinablePrecision extends RefinablePrecision {
+
   /** the collection that determines which variables are tracked within a specific scope */
   private final ImmutableSortedSet<MemoryLocation> rawPrecision;
 
@@ -36,6 +38,10 @@ public class ScopedRefinablePrecision extends RefinablePrecision {
       VariableTrackingPrecision pBaseline, Iterable<MemoryLocation> pRawPrecision) {
     super(pBaseline);
     rawPrecision = ImmutableSortedSet.copyOf(pRawPrecision);
+  }
+
+  public ImmutableCollection<MemoryLocation> getRawPrecision() {
+    return rawPrecision;
   }
 
   @Override
@@ -115,10 +121,10 @@ public class ScopedRefinablePrecision extends RefinablePrecision {
   }
 
   @Override
-  public boolean equals(Object other) {
-    return super.equals(other)
-        && other instanceof ScopedRefinablePrecision
-        && rawPrecision.equals(((ScopedRefinablePrecision) other).rawPrecision);
+  public boolean equals(Object pObj) {
+    return super.equals(pObj)
+        && pObj instanceof ScopedRefinablePrecision other
+        && rawPrecision.equals(other.rawPrecision);
   }
 
   @Override

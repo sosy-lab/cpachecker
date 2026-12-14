@@ -58,7 +58,6 @@ import org.sosy_lab.cpachecker.core.interfaces.Statistics;
 import org.sosy_lab.cpachecker.core.interfaces.StatisticsProvider;
 import org.sosy_lab.cpachecker.core.reachedset.UnmodifiableReachedSet;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
-import org.sosy_lab.cpachecker.util.CFAUtils;
 import org.sosy_lab.cpachecker.util.dependencegraph.FlowDepAnalysis.DependenceConsumer;
 import org.sosy_lab.cpachecker.util.dependencegraph.SystemDependenceGraph.EdgeType;
 import org.sosy_lab.cpachecker.util.dependencegraph.SystemDependenceGraph.Node;
@@ -66,9 +65,7 @@ import org.sosy_lab.cpachecker.util.dependencegraph.SystemDependenceGraph.NodeTy
 import org.sosy_lab.cpachecker.util.graph.dominance.DomFrontiers;
 import org.sosy_lab.cpachecker.util.graph.dominance.DomTree;
 import org.sosy_lab.cpachecker.util.graph.dominance.DominanceUtils;
-import org.sosy_lab.cpachecker.util.resources.ResourceLimit;
 import org.sosy_lab.cpachecker.util.resources.ResourceLimitChecker;
-import org.sosy_lab.cpachecker.util.resources.WalltimeLimit;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
 import org.sosy_lab.cpachecker.util.statistics.StatTimer;
 
@@ -292,9 +289,9 @@ public class CSystemDependenceGraphBuilder implements StatisticsProvider {
           ShutdownManager pointerShutdownManager =
               ShutdownManager.createWithParent(shutdownNotifier);
           pointerShutdownNotifier = pointerShutdownManager.getNotifier();
-          ResourceLimit timeLimit = WalltimeLimit.fromNowOn(pointerAnalysisTime);
           pointerTimeChecker =
-              new ResourceLimitChecker(pointerShutdownManager, ImmutableList.of(timeLimit));
+              ResourceLimitChecker.createWallTimeLimitChecker(
+                  pointerShutdownManager, pointerAnalysisTime);
           pointerTimeChecker.start();
         } else {
           pointerShutdownNotifier = shutdownNotifier;
@@ -302,14 +299,13 @@ public class CSystemDependenceGraphBuilder implements StatisticsProvider {
         }
 
         try {
-          if (method == PointerStateComputationMethod.FLOW_SENSITIVE) {
-            pointerState =
-                GlobalPointerState.createFlowSensitive(cfa, logger, pointerShutdownNotifier);
-          } else if (method == PointerStateComputationMethod.FLOW_INSENSITIVE) {
-            pointerState = GlobalPointerState.createFlowInsensitive(cfa, pointerShutdownNotifier);
-          } else {
-            throw new AssertionError("Invalid PointerStateComputationMethod: " + method);
-          }
+          pointerState =
+              switch (method) {
+                case FLOW_SENSITIVE ->
+                    GlobalPointerState.createFlowSensitive(cfa, logger, pointerShutdownNotifier);
+                case FLOW_INSENSITIVE ->
+                    GlobalPointerState.createFlowInsensitive(cfa, pointerShutdownNotifier);
+              };
         } catch (InterruptedException ex) {
           shutdownNotifier.shutdownIfNecessary(); // handle global shutdown
           if (pointerShutdownNotifier.shouldShutdown()) {
@@ -350,8 +346,8 @@ public class CSystemDependenceGraphBuilder implements StatisticsProvider {
 
       CFAEdge edge = node.getLeavingEdge(0);
 
-      if (edge instanceof CDeclarationEdge) {
-        CDeclaration declaration = ((CDeclarationEdge) edge).getDeclaration();
+      if (edge instanceof CDeclarationEdge cDeclarationEdge) {
+        CDeclaration declaration = cDeclarationEdge.getDeclaration();
         if (declaration.isGlobal()) {
           declEdges.add(edge);
         }
@@ -370,10 +366,10 @@ public class CSystemDependenceGraphBuilder implements StatisticsProvider {
         ImmutableListMultimap.builder();
 
     for (CFAEdge edge : pGlobalEdges) {
-      if (edge instanceof CDeclarationEdge) {
-        CDeclaration declaration = ((CDeclarationEdge) edge).getDeclaration();
-        if (declaration instanceof CFunctionDeclaration) {
-          String name = ((CFunctionDeclaration) declaration).getQualifiedName();
+      if (edge instanceof CDeclarationEdge cDeclarationEdge) {
+        CDeclaration declaration = cDeclarationEdge.getDeclaration();
+        if (declaration instanceof CFunctionDeclaration cFunctionDeclaration) {
+          String name = cFunctionDeclaration.getQualifiedName();
           declarationEdges.put(name, edge);
         }
       }
@@ -389,10 +385,10 @@ public class CSystemDependenceGraphBuilder implements StatisticsProvider {
         ImmutableListMultimap.builder();
 
     for (CFAEdge edge : pGlobalEdges) {
-      if (edge instanceof CDeclarationEdge) {
-        CDeclaration declaration = ((CDeclarationEdge) edge).getDeclaration();
-        if (declaration instanceof CComplexTypeDeclaration) {
-          CComplexType globalType = ((CComplexTypeDeclaration) declaration).getType();
+      if (edge instanceof CDeclarationEdge cDeclarationEdge) {
+        CDeclaration declaration = cDeclarationEdge.getDeclaration();
+        if (declaration instanceof CComplexTypeDeclaration cComplexTypeDeclaration) {
+          CComplexType globalType = cComplexTypeDeclaration.getType();
           String name = globalType.getQualifiedName();
           declarationEdges.put(name, edge);
         }
@@ -404,9 +400,9 @@ public class CSystemDependenceGraphBuilder implements StatisticsProvider {
 
   private CFunctionCallEdge getCallEdge(CFunctionSummaryEdge pSummaryEdge) {
 
-    for (CFAEdge edge : CFAUtils.leavingEdges(pSummaryEdge.getPredecessor())) {
-      if (edge instanceof CFunctionCallEdge) {
-        return (CFunctionCallEdge) edge;
+    for (CFAEdge edge : pSummaryEdge.getPredecessor().getLeavingEdges()) {
+      if (edge instanceof CFunctionCallEdge cFunctionCallEdge) {
+        return cFunctionCallEdge;
       }
     }
 
@@ -641,12 +637,11 @@ public class CSystemDependenceGraphBuilder implements StatisticsProvider {
         defEdge = Optional.empty();
         defNodeType = NodeType.FORMAL_OUT;
         defNodeVariable = Optional.of(pCause);
-      } else if (pDefEdge instanceof CFunctionSummaryEdge) {
+      } else if (pDefEdge instanceof CFunctionSummaryEdge summaryEdge) {
 
         defNodeType = NodeType.ACTUAL_OUT;
         defNodeVariable = Optional.of(pCause);
 
-        CFunctionSummaryEdge summaryEdge = (CFunctionSummaryEdge) pDefEdge;
         CFunctionCall functionCall = getFunctionCallWithoutParameters(summaryEdge);
         EdgeDefUseData defUseData = defUseExtractor.extract(functionCall);
 
@@ -744,7 +739,8 @@ public class CSystemDependenceGraphBuilder implements StatisticsProvider {
               pointerState,
               foreignDefUseData,
               complexTypeDeclarationEdges,
-              dependenceConsumer)
+              dependenceConsumer,
+              logger)
           .run();
     }
   }
@@ -762,7 +758,7 @@ public class CSystemDependenceGraphBuilder implements StatisticsProvider {
 
       Optional<AFunctionDeclaration> procedure = Optional.of(entryNode.getFunction());
 
-      for (FunctionCallEdge edge : CFAUtils.enteringEdges(entryNode)) {
+      for (FunctionCallEdge edge : entryNode.getEnteringCallEdges()) {
         if (edge instanceof CFunctionCallEdge callEdge) {
 
           builder
@@ -796,7 +792,6 @@ public class CSystemDependenceGraphBuilder implements StatisticsProvider {
               case FORMAL_OUT -> "Number of formal-out nodes";
               case ACTUAL_IN -> "Number of actual-in nodes";
               case ACTUAL_OUT -> "Number of actual-out nodes";
-              default -> "Number of " + pNodeType + " nodes";
             };
           }
 
@@ -808,7 +803,6 @@ public class CSystemDependenceGraphBuilder implements StatisticsProvider {
               case CALL_EDGE -> "Number of call edges";
               case PARAMETER_EDGE -> "Number of parameter edges";
               case SUMMARY_EDGE -> "Number of summary edges";
-              default -> "Number of " + pEdgeType + " edges";
             };
           }
 

@@ -43,7 +43,7 @@ import org.sosy_lab.cpachecker.util.predicates.smt.FormulaManagerView;
 import org.sosy_lab.java_smt.api.BooleanFormula;
 import org.sosy_lab.java_smt.api.SolverException;
 
-public class InterpolationAutomatonBuilder {
+public final class InterpolationAutomatonBuilder {
 
   private static final String ITP_AUTOMATON_NAME = "ItpAut";
 
@@ -90,7 +90,7 @@ public class InterpolationAutomatonBuilder {
 
     logger.logf(
         Level.INFO,
-        "Refining the arg with automaton using the interpolants: %s",
+        "Refining the ARG with automaton using the interpolants: %s",
         distinctInterpolants);
 
     String automatonName = ITP_AUTOMATON_NAME + pAutomatonIndex;
@@ -278,16 +278,15 @@ public class InterpolationAutomatonBuilder {
 
       } else {
 
-        // Otherwise (if in itp-state), the next state is unsat to the current
-        // one. Hence add a transition to the final state.
+        // Otherwise (if in itp-state), the next state is unsat to the current one.
+        // Hence, add a transition to the final state.
         pItpAutomaton.addTransitionToFinalState(pCurrentState, pCurrentInterpolant, pChildState);
         return Optional.empty();
       }
     } else {
 
-      // The postcondition is ambiguous. We cannot tell anything about the child
-      // state, hence a transition to the init state is added (if not already in
-      // that state).
+      // The postcondition is ambiguous. We cannot tell anything about the child state,
+      // hence, a transition to the init state is added (if not already in that state).
 
       if (bFMgrView.isTrue(pCurrentInterpolant)) {
         pItpAutomaton.addQueryToCache(pCurrentState, pChildState, pCurrentInterpolant);
@@ -319,11 +318,10 @@ public class InterpolationAutomatonBuilder {
   private void printHoareTriple(
       ImmutableList<AbstractionPredicate> pPredicates, AbstractionFormula resultFormula) {
     Object prettyPrintPredicateList =
-        MoreStrings.lazyString(
-            () ->
-                FluentIterable.from(pPredicates)
-                    .transform(AbstractionPredicate::getSymbolicAtom)
-                    .join(Joiner.on(", ")));
+        MoreStrings.lazyString(() ->
+            FluentIterable.from(pPredicates)
+                .transform(AbstractionPredicate::getSymbolicAtom)
+                .join(Joiner.on(", ")));
     logger.logf(
         Level.FINE,
         "[%s] --- %s --- %s",

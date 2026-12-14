@@ -161,7 +161,7 @@ public class CustomInstruction {
     int BracketCounter = 0;
 
     if (!inputVariables.isEmpty()) {
-      String last = inputVariables.get(inputVariables.size() - 1);
+      String last = inputVariables.getLast();
       for (String variable : inputVariables) {
         if (outputVariables.isEmpty() && variable.equals(last)) {
           sb.append(getAssignmentOfVariableToZero(variable, false));
@@ -177,7 +177,7 @@ public class CustomInstruction {
     }
 
     if (!outputVariables.isEmpty()) {
-      String last = outputVariables.get(outputVariables.size() - 1);
+      String last = outputVariables.getLast();
       for (String variable : outputVariables) {
         if (variable.equals(last)) {
           sb.append(" ");
@@ -253,7 +253,7 @@ public class CustomInstruction {
    * @return the resulting AppliedCustomInstruction
    * @throws InterruptedException due to the shutdownNotifier
    * @throws AppliedCustomInstructionParsingFailedException if the matching of the variables of ci
-   *     and aci is not clear, or their structure dosen't fit.
+   *     and aci is not clear, or their structure doesn't fit.
    */
   public AppliedCustomInstruction inspectAppliedCustomInstruction(final CFANode aciStartNode)
       throws InterruptedException, AppliedCustomInstructionParsingFailedException {
@@ -297,15 +297,15 @@ public class CustomInstruction {
 
         computeMappingOfCiAndAci(ciEdge, aciEdge, mapping, outVariables);
 
-        if (ciEdge instanceof FunctionCallEdge) {
+        if (ciEdge instanceof FunctionCallEdge functionCallEdge) {
           computeMappingOfCiAndAci(
-              ((FunctionCallEdge) ciEdge).getSummaryEdge(),
+              functionCallEdge.getSummaryEdge(),
               ((FunctionCallEdge) aciEdge).getSummaryEdge(),
               mapping,
               outVariables);
           next =
               Pair.of(
-                  ((FunctionCallEdge) ciEdge).getSummaryEdge().getSuccessor(),
+                  functionCallEdge.getSummaryEdge().getSuccessor(),
                   ((FunctionCallEdge) aciEdge).getSummaryEdge().getSuccessor());
         } else {
           next = Pair.of(ciSucc, aciSucc);
@@ -382,7 +382,7 @@ public class CustomInstruction {
     int BracketCounter = 0;
 
     if (!inputVariables.isEmpty()) {
-      String last = inputVariables.get(inputVariables.size() - 1);
+      String last = inputVariables.getLast();
       for (String variable : inputVariables) {
         if (outputVariables.isEmpty() && variable.equals(last)) {
           sb.append(getAssignmentOfVariableToZero(map.get(variable), false));
@@ -395,7 +395,7 @@ public class CustomInstruction {
     }
 
     if (!outputVariables.isEmpty()) {
-      String last = outputVariables.get(outputVariables.size() - 1);
+      String last = outputVariables.getLast();
       for (String variable : outputVariables) {
         if (variable.equals(last)) {
           sb.append(" ");
@@ -454,40 +454,32 @@ public class CustomInstruction {
     }
 
     switch (ciEdge.getEdgeType()) {
-      case BlankEdge:
+      case BlankEdge -> {
         // no additional check needed.
-        break;
-      case AssumeEdge:
-        compareAssumeEdge((CAssumeEdge) ciEdge, (CAssumeEdge) aciEdge, ciVarToAciVar);
-        break;
-      case StatementEdge:
-        compareStatementEdge(
-            (CStatementEdge) ciEdge, (CStatementEdge) aciEdge, ciVarToAciVar, outVariables);
-        break;
-      case DeclarationEdge:
-        compareDeclarationEdge(
-            (CDeclarationEdge) ciEdge, (CDeclarationEdge) aciEdge, ciVarToAciVar, outVariables);
-        break;
-      case ReturnStatementEdge:
-        compareReturnStatementEdge(
-            (CReturnStatementEdge) ciEdge, (CReturnStatementEdge) aciEdge, ciVarToAciVar);
-        break;
-      case FunctionCallEdge:
-        compareFunctionCallEdge(
-            (CFunctionCallEdge) ciEdge, (CFunctionCallEdge) aciEdge, ciVarToAciVar);
-        break;
-      case FunctionReturnEdge:
+      }
+      case AssumeEdge ->
+          compareAssumeEdge((CAssumeEdge) ciEdge, (CAssumeEdge) aciEdge, ciVarToAciVar);
+      case StatementEdge ->
+          compareStatementEdge(
+              (CStatementEdge) ciEdge, (CStatementEdge) aciEdge, ciVarToAciVar, outVariables);
+      case DeclarationEdge ->
+          compareDeclarationEdge(
+              (CDeclarationEdge) ciEdge, (CDeclarationEdge) aciEdge, ciVarToAciVar, outVariables);
+      case ReturnStatementEdge ->
+          compareReturnStatementEdge(
+              (CReturnStatementEdge) ciEdge, (CReturnStatementEdge) aciEdge, ciVarToAciVar);
+      case FunctionCallEdge ->
+          compareFunctionCallEdge(
+              (CFunctionCallEdge) ciEdge, (CFunctionCallEdge) aciEdge, ciVarToAciVar);
+      case FunctionReturnEdge -> {
         // no additional check needed.
-        break;
-      case CallToReturnEdge:
-        compareStatementsOfStatementEdge(
-            ((CFunctionSummaryEdge) ciEdge).getExpression(),
-            ((CFunctionSummaryEdge) aciEdge).getExpression(),
-            ciVarToAciVar,
-            outVariables);
-        break;
-      default:
-        throw new AssertionError("Unhandeled enum value in switch: " + ciEdge.getEdgeType());
+      }
+      case CallToReturnEdge ->
+          compareStatementsOfStatementEdge(
+              ((CFunctionSummaryEdge) ciEdge).getExpression(),
+              ((CFunctionSummaryEdge) aciEdge).getExpression(),
+              ciVarToAciVar,
+              outVariables);
     }
   }
 
@@ -540,48 +532,51 @@ public class CustomInstruction {
       final Collection<String> outVariables)
       throws AppliedCustomInstructionParsingFailedException {
 
-    if (ci instanceof CExpressionAssignmentStatement ciStmt
-        && aci instanceof CExpressionAssignmentStatement aciStmt) {
-      // left side => output variables
-      Map<String, String> currentCiVarToAciVar = new HashMap<>();
-      ciStmt
-          .getLeftHandSide()
-          .accept(
-              new StructureExtendedComparisonVisitor(
-                  aciStmt.getLeftHandSide(), ciVarToAciVar, currentCiVarToAciVar));
-      outVariables.addAll(currentCiVarToAciVar.values());
+    switch (ci) {
+      case CExpressionAssignmentStatement ciStmt
+          when aci instanceof CExpressionAssignmentStatement aciStmt -> {
+        // left side => output variables
+        Map<String, String> currentCiVarToAciVar = new HashMap<>();
+        ciStmt
+            .getLeftHandSide()
+            .accept(
+                new StructureExtendedComparisonVisitor(
+                    aciStmt.getLeftHandSide(), ciVarToAciVar, currentCiVarToAciVar));
+        outVariables.addAll(currentCiVarToAciVar.values());
 
-      // right side: just proof it
-      ciStmt
-          .getRightHandSide()
-          .accept(
-              new StructureExtendedComparisonVisitor(
-                  aciStmt.getRightHandSide(), ciVarToAciVar, currentCiVarToAciVar));
-    } else if (ci instanceof CExpressionStatement ciStmt
-        && aci instanceof CExpressionStatement aciStmt) {
-      ciStmt
-          .getExpression()
-          .accept(new StructureComparisonVisitor(aciStmt.getExpression(), ciVarToAciVar));
-    } else if (ci instanceof CFunctionCallAssignmentStatement ciStmt
-        && aci instanceof CFunctionCallAssignmentStatement aciStmt) {
-      // left side => output variables
-      Map<String, String> currentCiVarToAciVar = new HashMap<>();
-      ciStmt
-          .getLeftHandSide()
-          .accept(
-              new StructureExtendedComparisonVisitor(
-                  aciStmt.getLeftHandSide(), ciVarToAciVar, currentCiVarToAciVar));
-      outVariables.addAll(currentCiVarToAciVar.values());
+        // right side: just proof it
+        ciStmt
+            .getRightHandSide()
+            .accept(
+                new StructureExtendedComparisonVisitor(
+                    aciStmt.getRightHandSide(), ciVarToAciVar, currentCiVarToAciVar));
+      }
+      case CExpressionStatement ciStmt when aci instanceof CExpressionStatement aciStmt ->
+          ciStmt
+              .getExpression()
+              .accept(new StructureComparisonVisitor(aciStmt.getExpression(), ciVarToAciVar));
+      case CFunctionCallAssignmentStatement ciStmt
+          when aci instanceof CFunctionCallAssignmentStatement aciStmt -> {
+        // left side => output variables
+        Map<String, String> currentCiVarToAciVar = new HashMap<>();
+        ciStmt
+            .getLeftHandSide()
+            .accept(
+                new StructureExtendedComparisonVisitor(
+                    aciStmt.getLeftHandSide(), ciVarToAciVar, currentCiVarToAciVar));
+        outVariables.addAll(currentCiVarToAciVar.values());
 
-      compareFunctionCallExpressions(
-          ciStmt.getFunctionCallExpression(), aciStmt.getFunctionCallExpression(), ciVarToAciVar);
-    } else if (ci instanceof CFunctionCallStatement ciStmt
-        && aci instanceof CFunctionCallStatement aciStmt) {
-      compareFunctionCallExpressions(
-          ciStmt.getFunctionCallExpression(), aciStmt.getFunctionCallExpression(), ciVarToAciVar);
-    } else {
-      throw new AppliedCustomInstructionParsingFailedException(
-          "The types of the CStatement " + ci + " and " + aci + " are different!");
+        compareFunctionCallExpressions(
+            ciStmt.getFunctionCallExpression(), aciStmt.getFunctionCallExpression(), ciVarToAciVar);
+      }
+      case CFunctionCallStatement ciStmt when aci instanceof CFunctionCallStatement aciStmt ->
+          compareFunctionCallExpressions(
+              ciStmt.getFunctionCallExpression(),
+              aciStmt.getFunctionCallExpression(),
+              ciVarToAciVar);
+      default ->
+          throw new AppliedCustomInstructionParsingFailedException(
+              "The types of the CStatement " + ci + " and " + aci + " are different!");
     }
   }
 
@@ -615,65 +610,67 @@ public class CustomInstruction {
     CDeclaration ciDec = ciEdge.getDeclaration();
     CDeclaration aciDec = aciEdge.getDeclaration();
 
-    if (ciDec instanceof CVariableDeclaration ciVarDec
-        && aciDec instanceof CVariableDeclaration aciVarDec) {
-      if (!ciVarDec.getCStorageClass().equals(aciVarDec.getCStorageClass())) {
-        throw new AppliedCustomInstructionParsingFailedException(
-            "The CVariableDeclaration of ci "
-                + ciVarDec
-                + " and aci "
-                + aciVarDec
-                + " have different StorageClasses.");
-      }
-      if (!ciVarDec.getType().equals(aciVarDec.getType())) {
-        throw new AppliedCustomInstructionParsingFailedException(
-            "The CVariableDeclaration of ci "
-                + ciVarDec
-                + " and aci "
-                + aciVarDec
-                + " have different declaration types!");
-      }
-      if (ciVarToAciVar.containsKey(ciVarDec.getQualifiedName())
-          && !ciVarToAciVar.get(ciVarDec.getQualifiedName()).equals(aciVarDec.getQualifiedName())) {
-        throw new AppliedCustomInstructionParsingFailedException(
-            "The mapping is not clear. The map contains "
-                + ciVarDec.getQualifiedName()
-                + " with the value "
-                + ciVarToAciVar.get(ciVarDec.getQualifiedName())
-                + ", which is different to "
-                + aciVarDec.getQualifiedName()
-                + ".");
-      }
-
-      compareInitializer(
-          ciVarDec.getInitializer(), aciVarDec.getInitializer(), ciVarToAciVar, outVariables);
-      if (ciVarDec.getInitializer() != null) {
-        if (ciVarDec.getInitializer() instanceof CInitializerExpression
-            || ciVarDec.getInitializer() instanceof CInitializerList) {
-          outVariables.add(aciVarDec.getQualifiedName());
-        } else {
+    switch (ciDec) {
+      case CVariableDeclaration ciVarDec when aciDec instanceof CVariableDeclaration aciVarDec -> {
+        if (!ciVarDec.getCStorageClass().equals(aciVarDec.getCStorageClass())) {
           throw new AppliedCustomInstructionParsingFailedException(
-              "Unsupported initializer: " + ciVarDec.getInitializer());
+              "The CVariableDeclaration of ci "
+                  + ciVarDec
+                  + " and aci "
+                  + aciVarDec
+                  + " have different StorageClasses.");
         }
+        if (!ciVarDec.getType().equals(aciVarDec.getType())) {
+          throw new AppliedCustomInstructionParsingFailedException(
+              "The CVariableDeclaration of ci "
+                  + ciVarDec
+                  + " and aci "
+                  + aciVarDec
+                  + " have different declaration types!");
+        }
+        if (ciVarToAciVar.containsKey(ciVarDec.getQualifiedName())
+            && !ciVarToAciVar
+                .get(ciVarDec.getQualifiedName())
+                .equals(aciVarDec.getQualifiedName())) {
+          throw new AppliedCustomInstructionParsingFailedException(
+              "The mapping is not clear. The map contains "
+                  + ciVarDec.getQualifiedName()
+                  + " with the value "
+                  + ciVarToAciVar.get(ciVarDec.getQualifiedName())
+                  + ", which is different to "
+                  + aciVarDec.getQualifiedName()
+                  + ".");
+        }
+
+        compareInitializer(
+            ciVarDec.getInitializer(), aciVarDec.getInitializer(), ciVarToAciVar, outVariables);
+        if (ciVarDec.getInitializer() != null) {
+          if (ciVarDec.getInitializer() instanceof CInitializerExpression
+              || ciVarDec.getInitializer() instanceof CInitializerList) {
+            outVariables.add(aciVarDec.getQualifiedName());
+          } else {
+            throw new AppliedCustomInstructionParsingFailedException(
+                "Unsupported initializer: " + ciVarDec.getInitializer());
+          }
+        }
+        ciVarToAciVar.put(ciVarDec.getQualifiedName(), aciVarDec.getQualifiedName());
       }
-      ciVarToAciVar.put(ciVarDec.getQualifiedName(), aciVarDec.getQualifiedName());
-    } else if (ciDec instanceof CComplexTypeDeclaration
-        && aciDec instanceof CComplexTypeDeclaration) {
-      throw new AppliedCustomInstructionParsingFailedException(
-          "The code contains a CComplexTypeDeclaration, which is unsupported.");
-    } else if (ciDec instanceof CTypeDefDeclaration && aciDec instanceof CTypeDefDeclaration) {
-      throw new AppliedCustomInstructionParsingFailedException(
-          "The code contains a CTypeDefDeclaration, which is unsupported.");
-    } else if (ciDec instanceof CFunctionDeclaration && aciDec instanceof CFunctionDeclaration) {
-      throw new AppliedCustomInstructionParsingFailedException(
-          "The code contains a CFunctionDeclaration, which is unsupported.");
-    } else {
-      throw new AppliedCustomInstructionParsingFailedException(
-          "The declaration of the CDeclarationEdge ci "
-              + ciDec
-              + " and aci "
-              + aciDec
-              + " have different classes.");
+      case CComplexTypeDeclaration _ when aciDec instanceof CComplexTypeDeclaration ->
+          throw new AppliedCustomInstructionParsingFailedException(
+              "The code contains a CComplexTypeDeclaration, which is unsupported.");
+      case CTypeDefDeclaration _ when aciDec instanceof CTypeDefDeclaration ->
+          throw new AppliedCustomInstructionParsingFailedException(
+              "The code contains a CTypeDefDeclaration, which is unsupported.");
+      case CFunctionDeclaration _ when aciDec instanceof CFunctionDeclaration ->
+          throw new AppliedCustomInstructionParsingFailedException(
+              "The code contains a CFunctionDeclaration, which is unsupported.");
+      default ->
+          throw new AppliedCustomInstructionParsingFailedException(
+              "The declaration of the CDeclarationEdge ci "
+                  + ciDec
+                  + " and aci "
+                  + aciDec
+                  + " have different classes.");
     }
   }
 
@@ -692,18 +689,18 @@ public class CustomInstruction {
     } else if (ciI != null && aciI == null) {
       throw new AppliedCustomInstructionParsingFailedException(
           "The ci has an initializer but not the aci.");
-    } else if (ciI instanceof CInitializerExpression && aciI instanceof CInitializerExpression) {
-      ((CInitializerExpression) ciI)
+    } else if (ciI instanceof CInitializerExpression ciIExp
+        && aciI instanceof CInitializerExpression aciIExp) {
+      ciIExp
           .getExpression()
-          .accept(
-              new StructureComparisonVisitor(
-                  ((CInitializerExpression) aciI).getExpression(), ciVarToAciVar));
+          .accept(new StructureComparisonVisitor(aciIExp.getExpression(), ciVarToAciVar));
     } else if (ciI instanceof CDesignatedInitializer && aciI instanceof CDesignatedInitializer) {
       throw new AppliedCustomInstructionParsingFailedException(
           "The code contains a CDesignatedInitializer, which is unsupported.");
-    } else if (ciI instanceof CInitializerList && aciI instanceof CInitializerList) {
-      List<CInitializer> ciList = ((CInitializerList) ciI).getInitializers();
-      List<CInitializer> aciList = ((CInitializerList) aciI).getInitializers();
+    } else if (ciI instanceof CInitializerList ciIList
+        && aciI instanceof CInitializerList aciIList) {
+      List<CInitializer> ciList = ciIList.getInitializers();
+      List<CInitializer> aciList = aciIList.getInitializers();
 
       if (ciList.size() != aciList.size()) {
         throw new AppliedCustomInstructionParsingFailedException(
@@ -793,10 +790,10 @@ public class CustomInstruction {
   private static class StructureComparisonVisitor
       implements CExpressionVisitor<Void, AppliedCustomInstructionParsingFailedException> {
 
-    protected CExpression aciExp;
-    protected final Map<String, String> ciVarToAciVar;
+    CExpression aciExp;
+    final Map<String, String> ciVarToAciVar;
 
-    public StructureComparisonVisitor(
+    StructureComparisonVisitor(
         final CExpression pAciExp, final Map<String, String> pCiVarToAciVar) {
       aciExp = pAciExp;
       ciVarToAciVar = pCiVarToAciVar;
@@ -805,13 +802,12 @@ public class CustomInstruction {
     @Override
     public Void visit(final CArraySubscriptExpression ciExp)
         throws AppliedCustomInstructionParsingFailedException {
-      if (!(aciExp instanceof CArraySubscriptExpression)) {
+      if (!(aciExp instanceof CArraySubscriptExpression aciAExp)) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The aci expression "
                 + aciExp
                 + " is not from the type CArraySubscriptExpression, but ci is.");
       }
-      CArraySubscriptExpression aciAExp = (CArraySubscriptExpression) aciExp;
       if (!ciExp.getExpressionType().equals(aciExp.getExpressionType())) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The expression type of ci " + ciExp + " and aci " + aciExp + " are different.");
@@ -828,11 +824,10 @@ public class CustomInstruction {
     @Override
     public Void visit(final CFieldReference ciExp)
         throws AppliedCustomInstructionParsingFailedException {
-      if (!(aciExp instanceof CFieldReference)) {
+      if (!(aciExp instanceof CFieldReference aciFieldRefExp)) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The aci expression " + aciExp + " is not from the type CFieldReference, but ci is.");
       }
-      CFieldReference aciFieldRefExp = (CFieldReference) aciExp;
       if (!ciExp.getExpressionType().equals(aciFieldRefExp.getExpressionType())) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The expression type of the FieldReference of ci "
@@ -861,63 +856,65 @@ public class CustomInstruction {
     @Override
     public Void visit(final CIdExpression ciExp)
         throws AppliedCustomInstructionParsingFailedException {
-      if (aciExp instanceof CIdExpression aciIdExp) {
-        if (!ciExp.getExpressionType().equals(aciIdExp.getExpressionType())) {
-          throw new AppliedCustomInstructionParsingFailedException(
-              "The expression type of the IdExpression of ci "
-                  + ciExp
-                  + " ("
-                  + ciExp.getExpressionType()
-                  + ") is not equal to the one of the aci "
-                  + aciIdExp
-                  + " ("
-                  + aciIdExp.getExpressionType()
-                  + ").");
+      switch (aciExp) {
+        case CIdExpression aciIdExp -> {
+          if (!ciExp.getExpressionType().equals(aciIdExp.getExpressionType())) {
+            throw new AppliedCustomInstructionParsingFailedException(
+                "The expression type of the IdExpression of ci "
+                    + ciExp
+                    + " ("
+                    + ciExp.getExpressionType()
+                    + ") is not equal to the one of the aci "
+                    + aciIdExp
+                    + " ("
+                    + aciIdExp.getExpressionType()
+                    + ").");
+          }
+          if (ciVarToAciVar.containsKey(ciExp.getDeclaration().getQualifiedName())
+              && !ciVarToAciVar
+                  .get(ciExp.getDeclaration().getQualifiedName())
+                  .equals(aciIdExp.getDeclaration().getQualifiedName())) {
+            throw new AppliedCustomInstructionParsingFailedException(
+                "The mapping is not clear. The map contains "
+                    + ciExp.getDeclaration().getQualifiedName()
+                    + " with the value "
+                    + ciVarToAciVar.get(ciExp.getDeclaration().getQualifiedName())
+                    + ", which is different to "
+                    + aciIdExp.getDeclaration().getQualifiedName()
+                    + ".");
+          } else {
+            computeMapping(
+                ciExp.getDeclaration().getQualifiedName(),
+                aciIdExp.getDeclaration().getQualifiedName());
+          }
         }
-        if (ciVarToAciVar.containsKey(ciExp.getDeclaration().getQualifiedName())
-            && !ciVarToAciVar
-                .get(ciExp.getDeclaration().getQualifiedName())
-                .equals(aciIdExp.getDeclaration().getQualifiedName())) {
-          throw new AppliedCustomInstructionParsingFailedException(
-              "The mapping is not clear. The map contains "
-                  + ciExp.getDeclaration().getQualifiedName()
-                  + " with the value "
-                  + ciVarToAciVar.get(ciExp.getDeclaration().getQualifiedName())
-                  + ", which is different to "
-                  + aciIdExp.getDeclaration().getQualifiedName()
-                  + ".");
-        } else {
-          computeMapping(
-              ciExp.getDeclaration().getQualifiedName(),
-              aciIdExp.getDeclaration().getQualifiedName());
-        }
-      } else if (aciExp instanceof CCharLiteralExpression) {
-        throw new AppliedCustomInstructionParsingFailedException(
-            "The code contains a CCharLiteralExpression, which is unsupported.");
-      } else if (aciExp instanceof CStringLiteralExpression) {
-        throw new AppliedCustomInstructionParsingFailedException(
-            "The code contains a CStringLiteralExpression, which is unsupported.");
-      } else if (aciExp instanceof CImaginaryLiteralExpression) {
-        throw new AppliedCustomInstructionParsingFailedException(
-            "The code contains a CImaginaryLiteralExpression, which is unsupported.");
-      } else if (aciExp instanceof CIntegerLiteralExpression) {
-        compareSimpleTypes(
-            ciExp,
-            ((CIntegerLiteralExpression) aciExp).getValue(),
-            (CSimpleType) aciExp.getExpressionType());
-      } else if (aciExp instanceof CFloatLiteralExpression) {
-        compareSimpleTypes(
-            ciExp,
-            ((CFloatLiteralExpression) aciExp).getValue(),
-            (CSimpleType) aciExp.getExpressionType());
-      } else {
-        throw new AppliedCustomInstructionParsingFailedException(
-            "The aci expression " + aciExp + " is not a CSimpleType.");
+        case CCharLiteralExpression _ ->
+            throw new AppliedCustomInstructionParsingFailedException(
+                "The code contains a CCharLiteralExpression, which is unsupported.");
+        case CStringLiteralExpression _ ->
+            throw new AppliedCustomInstructionParsingFailedException(
+                "The code contains a CStringLiteralExpression, which is unsupported.");
+        case CImaginaryLiteralExpression _ ->
+            throw new AppliedCustomInstructionParsingFailedException(
+                "The code contains a CImaginaryLiteralExpression, which is unsupported.");
+        case CIntegerLiteralExpression _ ->
+            compareSimpleTypes(
+                ciExp,
+                ((CIntegerLiteralExpression) aciExp).getValue(),
+                (CSimpleType) aciExp.getExpressionType());
+        case CFloatLiteralExpression _ ->
+            compareSimpleTypes(
+                ciExp,
+                ((CFloatLiteralExpression) aciExp).getValue(),
+                (CSimpleType) aciExp.getExpressionType());
+        default ->
+            throw new AppliedCustomInstructionParsingFailedException(
+                "The aci expression " + aciExp + " is not a CSimpleType.");
       }
       return null;
     }
 
-    protected void computeMapping(final String ciString, final String aciString) {
+    void computeMapping(final String ciString, final String aciString) {
       ciVarToAciVar.put(ciString, aciString);
     }
 
@@ -953,14 +950,13 @@ public class CustomInstruction {
 
     private boolean isValidSimpleType(final CSimpleType ciST, final CSimpleType pAciType) {
       return ciST.hasComplexSpecifier() == pAciType.hasComplexSpecifier()
-          && ciST.isConst() == pAciType.isConst()
+          && ciST.getQualifiers().equals(pAciType.getQualifiers())
           && ciST.hasImaginarySpecifier() == pAciType.hasImaginarySpecifier()
           && ciST.hasLongSpecifier() == pAciType.hasLongSpecifier()
           && ciST.hasLongLongSpecifier() == pAciType.hasLongLongSpecifier()
           && ciST.hasShortSpecifier() == pAciType.hasShortSpecifier()
           && ciST.hasSignedSpecifier() == pAciType.hasSignedSpecifier()
           && ciST.hasUnsignedSpecifier() == pAciType.hasUnsignedSpecifier()
-          && ciST.isVolatile() == pAciType.isVolatile()
           && (ciST.getType().isIntegerType() || ciST.getType().isFloatingPointType())
           && ciST.hasComplexSpecifier() == ciST.hasImaginarySpecifier()
           && ciST.hasImaginarySpecifier() == ciST.hasLongSpecifier()
@@ -973,13 +969,12 @@ public class CustomInstruction {
     @Override
     public Void visit(final CPointerExpression ciExp)
         throws AppliedCustomInstructionParsingFailedException {
-      if (!(aciExp instanceof CPointerExpression)) {
+      if (!(aciExp instanceof CPointerExpression aciPExp)) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The aci expression "
                 + aciExp
                 + " is not from the type CPointerExpression, but ci is.");
       }
-      CPointerExpression aciPExp = (CPointerExpression) aciExp;
       if (!ciExp.getExpressionType().equals(aciPExp.getExpressionType())) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The expression type of the CPointerExpression of ci "
@@ -1000,13 +995,12 @@ public class CustomInstruction {
     @Override
     public Void visit(final CComplexCastExpression ciExp)
         throws AppliedCustomInstructionParsingFailedException {
-      if (!(aciExp instanceof CComplexCastExpression)) {
+      if (!(aciExp instanceof CComplexCastExpression aciCExp)) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The aci expression "
                 + aciExp
                 + " is not from the type CComplexCastExpression, but ci is.");
       }
-      CComplexCastExpression aciCExp = (CComplexCastExpression) aciExp;
       if (ciExp.isImaginaryCast() != aciCExp.isImaginaryCast()) {
         throw new AppliedCustomInstructionParsingFailedException(
             "One of the ci "
@@ -1103,11 +1097,10 @@ public class CustomInstruction {
     @Override
     public Void visit(final CCastExpression ciExp)
         throws AppliedCustomInstructionParsingFailedException {
-      if (!(aciExp instanceof CCastExpression)) {
+      if (!(aciExp instanceof CCastExpression aciPExp)) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The aci expression " + aciExp + " is not from the type CCastExpression, but ci is.");
       }
-      CCastExpression aciPExp = (CCastExpression) aciExp;
       if (!ciExp.getExpressionType().equals(aciPExp.getExpressionType())) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The expression type of the CCastExpression of ci "
@@ -1128,13 +1121,12 @@ public class CustomInstruction {
     @Override
     public Void visit(final CCharLiteralExpression ciExp)
         throws AppliedCustomInstructionParsingFailedException {
-      if (!(aciExp instanceof CCharLiteralExpression)) {
+      if (!(aciExp instanceof CCharLiteralExpression aciCharExp)) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The aci expression "
                 + aciExp
                 + " is not from the type CCharLiteralExpression, but ci is.");
       }
-      CCharLiteralExpression aciCharExp = (CCharLiteralExpression) aciExp;
       if (!ciExp.getExpressionType().equals(aciCharExp.getExpressionType())) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The expression type of the CharLiteralExpression of ci "
@@ -1161,13 +1153,12 @@ public class CustomInstruction {
     @Override
     public Void visit(final CFloatLiteralExpression ciExp)
         throws AppliedCustomInstructionParsingFailedException {
-      if (!(aciExp instanceof CFloatLiteralExpression)) {
+      if (!(aciExp instanceof CFloatLiteralExpression aciFloatExp)) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The aci expression "
                 + aciExp
                 + " is not from the type CFloatLiteralExpression, but ci is.");
       }
-      CFloatLiteralExpression aciFloatExp = (CFloatLiteralExpression) aciExp;
       if (!ciExp.getExpressionType().equals(aciFloatExp.getExpressionType())) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The expression type of the FloatLiteralExpression of ci "
@@ -1180,9 +1171,9 @@ public class CustomInstruction {
                 + aciFloatExp.getExpressionType()
                 + ").");
       }
-      if (ciExp.getValue().compareTo(aciFloatExp.getValue()) != 0) {
+      if (!ciExp.getValue().equals(aciFloatExp.getValue())) {
         throw new AppliedCustomInstructionParsingFailedException(
-            "The value of the CCharLiteralExpression of ci "
+            "The value of the FloatLiteralExpression of ci "
                 + ciExp
                 + " and aci "
                 + aciFloatExp
@@ -1194,13 +1185,12 @@ public class CustomInstruction {
     @Override
     public Void visit(final CIntegerLiteralExpression ciExp)
         throws AppliedCustomInstructionParsingFailedException {
-      if (!(aciExp instanceof CIntegerLiteralExpression)) {
+      if (!(aciExp instanceof CIntegerLiteralExpression aciIntegerLiteralExp)) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The aci expression "
                 + aciExp
                 + " is not from the type CIntegerLiteralExpression, but ci is.");
       }
-      CIntegerLiteralExpression aciIntegerLiteralExp = (CIntegerLiteralExpression) aciExp;
       if (!ciExp.getExpressionType().equals(aciIntegerLiteralExp.getExpressionType())) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The expression type of the IntegerLiteralExpression of ci "
@@ -1227,13 +1217,12 @@ public class CustomInstruction {
     @Override
     public Void visit(final CStringLiteralExpression ciExp)
         throws AppliedCustomInstructionParsingFailedException {
-      if (!(aciExp instanceof CStringLiteralExpression)) {
+      if (!(aciExp instanceof CStringLiteralExpression aciStringLiteralExp)) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The aci expression "
                 + aciExp
                 + " is not from the type CStringLiteralExpression, but ci is.");
       }
-      CStringLiteralExpression aciStringLiteralExp = (CStringLiteralExpression) aciExp;
       if (!ciExp.getExpressionType().equals(aciStringLiteralExp.getExpressionType())) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The expression type of the StringLiteralExpression of ci "
@@ -1262,11 +1251,10 @@ public class CustomInstruction {
     @Override
     public Void visit(final CTypeIdExpression ciExp)
         throws AppliedCustomInstructionParsingFailedException {
-      if (!(aciExp instanceof CTypeIdExpression)) {
+      if (!(aciExp instanceof CTypeIdExpression aciIdExp)) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The aci expression " + aciExp + " is not from the type CTypeIdExpression, but ci is.");
       }
-      CTypeIdExpression aciIdExp = (CTypeIdExpression) aciExp;
       if (!ciExp.getExpressionType().equals(aciIdExp.getExpressionType())) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The expression type of the CTypeIdExpression of ci "
@@ -1356,13 +1344,12 @@ public class CustomInstruction {
     @Override
     public Void visit(final CAddressOfLabelExpression ciExp)
         throws AppliedCustomInstructionParsingFailedException {
-      if (!(aciExp instanceof CAddressOfLabelExpression)) {
+      if (!(aciExp instanceof CAddressOfLabelExpression aciAExp)) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The aci expression "
                 + aciExp
                 + " is not from the type CAddressOfLabelExpression, but ci is.");
       }
-      CAddressOfLabelExpression aciAExp = (CAddressOfLabelExpression) aciExp;
       if (!ciExp.getExpressionType().equals(aciAExp.getExpressionType())) {
         throw new AppliedCustomInstructionParsingFailedException(
             "The expression type of the CAddressOfLabelExpression of ci "
@@ -1391,7 +1378,7 @@ public class CustomInstruction {
 
     private final Map<String, String> currentCiVarToAciVar;
 
-    public StructureExtendedComparisonVisitor(
+    StructureExtendedComparisonVisitor(
         final CExpression pAciExp,
         final Map<String, String> pCiVarToAciVar,
         Map<String, String> pCurrentCiVarToAciVar) {

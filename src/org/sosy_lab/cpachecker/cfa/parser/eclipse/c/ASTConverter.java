@@ -9,7 +9,11 @@
 package org.sosy_lab.cpachecker.cfa.parser.eclipse.c;
 
 import static com.google.common.base.Strings.isNullOrEmpty;
+import static com.google.common.base.Verify.verify;
 import static org.sosy_lab.common.collect.Collections3.transformedImmutableListCopy;
+import static org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCallStatement.createNoArgsFunctionCall;
+import static org.sosy_lab.cpachecker.cfa.ast.c.CFunctionDeclaration.ATOMIC_BEGIN_DECLARATION;
+import static org.sosy_lab.cpachecker.cfa.ast.c.CFunctionDeclaration.ATOMIC_END_DECLARATION;
 
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
@@ -27,14 +31,18 @@ import java.util.Deque;
 import java.util.EnumSet;
 import java.util.Iterator;
 import java.util.List;
-import java.util.LongSummaryStatistics;
+import java.util.NavigableSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.logging.Level;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.eclipse.cdt.core.dom.ast.IASTAlignmentSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTArrayDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTArrayModifier;
 import org.eclipse.cdt.core.dom.ast.IASTArraySubscriptExpression;
 import org.eclipse.cdt.core.dom.ast.IASTAttribute;
+import org.eclipse.cdt.core.dom.ast.IASTAttributeOwner;
 import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
 import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
 import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
@@ -72,6 +80,7 @@ import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTStandardFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTToken;
 import org.eclipse.cdt.core.dom.ast.IASTTypeId;
 import org.eclipse.cdt.core.dom.ast.IASTTypeIdExpression;
 import org.eclipse.cdt.core.dom.ast.IASTTypeIdInitializerExpression;
@@ -82,6 +91,7 @@ import org.eclipse.cdt.core.dom.ast.IPointerType;
 import org.eclipse.cdt.core.dom.ast.IProblemType;
 import org.eclipse.cdt.core.dom.ast.c.ICASTArrayDesignator;
 import org.eclipse.cdt.core.dom.ast.c.ICASTArrayModifier;
+import org.eclipse.cdt.core.dom.ast.c.ICASTDeclSpecifier;
 import org.eclipse.cdt.core.dom.ast.c.ICASTDesignatedInitializer;
 import org.eclipse.cdt.core.dom.ast.c.ICASTDesignator;
 import org.eclipse.cdt.core.dom.ast.c.ICASTFieldDesignator;
@@ -162,6 +172,7 @@ import org.sosy_lab.cpachecker.cfa.types.c.CProblemType;
 import org.sosy_lab.cpachecker.cfa.types.c.CSimpleType;
 import org.sosy_lab.cpachecker.cfa.types.c.CStorageClass;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
+import org.sosy_lab.cpachecker.cfa.types.c.CTypeQualifiers;
 import org.sosy_lab.cpachecker.cfa.types.c.CTypedefType;
 import org.sosy_lab.cpachecker.cfa.types.c.CTypes;
 import org.sosy_lab.cpachecker.cfa.types.c.CVoidType;
@@ -296,6 +307,7 @@ class ASTConverter {
   private static final String FUNC_OFFSETOF = "__builtin_offsetof";
   private static final String FUNC_EXPECT = "__builtin_expect";
   private static final String FUNC_TYPES_COMPATIBLE = "__builtin_types_compatible_p";
+  private static final String FUNC_CHOOSE_EXPR = "__builtin_choose_expr";
 
   private final ExpressionSimplificationVisitor expressionSimplificator;
   private final NonRecursiveExpressionSimplificationVisitor nonRecursiveExpressionSimplificator;
@@ -304,9 +316,10 @@ class ASTConverter {
   private final EclipseCParserOptions options;
   private final LogManager logger;
   private final ASTLiteralConverter literalConverter;
+  private final AlignedAttributeEvaluator alignedAttributeEvaluator;
   private final ASTOperatorConverter operatorConverter;
   private final ASTTypeConverter typeConverter;
-  private final MachineModel machinemodel;
+  private final MachineModel machineModel;
 
   private final ParseContext parseContext;
 
@@ -330,15 +343,29 @@ class ASTConverter {
       ParseContext pParseContext,
       MachineModel pMachineModel,
       String pStaticVariablePrefix,
-      Sideassignments pSideAssignmentStack) {
+      Sideassignments pSideAssignmentStack,
+      NavigableSet<FileLocation> pUnhandledAtomicOccurrences,
+      Set<FileLocation> pUnhandledThreadLocalOccurrences) {
     options = pOptions;
     scope = pScope;
     logger = pLogger;
-    typeConverter = new ASTTypeConverter(scope, this, pStaticVariablePrefix, pParseContext);
+    typeConverter =
+        new ASTTypeConverter(
+            scope,
+            this,
+            pStaticVariablePrefix,
+            pParseContext,
+            pUnhandledAtomicOccurrences,
+            pUnhandledThreadLocalOccurrences);
     literalConverter = new ASTLiteralConverter(pMachineModel, pParseContext);
+    alignedAttributeEvaluator =
+        new AlignedAttributeEvaluator(
+            pMachineModel,
+            pParseContext,
+            name -> pScope.lookupTypedef(pScope.getFileSpecificTypeName(name)));
     operatorConverter = new ASTOperatorConverter(pParseContext);
     parseContext = pParseContext;
-    machinemodel = pMachineModel;
+    machineModel = pMachineModel;
     staticVariablePrefix = pStaticVariablePrefix;
     sideAssignmentStack = pSideAssignmentStack;
 
@@ -357,17 +384,17 @@ class ASTConverter {
     } else if (node instanceof CFunctionCallExpression funcCall) {
       return addSideassignmentsForFunctionCallExpressions(funcCall, e);
 
-    } else if (e instanceof IASTUnaryExpression
-        && (((IASTUnaryExpression) e).getOperator() == IASTUnaryExpression.op_postFixDecr
-            || ((IASTUnaryExpression) e).getOperator() == IASTUnaryExpression.op_postFixIncr)) {
+    } else if (e instanceof IASTUnaryExpression iASTUnaryExpression
+        && (iASTUnaryExpression.getOperator() == IASTUnaryExpression.op_postFixDecr
+            || iASTUnaryExpression.getOperator() == IASTUnaryExpression.op_postFixIncr)) {
       return addSideAssignmentsForUnaryExpressions(
           ((CAssignment) node).getLeftHandSide(),
           node.getFileLocation(),
           ((CBinaryExpression) ((CAssignment) node).getRightHandSide()).getOperator());
 
-    } else if (node instanceof CAssignment) {
+    } else if (node instanceof CAssignment cAssignment) {
       sideAssignmentStack.addPreSideAssignment(node);
-      return ((CAssignment) node).getLeftHandSide();
+      return cAssignment.getLeftHandSide();
 
     } else {
       throw new AssertionError("unknown expression " + node);
@@ -433,118 +460,149 @@ class ASTConverter {
     CAstNode converted = convertExpressionWithSideEffectsNotSimplified(e);
     if (converted == null
         || !options.simplifyConstExpressions()
-        || !(converted instanceof CExpression)) {
+        || !(converted instanceof CExpression cExpression)) {
       return converted;
     }
 
-    return simplifyExpressionOneStep((CExpression) converted);
+    return simplifyExpressionOneStep(cExpression);
   }
 
-  private CAstNode convertExpressionWithSideEffectsNotSimplified(IASTExpression e) {
-    if (e == null) {
-      return null;
+  private @Nullable CAstNode convertExpressionWithSideEffectsNotSimplified(
+      @Nullable IASTExpression e) {
+    return switch (e) {
+      case null -> null;
 
-    } else if (e instanceof IASTArraySubscriptExpression) {
-      return convert((IASTArraySubscriptExpression) e);
+      case IASTArraySubscriptExpression iASTArraySubscriptExpression ->
+          convert(iASTArraySubscriptExpression);
 
-    } else if (e instanceof IASTBinaryExpression) {
-      return convert((IASTBinaryExpression) e);
+      case IASTBinaryExpression iASTBinaryExpression -> convert(iASTBinaryExpression);
 
-    } else if (e instanceof IASTCastExpression) {
-      return convert((IASTCastExpression) e);
+      case IASTCastExpression iASTCastExpression -> convert(iASTCastExpression);
 
-    } else if (e instanceof IASTFieldReference) {
-      return convert((IASTFieldReference) e);
+      case IASTFieldReference iASTFieldReference -> convert(iASTFieldReference);
 
-    } else if (e instanceof IASTFunctionCallExpression) {
-      return convert((IASTFunctionCallExpression) e);
+      case IASTFunctionCallExpression iASTFunctionCallExpression ->
+          convert(iASTFunctionCallExpression);
 
-    } else if (e instanceof IASTIdExpression) {
-      CExpression exp = convert((IASTIdExpression) e);
-      CType type = exp.getExpressionType();
-
-      // this id expression is the name of a function. When there is no
-      // functionCallExpressionn or unaryexpression with pointertype and operator.Amper
-      // around it, we create it.
-      if (type instanceof CFunctionType
-          && !(isFunctionCallNameExpression(e) || isAddressOfArgument(e))) {
-        exp =
-            new CUnaryExpression(
-                exp.getFileLocation(),
-                new CPointerType(type.isConst(), type.isVolatile(), type),
-                exp,
-                UnaryOperator.AMPER);
+      case IASTIdExpression iASTIdExpression -> {
+        CExpression exp = convert(iASTIdExpression);
+        CType type = exp.getExpressionType();
+        // This id expression is the name of a function. If it's not part of a function call, it
+        // must be used as a function pointer, and we add an '&' in front of it (unless there
+        // already is one). Note that no '&' is added if the id is the operand of a sizeOf or
+        // alignOf operator
+        // See §6.3.2.1 (4) in the C11 standard for details
+        if (type instanceof CFunctionType
+            && !(isFunctionCallNameExpression(e)
+                || isAddressOfArgument(e)
+                || isSizeOfArgument(e)
+                || isAlignOfArgument(e))) {
+          exp =
+              new CUnaryExpression(
+                  exp.getFileLocation(),
+                  new CPointerType(type.getQualifiers(), type),
+                  exp,
+                  UnaryOperator.AMPER);
+        }
+        yield exp;
       }
-      return exp;
+      case IASTLiteralExpression iASTLiteralExpression -> {
+        final CType type = typeConverter.convert(e.getExpressionType());
+        yield literalConverter.convert(iASTLiteralExpression, type, getLocation(e));
+      }
+      case IASTUnaryExpression iASTUnaryExpression -> convert(iASTUnaryExpression);
 
-    } else if (e instanceof IASTLiteralExpression) {
-      final CType type = typeConverter.convert(e.getExpressionType());
-      return literalConverter.convert((IASTLiteralExpression) e, type, getLocation(e));
+      case IASTTypeIdExpression iASTTypeIdExpression -> convert(iASTTypeIdExpression);
 
-    } else if (e instanceof IASTUnaryExpression) {
-      return convert((IASTUnaryExpression) e);
+      case IASTTypeIdInitializerExpression iASTTypeIdInitializerExpression ->
+          convert(iASTTypeIdInitializerExpression);
 
-    } else if (e instanceof IASTTypeIdExpression) {
-      return convert((IASTTypeIdExpression) e);
+      case IASTConditionalExpression iASTConditionalExpression ->
+          convert(iASTConditionalExpression);
 
-    } else if (e instanceof IASTTypeIdInitializerExpression) {
-      return convert((IASTTypeIdInitializerExpression) e);
+      case IGNUASTCompoundStatementExpression iGNUASTCompoundStatementExpression ->
+          convert(iGNUASTCompoundStatementExpression);
 
-    } else if (e instanceof IASTConditionalExpression) {
-      return convert((IASTConditionalExpression) e);
+      case IASTExpressionList iASTExpressionList ->
+          convertExpressionListAsExpression(iASTExpressionList);
 
-    } else if (e instanceof IGNUASTCompoundStatementExpression) {
-      return convert((IGNUASTCompoundStatementExpression) e);
+      default ->
+          throw parseContext.parseError(
+              "Unknown expression type " + e.getClass().getSimpleName(), e);
+    };
+  }
 
-    } else if (e instanceof IASTExpressionList) {
-      return convertExpressionListAsExpression((IASTExpressionList) e);
-
-    } else {
-      throw parseContext.parseError("Unknown expression type " + e.getClass().getSimpleName(), e);
+  /**
+   * If the given AST node <code>foo</code> originally occurs inside the unary operator parentheses,
+   * return the parent AST node with all the parentheses, e.g., <code>(foo)</code> or <code>((foo))
+   * </code>. Otherwise, return <code>foo</code> unchanged.
+   */
+  private IASTNode reAddParentheses(IASTNode currentNode) {
+    while (currentNode.getParent() instanceof IASTUnaryExpression unaryOpParent
+        && currentNode.getPropertyInParent() == IASTUnaryExpression.OPERAND
+        && unaryOpParent.getOperator() == IASTUnaryExpression.op_bracketedPrimary) {
+      currentNode = currentNode.getParent();
     }
+    return currentNode;
   }
 
   private boolean isFunctionCallNameExpression(IASTExpression e) {
-    return e.getParent() instanceof IASTFunctionCallExpression
-        && e.getPropertyInParent() == IASTFunctionCallExpression.FUNCTION_NAME;
+    IASTNode currentNode = reAddParentheses(e);
+    return currentNode.getParent() instanceof IASTFunctionCallExpression
+        && currentNode.getPropertyInParent() == IASTFunctionCallExpression.FUNCTION_NAME;
   }
 
   private boolean isAddressOfArgument(IASTExpression e) {
-    return e.getParent() instanceof IASTUnaryExpression
-        && ((IASTUnaryExpression) e.getParent()).getOperator() == IASTUnaryExpression.op_amper;
+    IASTNode currentNode = reAddParentheses(e);
+    return currentNode.getParent() instanceof IASTUnaryExpression unaryOpParent
+        && currentNode.getPropertyInParent() == IASTUnaryExpression.OPERAND
+        && unaryOpParent.getOperator() == IASTUnaryExpression.op_amper;
   }
 
-  enum CONDITION {
+  private boolean isSizeOfArgument(IASTExpression e) {
+    IASTNode currentNode = reAddParentheses(e);
+    return currentNode.getParent() instanceof IASTUnaryExpression unaryOpParent
+        && currentNode.getPropertyInParent() == IASTUnaryExpression.OPERAND
+        && unaryOpParent.getOperator() == IASTUnaryExpression.op_sizeof;
+  }
+
+  private boolean isAlignOfArgument(IASTExpression e) {
+    IASTNode currentNode = reAddParentheses(e);
+    return currentNode.getParent() instanceof IASTUnaryExpression unaryOpParent
+        && currentNode.getPropertyInParent() == IASTUnaryExpression.OPERAND
+        && unaryOpParent.getOperator() == IASTUnaryExpression.op_alignOf;
+  }
+
+  enum Condition {
     NORMAL,
     ALWAYS_FALSE,
     ALWAYS_TRUE
   }
 
-  CONDITION getConditionKind(final CExpression condition) {
+  Condition getConditionKind(final CExpression condition) {
 
     if (condition instanceof CIntegerLiteralExpression
         || condition instanceof CCharLiteralExpression) {
       // constant int value
       if (isZero(condition)) {
-        return CONDITION.ALWAYS_FALSE;
+        return Condition.ALWAYS_FALSE;
       } else {
-        return CONDITION.ALWAYS_TRUE;
+        return Condition.ALWAYS_TRUE;
       }
     }
-    return CONDITION.NORMAL;
+    return Condition.NORMAL;
   }
 
   private CAstNode convert(IASTConditionalExpression e) {
     // check condition kind so we can eventually skip creating an unnecessary branch
-    CONDITION conditionKind = getConditionKind(e.getLogicalConditionExpression());
+    Condition conditionKind = getConditionKind(e.getLogicalConditionExpression());
 
-    switch (conditionKind) {
-      case ALWAYS_TRUE:
-        return convertExpressionWithSideEffects(e.getPositiveResultExpression());
-      case ALWAYS_FALSE:
-        return convertExpressionWithSideEffects(e.getNegativeResultExpression());
-      case NORMAL:
+    return switch (conditionKind) {
+      case ALWAYS_TRUE -> convertExpressionWithSideEffects(e.getPositiveResultExpression());
 
+      case ALWAYS_FALSE -> convertExpressionWithSideEffects(e.getNegativeResultExpression());
+
+      case NORMAL -> {
         // this means the return value (if there could be one) of the conditional
         // expression is not used
         if (convertType(e) instanceof CVoidType) {
@@ -552,69 +610,57 @@ class ASTConverter {
 
           // TODO we should not return a variable here, however null cannot be returned
           // perhaps we need a DummyExpression here
-          return CIntegerLiteralExpression.ZERO;
+          yield CIntegerLiteralExpression.ZERO;
         }
 
         CIdExpression tmp = createTemporaryVariableWithTypeOf(e);
         assert !(tmp.getExpressionType() instanceof CVoidType);
         sideAssignmentStack.addConditionalExpression(e, tmp);
-        return tmp;
-      default:
-        throw new AssertionError("Unhandled case statement: " + conditionKind);
-    }
+        yield tmp;
+      }
+    };
   }
 
   /**
    * Computes the condition kind of an IASTExpression, logical ors and logical ands are resolved the
    * rest works as with the condition kind method for CExpressions
    */
-  private CONDITION getConditionKind(IASTExpression exp) {
+  private Condition getConditionKind(IASTExpression exp) {
     if (exp instanceof IASTBinaryExpression binExp
-        && (((IASTBinaryExpression) exp).getOperator() == IASTBinaryExpression.op_logicalAnd
-            || ((IASTBinaryExpression) exp).getOperator() == IASTBinaryExpression.op_logicalOr)) {
-      switch (binExp.getOperator()) {
-        case IASTBinaryExpression.op_logicalAnd:
-          {
-            CONDITION left = getConditionKind(binExp.getOperand1());
-            switch (left) {
-              case ALWAYS_TRUE:
-                return getConditionKind(binExp.getOperand2());
-              case ALWAYS_FALSE:
-                return left;
-              case NORMAL:
-                if (getConditionKind(binExp.getOperand2()) == CONDITION.ALWAYS_FALSE) {
-                  return CONDITION.ALWAYS_FALSE;
-                } else {
-                  return CONDITION.NORMAL;
-                }
-              default:
-                throw new AssertionError("unhandled case statement");
+        && (binExp.getOperator() == IASTBinaryExpression.op_logicalAnd
+            || binExp.getOperator() == IASTBinaryExpression.op_logicalOr)) {
+      return switch (binExp.getOperator()) {
+        case IASTBinaryExpression.op_logicalAnd -> {
+          Condition left = getConditionKind(binExp.getOperand1());
+          yield switch (left) {
+            case ALWAYS_TRUE -> getConditionKind(binExp.getOperand2());
+            case ALWAYS_FALSE -> left;
+            case NORMAL -> {
+              if (getConditionKind(binExp.getOperand2()) == Condition.ALWAYS_FALSE) {
+                yield Condition.ALWAYS_FALSE;
+              } else {
+                yield Condition.NORMAL;
+              }
             }
-          }
-
-        case IASTBinaryExpression.op_logicalOr:
-          {
-            CONDITION left = getConditionKind(binExp.getOperand1());
-            switch (left) {
-              case ALWAYS_TRUE:
-                return CONDITION.ALWAYS_TRUE;
-              case ALWAYS_FALSE:
-                return getConditionKind(binExp.getOperand2());
-              case NORMAL:
-                CONDITION right = getConditionKind(binExp.getOperand2());
-                if (right == CONDITION.ALWAYS_FALSE) {
-                  return CONDITION.NORMAL;
-                } else {
-                  return right;
-                }
-              default:
-                throw new AssertionError("unhandled case statement");
+          };
+        }
+        case IASTBinaryExpression.op_logicalOr -> {
+          Condition left = getConditionKind(binExp.getOperand1());
+          yield switch (left) {
+            case ALWAYS_TRUE -> Condition.ALWAYS_TRUE;
+            case ALWAYS_FALSE -> getConditionKind(binExp.getOperand2());
+            case NORMAL -> {
+              Condition right = getConditionKind(binExp.getOperand2());
+              if (right == Condition.ALWAYS_FALSE) {
+                yield Condition.NORMAL;
+              } else {
+                yield right;
+              }
             }
-          }
-
-        default:
-          throw new AssertionError("unhandled case statement");
-      }
+          };
+        }
+        default -> throw new AssertionError("unhandled case statement");
+      };
 
     } else {
       sideAssignmentStack.enterBlock();
@@ -633,13 +679,22 @@ class ASTConverter {
   }
 
   private boolean isZero(CExpression exp) {
-    if (exp instanceof CIntegerLiteralExpression) {
-      BigInteger value = ((CIntegerLiteralExpression) exp).getValue();
+    if (exp instanceof CIntegerLiteralExpression cIntegerLiteralExpression) {
+      BigInteger value = cIntegerLiteralExpression.getValue();
       return value.equals(BigInteger.ZERO);
     }
-    if (exp instanceof CCharLiteralExpression) {
-      char value = ((CCharLiteralExpression) exp).getCharacter();
+    if (exp instanceof CCharLiteralExpression cCharLiteralExpression) {
+      char value = cCharLiteralExpression.getCharacter();
       return value == 0;
+    }
+    return false;
+  }
+
+  /** Check whether the given expression is a local variable. */
+  private boolean isLocalVariable(CExpression exp) {
+    if (exp instanceof CIdExpression cIdExpression
+        && cIdExpression.getDeclaration() instanceof CVariableDeclaration cVariableDeclaration) {
+      return !cVariableDeclaration.isGlobal();
     }
     return false;
   }
@@ -651,15 +706,15 @@ class ASTConverter {
    */
   private BigInteger evaluateIntegerConstantExpression(IASTExpression exp) {
     CAstNode n = convertExpressionWithSideEffectsNotSimplified(exp);
-    if (!(n instanceof CExpression)) {
+    if (!(n instanceof CExpression cExpression)) {
       throw parseContext.parseError("Constant expression with side effect", exp);
     }
 
-    CExpression e = simplifyExpressionRecursively((CExpression) n);
-    if (e instanceof CIntegerLiteralExpression) {
-      return ((CIntegerLiteralExpression) e).getValue();
-    } else if (e instanceof CCharLiteralExpression) {
-      return BigInteger.valueOf(((CCharLiteralExpression) e).getCharacter());
+    CExpression e = simplifyExpressionRecursively(cExpression);
+    if (e instanceof CIntegerLiteralExpression cIntegerLiteralExpression) {
+      return cIntegerLiteralExpression.getValue();
+    } else if (e instanceof CCharLiteralExpression cCharLiteralExpression) {
+      return BigInteger.valueOf(cCharLiteralExpression.getCharacter());
     } else {
       throw parseContext.parseError("Integer constant expression could not be evaluated", n);
     }
@@ -682,16 +737,28 @@ class ASTConverter {
     CExpression arrayExpr = convertExpressionWithoutSideEffects(e.getArrayExpression());
     CExpression subscriptExpr = convertExpressionWithoutSideEffects(toExpression(e.getArgument()));
 
+    if (!CTypes.isIntegerType(subscriptExpr.getExpressionType())) {
+      if (CTypes.isIntegerType(arrayExpr.getExpressionType())) {
+        // i[a] is the same as a[i] in C, we normalize it.
+        CExpression tmp = arrayExpr;
+        arrayExpr = subscriptExpr;
+        subscriptExpr = tmp;
+      } else if (!(subscriptExpr.getExpressionType() instanceof CProblemType)) {
+        parseContext.parseError(
+            "Array subscript with non-integer type " + subscriptExpr.getExpressionType(), e);
+      }
+    }
+
     // Eclipse CDT has a bug in determining the result type if the array type is a typedef.
     CType resultType = arrayExpr.getExpressionType();
-    while (resultType instanceof CTypedefType) {
-      resultType = ((CTypedefType) resultType).getRealType();
+    while (resultType instanceof CTypedefType typedefType) {
+      resultType = typedefType.getRealType();
     }
-    if (resultType instanceof CArrayType) {
-      resultType = ((CArrayType) resultType).getType();
-    } else if (resultType instanceof CPointerType) {
-      resultType = ((CPointerType) resultType).getType();
-    } else if (resultType instanceof CTypedefType || resultType instanceof CProblemType) {
+    if (resultType instanceof CArrayType arrayType) {
+      resultType = arrayType.getType();
+    } else if (resultType instanceof CPointerType pointerType) {
+      resultType = pointerType.getType();
+    } else if (resultType instanceof CProblemType) {
       // TODO probably we should throw exception,
       // but for now we delegate to Eclipse CDT and see whether it knows better than we do
       resultType = typeConverter.convert(e.getExpressionType());
@@ -733,9 +800,9 @@ class ASTConverter {
 
       // workaround for strange CDT behaviour
     } else if (type instanceof CProblemType) {
-      if (e instanceof IASTConditionalExpression) {
+      if (e instanceof IASTConditionalExpression iASTConditionalExpression) {
         return typeConverter.convert(
-            ((IASTConditionalExpression) e).getNegativeResultExpression().getExpressionType());
+            iASTConditionalExpression.getNegativeResultExpression().getExpressionType());
       } else if (e instanceof IGNUASTCompoundStatementExpression statementExpression) {
         // manually ceck whether type of compundStatementExpression is void
         IASTStatement[] statements = statementExpression.getCompoundStatement().getStatements();
@@ -751,7 +818,7 @@ class ASTConverter {
                 ((IASTExpressionStatement) lastStatement).getExpression();
             return convertType(lastExpression);
           } else {
-            return CVoidType.create(false, false);
+            return CVoidType.VOID;
           }
         }
       }
@@ -797,8 +864,11 @@ class ASTConverter {
     name += i;
 
     // If there is no initializer, the variable cannot be const.
-    // For others we add it as our temporary variables are single-use.
-    CType type = CTypes.withConstSetTo(pType, initializer != null);
+    // For others, we add it as our temporary variables are single-use.
+    CType type =
+        pType instanceof CProblemType
+            ? pType
+            : pType.withQualifiersSetTo(pType.getQualifiers().withConstSetTo(initializer != null));
 
     if (type instanceof CArrayType && !(initializer instanceof CInitializerList)) {
       // Replace with pointer type.
@@ -806,10 +876,10 @@ class ASTConverter {
       // that array types of operands are converted to pointer types except in a very few
       // specific cases (for which there will never be a temporary variable).
       // However, if the initializer is for an array, then of course we need to keep the array type.
-      type = new CPointerType(type.isConst(), type.isVolatile(), ((CArrayType) type).getType());
+      type = new CPointerType(type.getQualifiers(), ((CArrayType) type).getType());
     } else if (type instanceof CFunctionType) {
       // Happens if function pointers are used in ternary expressions, for example.
-      type = new CPointerType(false, false, type);
+      type = new CPointerType(CTypeQualifiers.NONE, type);
     }
 
     CVariableDeclaration decl =
@@ -821,7 +891,8 @@ class ASTConverter {
             name,
             name,
             scope.createScopedNameOf(name),
-            initializer);
+            initializer,
+            /* pHasThreadLocalStorage= */ false);
 
     scope.registerDeclaration(decl);
     sideAssignmentStack.addPreSideAssignment(decl);
@@ -833,18 +904,18 @@ class ASTConverter {
 
     int eop = e.getOperator();
     if (eop == IASTBinaryExpression.op_logicalOr || eop == IASTBinaryExpression.op_logicalAnd) {
-      CONDITION o1 = getConditionKind(e.getOperand1());
-      CONDITION o2 = getConditionKind(e.getOperand2());
+      Condition o1 = getConditionKind(e.getOperand1());
+      Condition o2 = getConditionKind(e.getOperand2());
 
-      if (o1 == CONDITION.NORMAL || o2 == CONDITION.NORMAL) {
+      if (o1 == Condition.NORMAL || o2 == Condition.NORMAL) {
         CIdExpression tmp = createTemporaryVariableWithTypeOf(e);
         sideAssignmentStack.addConditionalExpression(e, tmp);
         return tmp;
       }
 
       if ((eop == IASTBinaryExpression.op_logicalAnd
-              && (o1 == CONDITION.ALWAYS_FALSE || o2 == CONDITION.ALWAYS_FALSE))
-          || (o1 == CONDITION.ALWAYS_FALSE && o2 == CONDITION.ALWAYS_FALSE)) {
+              && (o1 == Condition.ALWAYS_FALSE || o2 == Condition.ALWAYS_FALSE))
+          || (o1 == Condition.ALWAYS_FALSE && o2 == Condition.ALWAYS_FALSE)) {
         return CIntegerLiteralExpression.ZERO;
       }
       return CIntegerLiteralExpression.ONE;
@@ -858,14 +929,13 @@ class ASTConverter {
     CExpression leftHandSide = convertExpressionWithoutSideEffects(e.getOperand1());
 
     if (isAssign) {
-      if (!(leftHandSide instanceof CLeftHandSide)) {
+      if (!(leftHandSide instanceof CLeftHandSide lhs)) {
         throw parseContext.parseError(
             "Lefthandside of Assignment "
                 + e.getRawSignature()
                 + " is no CLeftHandside but should be.",
             leftHandSide);
       }
-      CLeftHandSide lhs = (CLeftHandSide) leftHandSide;
 
       if (op == null) {
         // a = b
@@ -873,31 +943,42 @@ class ASTConverter {
             convertExpressionWithSideEffects(
                 e.getOperand2()); // right-hand side may have a function call
 
-        if (rightHandSide instanceof CExpression) {
-          // a = b
-          return new CExpressionAssignmentStatement(fileLoc, lhs, (CExpression) rightHandSide);
-
-        } else if (rightHandSide instanceof CFunctionCallExpression) {
-          // a = f()
-          return new CFunctionCallAssignmentStatement(
-              fileLoc, lhs, (CFunctionCallExpression) rightHandSide);
-
-        } else if (rightHandSide instanceof CAssignment) {
-          sideAssignmentStack.addPreSideAssignment(rightHandSide);
-          return new CExpressionAssignmentStatement(
-              fileLoc, lhs, ((CAssignment) rightHandSide).getLeftHandSide());
-        } else {
-          throw parseContext.parseError("Expression is not free of side-effects", e);
-        }
+        return switch (rightHandSide) {
+          case CExpression cExpression -> /* a = b */
+              new CExpressionAssignmentStatement(fileLoc, lhs, cExpression);
+          case CFunctionCallExpression cFunctionCallExpression -> /* a = f() */
+              new CFunctionCallAssignmentStatement(fileLoc, lhs, cFunctionCallExpression);
+          case CAssignment cAssignment -> {
+            sideAssignmentStack.addPreSideAssignment(rightHandSide);
+            yield new CExpressionAssignmentStatement(fileLoc, lhs, cAssignment.getLeftHandSide());
+          }
+          default -> throw parseContext.parseError("Expression is not free of side effects", e);
+        };
 
       } else {
-        // a += b etc.
+        // a += b, a *= b etc.
         CExpression rightHandSide = convertExpressionWithoutSideEffects(e.getOperand2());
 
-        // first create expression "a + b"
-        CBinaryExpression exp = buildBinaryExpression(leftHandSide, rightHandSide, op);
+        // C11 _Atomic compound assignments (+=, -=, etc.) must appear inside an atomic
+        // section so that concurrent analyses treat the read-modify-write as indivisible.
+        // see https://en.cppreference.com/w/c/language/atomic.html
+        if (lhs.getExpressionType().isAtomic() && !isLocalVariable(lhs)) {
+          // If a has an atomic type, a += b is transformed to
+          // atomic_begin(); a = a + b; atomic_end();
+          CBinaryExpression exp = buildBinaryExpression(lhs, rightHandSide, op);
+          CExpressionAssignmentStatement result =
+              new CExpressionAssignmentStatement(fileLoc, lhs, exp);
 
-        // and now the assignment
+          sideAssignmentStack.addPreSideAssignment(
+              createNoArgsFunctionCall(lhs.getFileLocation(), ATOMIC_BEGIN_DECLARATION));
+          sideAssignmentStack.addPreSideAssignment(result);
+          sideAssignmentStack.addPreSideAssignment(
+              createNoArgsFunctionCall(lhs.getFileLocation(), ATOMIC_END_DECLARATION));
+
+          return lhs;
+        }
+
+        CBinaryExpression exp = buildBinaryExpression(lhs, rightHandSide, op);
         return new CExpressionAssignmentStatement(fileLoc, lhs, exp);
       }
 
@@ -917,15 +998,15 @@ class ASTConverter {
   }
 
   private static boolean isPointerToVoid(final IASTExpression e) {
-    return (e.getExpressionType() instanceof IPointerType)
-        && ((IPointerType) e.getExpressionType()).getType() instanceof IBasicType
-        && ((IBasicType) ((IPointerType) e.getExpressionType()).getType()).getKind() == Kind.eVoid;
+    return (e.getExpressionType() instanceof IPointerType iPointerType)
+        && iPointerType.getType() instanceof IBasicType iBasicType
+        && iBasicType.getKind() == Kind.eVoid;
   }
 
   private static boolean isRightHandSide(final IASTExpression e) {
-    return e.getParent() instanceof IASTBinaryExpression
-        && ((IASTBinaryExpression) e.getParent()).getOperator() == IASTBinaryExpression.op_assign
-        && ((IASTBinaryExpression) e.getParent()).getOperand2() == e;
+    return e.getParent() instanceof IASTBinaryExpression iASTBinaryExpression
+        && iASTBinaryExpression.getOperator() == IASTBinaryExpression.op_assign
+        && iASTBinaryExpression.getOperand2() == e;
   }
 
   private CAstNode convert(IASTCastExpression e) {
@@ -969,9 +1050,24 @@ class ASTConverter {
       return new CComplexCastExpression(loc, castType, operand, castType, true);
     }
 
-    if (options.simplifyPointerExpressions()
-        && e.getOperand() instanceof IASTFieldReference
-        && ((IASTFieldReference) e.getOperand()).isPointerDereference()) {
+    // No-op cast (GCC allows such casts also for structs and unions).
+    // Casts of char literals stay: their value is read unsigned, the cast fixes e.g. (char)'\xff'.
+    if (!(operand instanceof CCharLiteralExpression)
+        && castType.getCanonicalType().equals(operand.getExpressionType().getCanonicalType())) {
+      return operand;
+    }
+
+    // Cast-to-union extension (GCC): initialize the union member whose type is an exact match of
+    // the operand's type.
+    // https://gcc.gnu.org/onlinedocs/gcc/Cast-to-Union.html
+    // We found out, that 'match' means exact type match in this case through our own experiments.
+    // Lower this to a designated initializer stored in a temporary variable.
+    CAstNode loweredUnionCast = tryLowerGccCastToUnion(loc, castType, operand);
+    if (loweredUnionCast != null) {
+      return loweredUnionCast;
+    } else if (options.simplifyPointerExpressions()
+        && e.getOperand() instanceof IASTFieldReference iASTFieldReference
+        && iASTFieldReference.isPointerDereference()) {
       return createTemporaryVariableWithInitializer(
           loc, new CCastExpression(loc, castType, operand));
     } else {
@@ -979,12 +1075,76 @@ class ASTConverter {
     }
   }
 
+  /**
+   * Try to lower a GCC cast-to-union extension into a temporary union value initialized with a
+   * designated initializer. Returns {@code null} if this cast is not a cast to a union type.
+   *
+   * <p>GCC extension: (U)expr is valid iff {@code expr}'s type is an exact match of a direct union
+   * member type. If no member matches (or the union is empty), this method throws a {@link
+   * CFAGenerationRuntimeException}.
+   */
+  private @Nullable CAstNode tryLowerGccCastToUnion(
+      FileLocation loc, CType castType, CExpression castOperand) {
+
+    if (!(castType.getCanonicalType() instanceof CCompositeType compositeType)
+        || compositeType.getKind() != ComplexTypeKind.UNION) {
+      return null;
+    }
+
+    if (compositeType.getMembers().isEmpty()) {
+      throw new CFAGenerationRuntimeException("Invalid cast to empty union type at " + loc);
+    }
+
+    CType operandType = castOperand.getExpressionType().getCanonicalType();
+    CCompositeTypeMemberDeclaration matchingMember =
+        findUnionMemberWithExactType(compositeType, operandType);
+
+    if (matchingMember == null) {
+      throw new CFAGenerationRuntimeException(
+          "Invalid cast to union type: operand type "
+              + operandType.toASTString("")
+              + " does not exactly match any union member's type at "
+              + loc);
+    }
+
+    CInitializer init = buildDesignatedUnionMemberInitializer(loc, matchingMember, castOperand);
+    return createTemporaryVariable(loc, castType, init);
+  }
+
+  /**
+   * Returns the first union member whose canonical type exactly matches the given operand type.
+   * Deterministic: first matching member wins.
+   */
+  private @Nullable CCompositeTypeMemberDeclaration findUnionMemberWithExactType(
+      CCompositeType unionType, CType operandType) {
+
+    for (CCompositeTypeMemberDeclaration member : unionType.getMembers()) {
+      if (member.getType().getCanonicalType().equals(operandType)) {
+        return member;
+      }
+    }
+    return null;
+  }
+
+  /** Build initializer list equivalent to: (U){ .member = operand } */
+  private CInitializer buildDesignatedUnionMemberInitializer(
+      FileLocation loc, CCompositeTypeMemberDeclaration member, CExpression operand) {
+
+    String memberName = member.getName();
+    CFieldDesignator designator = new CFieldDesignator(loc, memberName);
+    CInitializer designated =
+        new CDesignatedInitializer(
+            loc, ImmutableList.of(designator), new CInitializerExpression(loc, operand));
+
+    return new CInitializerList(loc, ImmutableList.of(designated));
+  }
+
   private static class ContainsProblemTypeVisitor
       extends DefaultCTypeVisitor<Boolean, NoException> {
 
     @Override
     public Boolean visitDefault(CType pT) {
-      return Boolean.FALSE;
+      return false;
     }
 
     @Override
@@ -1043,9 +1203,19 @@ class ASTConverter {
     final FileLocation loc = getLocation(e);
 
     CType ownerType = owner.getExpressionType().getCanonicalType();
-    if (e.isPointerDereference()) {
+    boolean isPointerDereference = e.isPointerDereference();
+    if (isPointerDereference) {
       if (ownerType instanceof CPointerType) {
         ownerType = ((CPointerType) ownerType).getType();
+
+      } else if (ownerType instanceof CArrayType arrayType) {
+        // Implicit use of the address of the array. "s->f" is the same as "(&(s[0])->f" but also
+        // the same as "s[0].f". We prefer the latter.
+        isPointerDereference = false;
+        ownerType = arrayType.getType();
+        owner =
+            new CArraySubscriptExpression(loc, ownerType, owner, CIntegerLiteralExpression.ZERO);
+
       } else if (!(ownerType instanceof CProblemType)) {
         throw parseContext.parseError("Pointer dereference of non-pointer type " + ownerType, e);
       }
@@ -1074,13 +1244,12 @@ class ASTConverter {
               typeConverter.convert(e.getExpressionType()),
               fieldName,
               owner,
-              e.isPointerDereference());
-    } else if (ownerType instanceof CCompositeType) {
+              isPointerDereference);
+    } else if (ownerType instanceof CCompositeType compositeType) {
       wayToInnerField =
-          getWayToInnerField((CCompositeType) ownerType, fieldName, loc, new ArrayList<>());
+          PositionInComposite.getWayToInnerField(compositeType, fieldName, new ArrayList<>());
       if (!wayToInnerField.isEmpty()) {
         CExpression current = owner;
-        boolean isPointerDereference = e.isPointerDereference();
         for (Pair<String, CType> field : wayToInnerField) {
           current =
               new CFieldReference(
@@ -1124,7 +1293,7 @@ class ASTConverter {
         if (fields.isEmpty()) {
 
           // in case there is only one field access we have to check here on a pointer dereference
-          if (isFirstVisit && e.isPointerDereference()) {
+          if (isFirstVisit && isPointerDereference) {
             CPointerExpression exp = new CPointerExpression(loc, owner.getExpressionType(), owner);
             CExpression tmpOwner =
                 new CFieldReference(loc, actField.getFirst(), actField.getSecond(), exp, false);
@@ -1138,7 +1307,7 @@ class ASTConverter {
           // here could be a pointer dereference, in this case we create a temporary variable
           // otherwise there is nothing special to be done
           if (isFirstVisit) {
-            if (e.isPointerDereference()) {
+            if (isPointerDereference) {
               CPointerExpression exp =
                   new CPointerExpression(loc, owner.getExpressionType(), owner);
               CExpression tmpOwner =
@@ -1150,7 +1319,7 @@ class ASTConverter {
             }
             isFirstVisit = false;
 
-            // only first field access may be an pointer dereference so we do not have to check
+            // only first field access may be a pointer dereference so we do not have to check
             // anything
             // in this clause, just put a field reference to the next field on the actual owner
           } else {
@@ -1170,45 +1339,6 @@ class ASTConverter {
     }
 
     return fullFieldReference;
-  }
-
-  /**
-   * This method creates a list of all necessary field access for finding the searched field.
-   * Besides the case that the searched field is directly in the struct, there is the case that the
-   * field is in an anonymous struct or union inside the "owner" struct. This anonymous structs /
-   * unions are then the "way" to the searched field.
-   *
-   * @param allReferences an empty list
-   * @return the fields (including the searched one) in the right order
-   */
-  private static List<Pair<String, CType>> getWayToInnerField(
-      CCompositeType owner,
-      String fieldName,
-      FileLocation loc,
-      List<Pair<String, CType>> allReferences) {
-    for (CCompositeTypeMemberDeclaration member : owner.getMembers()) {
-      if (member.getName().equals(fieldName)) {
-        allReferences.add(Pair.of(member.getName(), member.getType()));
-        return ImmutableList.copyOf(allReferences);
-      }
-    }
-
-    // no field found in current struct, so proceed to the structs/unions which are
-    // fields inside the current struct
-    for (CCompositeTypeMemberDeclaration member : owner.getMembers()) {
-      CType memberType = member.getType().getCanonicalType();
-      if (memberType instanceof CCompositeType
-          && member.getName().contains("__anon_type_member_")) {
-        List<Pair<String, CType>> tmp = new ArrayList<>(allReferences);
-        tmp.add(Pair.of(member.getName(), member.getType()));
-        tmp = getWayToInnerField((CCompositeType) memberType, fieldName, loc, tmp);
-        if (!tmp.isEmpty()) {
-          return ImmutableList.copyOf(tmp);
-        }
-      }
-    }
-
-    return ImmutableList.of();
   }
 
   private CRightHandSide convert(IASTFunctionCallExpression e) {
@@ -1231,7 +1361,8 @@ class ASTConverter {
         sideAssignmentStack.leaveBlock();
         if (params.size() == 2) {
           // Expression from convertExpressionWithoutSideEffects is null if type was void
-          CType type1 = params.get(0) == null ? CVoidType.VOID : params.get(0).getExpressionType();
+          CType type1 =
+              params.getFirst() == null ? CVoidType.VOID : params.getFirst().getExpressionType();
           CType type2 = params.get(1) == null ? CVoidType.VOID : params.get(1).getExpressionType();
           if (areCompatibleTypes(type1, type2)) {
             return CIntegerLiteralExpression.ONE;
@@ -1240,6 +1371,19 @@ class ASTConverter {
           }
         }
       }
+    }
+
+    if (functionNameExpression instanceof CIdExpression idExpression
+        && FUNC_CHOOSE_EXPR.equals(idExpression.getName())
+        && e.getArguments().length == 3
+        && scope.lookupFunction(FUNC_CHOOSE_EXPR) == null) {
+      // GCC evaluates only the argument that the constant condition chooses
+      boolean condition =
+          evaluateIntegerConstantExpression(toExpression(e.getArguments()[0])).signum() != 0;
+      IASTExpression chosen = toExpression(e.getArguments()[condition ? 1 : 2]);
+      return chosen instanceof IASTFunctionCallExpression call
+          ? convert(call)
+          : convertExpressionWithoutSideEffects(chosen);
     }
 
     List<CExpression> params = new ArrayList<>();
@@ -1255,7 +1399,7 @@ class ASTConverter {
       if (((CIdExpression) functionNameExpression).getName().equals(FUNC_CONSTANT)
           && params.size() == 1
           && scope.lookupFunction(FUNC_CONSTANT) == null) {
-        if (params.get(0) instanceof CLiteralExpression) {
+        if (params.getFirst() instanceof CLiteralExpression) {
           return CIntegerLiteralExpression.ONE;
         } else {
           return CIntegerLiteralExpression.ZERO;
@@ -1263,8 +1407,8 @@ class ASTConverter {
       }
       if (((CIdExpression) functionNameExpression).getName().equals(FUNC_OFFSETOF)
           && params.size() == 1
-          && params.get(0) instanceof CFieldReference) {
-        CFieldReference exp = (CFieldReference) params.get(0);
+          && params.getFirst() instanceof CFieldReference exp) {
+
         BigInteger offset = handleBuiltinOffsetOfFunction(exp, e);
         BigInteger byteInBit = new BigInteger("8");
         if (offset.remainder(byteInBit).equals(BigInteger.ZERO)) {
@@ -1275,20 +1419,20 @@ class ASTConverter {
       }
 
       CSimpleDeclaration d = ((CIdExpression) functionNameExpression).getDeclaration();
-      if (d instanceof CFunctionDeclaration) {
+      if (d instanceof CFunctionDeclaration cFunctionDeclaration) {
         // it may also be a variable declaration, when a function pointer is called
-        declaration = (CFunctionDeclaration) d;
+        declaration = cFunctionDeclaration;
       }
 
-      if ((declaration == null)
-          && FUNC_EXPECT.equals(((CIdExpression) functionNameExpression).getName())
+      if (FUNC_EXPECT.equals(((CIdExpression) functionNameExpression).getName())
           && params.size() == 2) {
 
-        // This is the GCC built-in function __builtin_expect(exp, c)
-        // that behaves like (exp == c).
+        // This is the GCC built-in function __builtin_expect(exp, c) that behaves like (exp).
         // http://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html#index-g_t_005f_005fbuiltin_005fexpect-3345
-
-        return buildBinaryExpression(params.get(0), params.get(1), BinaryOperator.EQUALS);
+        // We also replace it if the program declares it (preprocessed programs may contain a
+        // prototype like "long __builtin_expect(long, long);"), because the program can not define
+        // its own function with this reserved name (C11 7.1.3).
+        return params.getFirst();
       }
     }
 
@@ -1335,8 +1479,8 @@ class ASTConverter {
             returnType);
       } else {
         final CType functionType = functionNameExpression.getExpressionType().getCanonicalType();
-        if (functionType instanceof CFunctionType) {
-          returnType = ((CFunctionType) functionType).getReturnType();
+        if (functionType instanceof CFunctionType cFunctionType) {
+          returnType = cFunctionType.getReturnType();
           logger.log(
               Level.FINE,
               loc + ":",
@@ -1383,26 +1527,25 @@ class ASTConverter {
           "unexpected type " + exp.getFieldOwner() + " in __builtin_offsetof argument: ", e);
     }
     final CType ownerType = exp.getFieldOwner().getExpressionType().getCanonicalType();
-    if (!(ownerType instanceof CCompositeType)) {
+    if (!(ownerType instanceof CCompositeType structType)) {
       throw parseContext.parseError(
           "unexpected type " + ownerType + " in __builtin_offsetof argument", e);
     }
-    CCompositeType structType = (CCompositeType) ownerType;
 
     BigInteger sumOffset = BigInteger.ZERO;
     Collections.reverse(fields);
 
     for (CFieldReference field : fields) {
-      BigInteger offset = machinemodel.getFieldOffsetInBits(structType, field.getFieldName());
+      BigInteger offset = machineModel.getFieldOffsetInBits(structType, field.getFieldName());
       sumOffset = sumOffset.add(offset);
-      CFieldReference lastField = fields.get(fields.size() - 1);
+      CFieldReference lastField = fields.getLast();
       if (!field.equals(lastField)) {
         final CType fieldType = field.getExpressionType().getCanonicalType();
-        if (!(fieldType instanceof CCompositeType)) {
+        if (!(fieldType instanceof CCompositeType cCompositeType)) {
           throw parseContext.parseError(
               "unexpected type " + fieldType + " in __builtin_offsetof argument", e);
         }
-        structType = (CCompositeType) fieldType;
+        structType = cCompositeType;
       }
     }
 
@@ -1411,8 +1554,8 @@ class ASTConverter {
 
   private boolean areCompatibleTypes(CType a, CType b) {
     // http://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html#index-g_t_005f_005fbuiltin_005ftypes_005fcompatible_005fp-3613
-    a = CTypes.copyDequalified(a.getCanonicalType());
-    b = CTypes.copyDequalified(b.getCanonicalType());
+    a = a.getCanonicalType().asUnqualified();
+    b = b.getCanonicalType().asUnqualified();
     if (a.equals(b)) {
       return true;
     }
@@ -1492,8 +1635,7 @@ class ASTConverter {
       if (enumType != null) {
         type =
             new CElaboratedType(
-                type.isConst(),
-                type.isVolatile(),
+                type.getQualifiers(),
                 ComplexTypeKind.ENUM,
                 enumType.getName(),
                 enumType.getOrigName(),
@@ -1522,69 +1664,61 @@ class ASTConverter {
     final CType operandType = operand.getExpressionType();
 
     switch (e.getOperator()) {
-      case IASTUnaryExpression.op_bracketedPrimary:
-        throw new AssertionError("handled above");
-      case IASTUnaryExpression.op_plus:
+      case IASTUnaryExpression.op_bracketedPrimary -> throw new AssertionError("handled above");
+      case IASTUnaryExpression.op_plus -> {
         return operand;
-
-      case IASTUnaryExpression.op_star:
-        {
-
-          // In case of pointers inside field references that refer to inner fields
-          // the CDT type is not as we want it, thus we resolve the type on our own.
-          CType type;
-          if (operandType instanceof CPointerType) {
-            type = ((CPointerType) operandType).getType();
-          } else if (operandType instanceof CArrayType) {
-            type = ((CArrayType) operandType).getType();
-          } else {
-            if (!(operandType instanceof CProblemType)) {
-              logger.logf(
-                  Level.WARNING,
-                  "%s: Dereferencing of non-pointer type %s in expression %s",
-                  fileLoc,
-                  operandType,
-                  e.getRawSignature());
-            }
-            type = typeConverter.convert(e.getExpressionType());
+      }
+      case IASTUnaryExpression.op_star -> {
+        // In case of pointers inside field references that refer to inner fields
+        // the CDT type is not as we want it, thus we resolve the type on our own.
+        CType type;
+        if (operandType instanceof CPointerType cPointerType) {
+          type = cPointerType.getType();
+        } else if (operandType instanceof CArrayType cArrayType) {
+          type = cArrayType.getType();
+        } else {
+          if (!(operandType instanceof CProblemType)) {
+            logger.logf(
+                Level.WARNING,
+                "%s: Dereferencing of non-pointer type %s in expression %s",
+                fileLoc,
+                operandType,
+                e.getRawSignature());
           }
-          return simplifyUnaryPointerExpression(operand, fileLoc, type);
+          type = typeConverter.convert(e.getExpressionType());
         }
-      case IASTUnaryExpression.op_amper:
-        {
-
-          // FOLLOWING IF CLAUSE WILL ONLY BE EVALUATED WHEN THE OPTION
-          // cfa.simplifyPointerExpressions IS SET TO TRUE
-          // in case of *& both can be left out
-          if (options.simplifyPointerExpressions() && operand instanceof CPointerExpression) {
-            return ((CPointerExpression) operand).getOperand();
-          }
-
-          CType type = typeConverter.convert(e.getExpressionType());
-          if (containsProblemType(type)) {
-            type = new CPointerType(true, false, operandType);
-          }
-
-          // if none of the special cases before fits the default unaryExpression is created
-          return new CUnaryExpression(fileLoc, type, operand, UnaryOperator.AMPER);
+        return simplifyUnaryPointerExpression(operand, fileLoc, type);
+      }
+      case IASTUnaryExpression.op_amper -> {
+        // FOLLOWING IF CLAUSE WILL ONLY BE EVALUATED WHEN THE OPTION
+        // cfa.simplifyPointerExpressions IS SET TO TRUE
+        // in case of *& both can be left out
+        if (options.simplifyPointerExpressions()
+            && operand instanceof CPointerExpression cPointerExpression) {
+          return cPointerExpression.getOperand();
         }
-      case IASTUnaryExpression.op_labelReference:
+
+        CType type = typeConverter.convert(e.getExpressionType());
+        if (containsProblemType(type)) {
+          type = new CPointerType(CTypeQualifiers.CONST, operandType);
+        }
+
+        // if none of the special cases before fits the default unaryExpression is created
+        return new CUnaryExpression(fileLoc, type, operand, UnaryOperator.AMPER);
+      }
+      case IASTUnaryExpression.op_labelReference -> {
         // L: void * addressOfLabel = && L;
-
-        if (!(operand instanceof CIdExpression)) {
+        if (!(operand instanceof CIdExpression cIdExpression)) {
           throw parseContext.parseError("Invalid operand for address-of-label operator", e);
         }
-        String labelName = ((CIdExpression) operand).getName();
+        String labelName = cIdExpression.getName();
 
         // type given by CDT is problem type
         return new CAddressOfLabelExpression(fileLoc, CPointerType.POINTER_TO_VOID, labelName);
-
-      case IASTUnaryExpression.op_prefixIncr:
-      case IASTUnaryExpression.op_prefixDecr:
+      }
+      case IASTUnaryExpression.op_prefixIncr, IASTUnaryExpression.op_prefixDecr -> {
         // instead of ++x, create "x = x+1"
-
-        BinaryOperator preOp;
-        preOp =
+        BinaryOperator preOp =
             switch (e.getOperator()) {
               case IASTUnaryExpression.op_prefixIncr -> BinaryOperator.PLUS;
               case IASTUnaryExpression.op_prefixDecr -> BinaryOperator.MINUS;
@@ -1594,15 +1728,36 @@ class ASTConverter {
         CBinaryExpression preExp =
             buildBinaryExpression(operand, CIntegerLiteralExpression.ONE, preOp);
         CLeftHandSide lhsPre = (CLeftHandSide) operand;
+        CExpressionAssignmentStatement result =
+            new CExpressionAssignmentStatement(fileLoc, lhsPre, preExp);
 
-        return new CExpressionAssignmentStatement(fileLoc, lhsPre, preExp);
+        // C11 _Atomic operations must appear inside an atomic section so that concurrent
+        // analyses treat the read-modify-write as a single indivisible step.
+        if (operandType.isAtomic() && !isLocalVariable(operand)) {
+          // if x is an atomic type, ++x is transformed to
+          // atomic_begin(); x = x + 1; tmp = x; atomic_end(); return tmp;
+          //
+          // e.g., y = ++x; is transformed to
+          // atomic_begin(); x = x + 1; tmp = x; atomic_end(); y = tmp;
+          //
+          // That is, the new value of x is saved to a temporary variable still in the atomic block
+          // so that the value of the expression is correct even for concurrent analyses.
+          // Without the temporary variable, another thread modifying x could interleave with the
+          // incrementing thread after the atomic block end, but before the value of x is read.
+          sideAssignmentStack.addPreSideAssignment(
+              createNoArgsFunctionCall(operand.getFileLocation(), ATOMIC_BEGIN_DECLARATION));
+          sideAssignmentStack.addPreSideAssignment(result);
+          CExpression tmp = createTemporaryVariableWithInitializer(fileLoc, lhsPre);
+          sideAssignmentStack.addPreSideAssignment(
+              createNoArgsFunctionCall(operand.getFileLocation(), ATOMIC_END_DECLARATION));
+          return tmp;
+        }
 
-      case IASTUnaryExpression.op_postFixIncr:
-      case IASTUnaryExpression.op_postFixDecr:
+        return result;
+      }
+      case IASTUnaryExpression.op_postFixIncr, IASTUnaryExpression.op_postFixDecr -> {
         // instead of x++ create "x = x + 1"
-
-        BinaryOperator postOp;
-        postOp =
+        BinaryOperator postOp =
             switch (e.getOperator()) {
               case IASTUnaryExpression.op_postFixIncr -> BinaryOperator.PLUS;
               case IASTUnaryExpression.op_postFixDecr -> BinaryOperator.MINUS;
@@ -1620,41 +1775,68 @@ class ASTConverter {
           return result;
         }
 
+        // C11 _Atomic operations must appear inside an atomic section so that concurrent
+        // analyses treat the read-modify-write as a single indivisible step.
+        // see https://en.cppreference.com/w/c/language/atomic.html
+
+        // if x is an atomic type, x++ is transformed to
+        // atomic_begin(); tmp = x; x = x + 1; atomic_end(); return tmp;
+        //
+        // e.g., y = x++; is transformed to
+        // atomic_begin(); tmp = x; x = x + 1; atomic_end(); y = tmp;
+        //
+        // That is, the old value of x is saved to a temporary variable within the atomic block
+        // so that the value of the expression is correct even for concurrent analyses.
+        // Without the temporary variable, another thread modifying x could interleave with the
+        // incrementing thread after saving the old value of x, but before the atomic block start.
+        boolean isAtomic = operandType.isAtomic() && !isLocalVariable(operand);
+
+        if (isAtomic) {
+          sideAssignmentStack.addPreSideAssignment(
+              createNoArgsFunctionCall(operand.getFileLocation(), ATOMIC_BEGIN_DECLARATION));
+        }
+
         CExpression tmp = createTemporaryVariableWithInitializer(fileLoc, lhsPost);
         sideAssignmentStack.addPreSideAssignment(result);
 
-        return tmp;
+        if (isAtomic) {
+          sideAssignmentStack.addPreSideAssignment(
+              createNoArgsFunctionCall(operand.getFileLocation(), ATOMIC_END_DECLARATION));
+        }
 
-      case IASTUnaryExpression.op_not:
+        return tmp;
+      }
+      case IASTUnaryExpression.op_not -> {
         try {
           return binExprBuilder.negateExpressionAndSimplify(operand);
         } catch (UnrecognizedCodeException ex) {
           throw new CFAGenerationRuntimeException(ex);
         }
-
-      default:
+      }
+      default -> {
         CType type;
         if (e.getOperator() == IASTUnaryExpression.op_alignOf
             || e.getOperator() == IASTUnaryExpression.op_sizeof) {
           // C11 §6.5.3.4 (5) type is always size_t (CDT has wrong type for _Alignof)
           type = CNumericTypes.SIZE_T;
         } else if (e.getOperator() == IASTUnaryExpression.op_minus
-            && operand.getExpressionType() instanceof CSimpleType) {
+            && operand.getExpressionType() instanceof CSimpleType innerType) {
           // CDT parser might get the type wrong in this case, e.g.:
           // literals that should be of type long would still be int instead of long,
           // because CDT only makes the operand long if there is a 'L' at the end
           // => we cannot use e.getExpressionType() here!
-          CSimpleType innerType = (CSimpleType) operand.getExpressionType();
+
           // now do not forget: operand should get promoted to int if its type is smaller than int:
           type =
               CTypes.isIntegerType(innerType)
-                  ? machinemodel.applyIntegerPromotion(innerType)
+                  ? machineModel.applyIntegerPromotion(innerType)
                   : innerType;
         } else {
           type = typeConverter.convert(e.getExpressionType());
         }
         return new CUnaryExpression(
             fileLoc, type, operand, operatorConverter.convertUnaryOperator(e));
+      }
     }
   }
 
@@ -1676,10 +1858,10 @@ class ASTConverter {
         CIdExpression tmpVar = createTemporaryVariableWithInitializer(fileLoc, operand);
         return new CPointerExpression(fileLoc, type, tmpVar);
 
-      } else if (operand instanceof CUnaryExpression
-          && ((CUnaryExpression) operand).getOperator() == UnaryOperator.AMPER) {
+      } else if (operand instanceof CUnaryExpression cUnaryExpression
+          && cUnaryExpression.getOperator() == UnaryOperator.AMPER) {
         // in case of *& both can be left out
-        return ((CUnaryExpression) operand).getOperand();
+        return cUnaryExpression.getOperand();
 
       } else if (operand instanceof CPointerExpression) {
         // in case of ** a temporary variable is needed
@@ -1738,45 +1920,33 @@ class ASTConverter {
 
   public CAstNode convert(final IASTStatement s) {
 
-    if (s instanceof IASTExpressionStatement) {
-      return convert((IASTExpressionStatement) s);
-
-    } else if (s instanceof IASTReturnStatement) {
-      return convert((IASTReturnStatement) s);
-
-    } else if (s instanceof IASTProblemStatement) {
-      throw parseContext.parseError((IASTProblemStatement) s);
-
-    } else {
-      throw parseContext.parseError("unknown statement: " + s.getClass(), s);
-    }
+    return switch (s) {
+      case IASTExpressionStatement iASTExpressionStatement -> convert(iASTExpressionStatement);
+      case IASTReturnStatement iASTReturnStatement -> convert(iASTReturnStatement);
+      case IASTProblemStatement iASTProblemStatement ->
+          throw parseContext.parseError(iASTProblemStatement);
+      default -> throw parseContext.parseError("unknown statement: " + s.getClass(), s);
+    };
   }
 
   public CStatement convert(final IASTExpressionStatement s) {
     return convertExpressionToStatement(s.getExpression());
   }
 
-  public CStatement convertExpressionToStatement(final IASTExpression e) {
-    CAstNode node = convertExpressionWithSideEffects(e);
+  public @Nullable CStatement convertExpressionToStatement(final IASTExpression e) {
+    @Nullable CAstNode node = convertExpressionWithSideEffects(e);
 
-    if (node instanceof CExpressionAssignmentStatement) {
-      return (CExpressionAssignmentStatement) node;
-
-    } else if (node instanceof CFunctionCallAssignmentStatement) {
-      return (CFunctionCallAssignmentStatement) node;
-
-    } else if (node instanceof CFunctionCallExpression) {
-      return new CFunctionCallStatement(getLocation(e), (CFunctionCallExpression) node);
-
-    } else if (node instanceof CExpression) {
-      return new CExpressionStatement(getLocation(e), (CExpression) node);
-
-    } else if (node == null) {
-      return null;
-
-    } else {
-      throw new AssertionError();
-    }
+    return switch (node) {
+      case CExpressionAssignmentStatement cExpressionAssignmentStatement ->
+          cExpressionAssignmentStatement;
+      case CFunctionCallAssignmentStatement cFunctionCallAssignmentStatement ->
+          cFunctionCallAssignmentStatement;
+      case CFunctionCallExpression cFunctionCallExpression ->
+          new CFunctionCallStatement(getLocation(e), cFunctionCallExpression);
+      case CExpression cExpression -> new CExpressionStatement(getLocation(e), cExpression);
+      case null -> null;
+      default -> throw new AssertionError();
+    };
   }
 
   public CReturnStatement convert(final IASTReturnStatement s) {
@@ -1796,9 +1966,9 @@ class ASTConverter {
         logger.log(
             Level.WARNING, loc + ":", "Return statement without expression in non-void function.");
         CInitializer defaultValue =
-            CDefaults.forType(returnVariableDeclaration.orElseThrow().getType(), loc);
-        if (defaultValue instanceof CInitializerExpression) {
-          rhs = ((CInitializerExpression) defaultValue).getExpression();
+            CDefaults.forType(machineModel, returnVariableDeclaration.orElseThrow().getType(), loc);
+        if (defaultValue instanceof CInitializerExpression cInitializerExpression) {
+          rhs = cInitializerExpression.getExpression();
         }
       }
       if (rhs != null) {
@@ -1826,6 +1996,7 @@ class ASTConverter {
 
   public CFunctionDeclaration convert(final IASTFunctionDefinition f) {
     Pair<CStorageClass, ? extends CType> specifier = convert(f.getDeclSpecifier());
+    typeConverter.checkNoCPAcheckerAttributeForThreadLocal(f.getDeclSpecifier(), f);
 
     CStorageClass cStorageClass = specifier.getFirst();
     if (!(cStorageClass == CStorageClass.AUTO
@@ -1843,7 +2014,7 @@ class ASTConverter {
     Declarator declarator =
         convert(f.getDeclarator(), specifier.getSecond(), cStorageClass == CStorageClass.STATIC);
 
-    if (!(declarator.type() instanceof CFunctionTypeWithNames)) {
+    if (!(declarator.type() instanceof CFunctionTypeWithNames declSpec)) {
       throw parseContext.parseError("Unsupported nested declarator for function definition", f);
     }
     if (declarator.initializer() != null) {
@@ -1852,8 +2023,6 @@ class ASTConverter {
     if (declarator.name() == null) {
       throw parseContext.parseError("Missing name for function definition", f);
     }
-
-    CFunctionTypeWithNames declSpec = (CFunctionTypeWithNames) declarator.type();
 
     return new CFunctionDeclaration(
         getLocation(f),
@@ -1871,9 +2040,17 @@ class ASTConverter {
     Pair<CStorageClass, ? extends CType> specifier = convert(d.getDeclSpecifier());
     CStorageClass cStorageClass = specifier.getFirst();
     CType type = specifier.getSecond();
+    // __thread / _Thread_local arrives as a preprocessor-inserted attribute on the decl specifier,
+    // because CDT has no thread-local storage class of its own (see EclipseCdtWrapper)
+    boolean hasThreadLocalStorage =
+        typeConverter.hasCPAcheckerAttributeForThreadLocal(d.getDeclSpecifier());
 
     IASTDeclarator[] declarators = d.getDeclarators();
     List<CDeclaration> result = new ArrayList<>();
+
+    if (hasThreadLocalStorage && (declarators == null || declarators.length == 0)) {
+      throw parseContext.parseError("_Thread_local in declaration without declarator", d);
+    }
 
     if (type instanceof CCompositeType || type instanceof CEnumType) {
       // struct, union, or enum declaration
@@ -1894,8 +2071,7 @@ class ASTConverter {
       // now replace type with an elaborated type referencing the new type
       type =
           new CElaboratedType(
-              type.isConst(),
-              type.isVolatile(),
+              type.getQualifiers(),
               complexType.getKind(),
               complexType.getName(),
               complexType.getOrigName(),
@@ -1935,7 +2111,8 @@ class ASTConverter {
                   fileLoc.getEndingLineInOrigin(),
                   fileLoc.isOffsetRelatedToOrigin());
         }
-        result.add(createDeclaration(declaratorLocation, cStorageClass, type, c));
+        result.add(
+            createDeclaration(declaratorLocation, cStorageClass, type, c, hasThreadLocalStorage));
       }
     }
 
@@ -1943,7 +2120,11 @@ class ASTConverter {
   }
 
   private CDeclaration createDeclaration(
-      FileLocation fileLoc, CStorageClass cStorageClass, CType type, IASTDeclarator d) {
+      FileLocation fileLoc,
+      CStorageClass cStorageClass,
+      CType type,
+      IASTDeclarator d,
+      boolean hasThreadLocalStorage) {
     boolean isGlobal = scope.isGlobalScope();
 
     if (d != null) {
@@ -1962,6 +2143,9 @@ class ASTConverter {
         if (initializer != null) {
           throw parseContext.parseError("Typedef with initializer", d);
         }
+        if (hasThreadLocalStorage) {
+          throw parseContext.parseError("Typedef with _Thread_local", d);
+        }
 
         name = scope.getFileSpecificTypeName(name);
         return new CTypeDefDeclaration(
@@ -1974,9 +2158,12 @@ class ASTConverter {
       while (innerType instanceof CTypedefType) {
         innerType = ((CTypedefType) innerType).getRealType();
       }
-      if (innerType instanceof CFunctionType) {
+      if (innerType instanceof CFunctionType functionType) {
         if (initializer != null) {
           throw parseContext.parseError("Function definition with initializer", d);
+        }
+        if (hasThreadLocalStorage) {
+          throw parseContext.parseError("Function declaration with _Thread_local", d);
         }
 
         // Note that this silently ignores const and volatile qualifiers
@@ -1985,9 +2172,8 @@ class ASTConverter {
 
         List<CParameterDeclaration> params;
 
-        CFunctionType functionType = (CFunctionType) innerType;
-        if (functionType instanceof CFunctionTypeWithNames) {
-          params = ((CFunctionTypeWithNames) functionType).getParameterDeclarations();
+        if (functionType instanceof CFunctionTypeWithNames cFunctionTypeWithNames) {
+          params = cFunctionTypeWithNames.getParameterDeclarations();
         } else {
           params = new ArrayList<>(functionType.getParameters().size());
           int i = 0;
@@ -1997,8 +2183,8 @@ class ASTConverter {
         }
 
         final ImmutableSet<CFunctionDeclaration.FunctionAttribute> attributes;
-        if (d instanceof IASTFunctionDeclarator) {
-          attributes = getAttributes((IASTFunctionDeclarator) d);
+        if (d instanceof IASTFunctionDeclarator iASTFunctionDeclarator) {
+          attributes = getAttributes(iASTFunctionDeclarator);
         } else {
           attributes = ImmutableSet.of();
         }
@@ -2013,6 +2199,11 @@ class ASTConverter {
       }
       if (cStorageClass != CStorageClass.EXTERN && innerType instanceof CVoidType) {
         throw parseContext.parseError("Variable cannot have type void", d);
+      }
+
+      if (hasThreadLocalStorage && !isGlobal && cStorageClass == CStorageClass.AUTO) {
+        // C11 §6.7.1 (3)
+        throw parseContext.parseError("_Thread_local at block scope requires static or extern", d);
       }
 
       String origName = name;
@@ -2045,7 +2236,15 @@ class ASTConverter {
       final String scopedName = isGlobal ? name : scope.createScopedNameOf(name);
       CVariableDeclaration declaration =
           new CVariableDeclaration(
-              fileLoc, isGlobal, cStorageClass, type, name, origName, scopedName, null);
+              fileLoc,
+              isGlobal,
+              cStorageClass,
+              type,
+              name,
+              origName,
+              scopedName,
+              null,
+              hasThreadLocalStorage);
       scope.registerDeclaration(declaration);
 
       // Now that we registered the declaration, we can parse the initializer.
@@ -2063,22 +2262,45 @@ class ASTConverter {
     }
   }
 
-  private List<CCompositeTypeMemberDeclaration> convertDeclarationInCompositeType(
-      final IASTDeclaration d, int nofMember) {
+  /**
+   * @param pTypePacked whether the composite type is packed, which applies to all its members
+   * @param pTypeAlignment the alignment of the composite type for its first member, or 0
+   */
+  private ImmutableList<CCompositeTypeMemberDeclaration> convertDeclarationInCompositeType(
+      final IASTDeclaration d, int nofMember, boolean pTypePacked, int pTypeAlignment) {
     if (d.getParent() instanceof IASTCompositeTypeSpecifier) {
       // FIXME: remove conditional after debugging
     }
-    if (d instanceof IASTProblemDeclaration) {
-      throw parseContext.parseError((IASTProblemDeclaration) d);
+    if (d instanceof IASTProblemDeclaration iASTProblemDeclaration) {
+      throw parseContext.parseError(iASTProblemDeclaration);
     }
 
-    if (!(d instanceof IASTSimpleDeclaration)) {
+    if (!(d instanceof IASTSimpleDeclaration sd)) {
       throw parseContext.parseError("unknown declaration type " + d.getClass().getSimpleName(), d);
     }
-    IASTSimpleDeclaration sd = (IASTSimpleDeclaration) d;
 
-    Pair<CStorageClass, ? extends CType> specifier = convert(sd.getDeclSpecifier());
-    // TODO: add knowledge about sd.DeclSpecifier.alignmentSpecifiers
+    IASTDeclSpecifier declSpecifier = sd.getDeclSpecifier();
+    Pair<CStorageClass, ? extends CType> specifier = convert(declSpecifier);
+    typeConverter.checkNoCPAcheckerAttributeForThreadLocal(declSpecifier, d);
+    // Alignment specifiers always apply to the member (C11 § 6.7.5 (6)).
+    boolean packed;
+    int alignment;
+    if (declSpecifier instanceof IASTCompositeTypeSpecifier
+        || declSpecifier instanceof IASTEnumerationSpecifier) {
+      // The member declaration defines a struct, union, or enum type in place. GCC applies
+      // attributes after its keyword or closing brace to this type and not to the member
+      // (https://gcc.gnu.org/onlinedocs/gcc/Attribute-Syntax.html#Type-Attributes-1), so they are
+      // handled with the type. CDT also stores attributes before the keyword here, which GCC
+      // applies to the member (unsupported).
+      packed = false;
+      alignment = getAlignmentSpecifier(declSpecifier);
+    } else {
+      // The member has a basic type or refers to an existing type (e.g., "struct T" or a typedef
+      // name), so the attributes apply to the member.
+      packed = hasPackedAttribute(declSpecifier);
+      alignment =
+          Math.max(getAlignmentSpecifier(declSpecifier), getAlignedAttribute(declSpecifier));
+    }
     if (specifier.getFirst() != CStorageClass.AUTO) {
       throw parseContext.parseError("Unsupported storage class inside composite type", d);
     }
@@ -2089,40 +2311,34 @@ class ASTConverter {
       addSideEffectDeclarationForType(compositeType, getLocation(d));
       type =
           new CElaboratedType(
-              compositeType.isConst(),
-              compositeType.isVolatile(),
+              compositeType.getQualifiers(),
               compositeType.getKind(),
               compositeType.getName(),
               compositeType.getOrigName(),
               compositeType);
     }
 
-    List<CCompositeTypeMemberDeclaration> result;
+    packed |= pTypePacked;
     IASTDeclarator[] declarators = sd.getDeclarators();
     if (declarators == null || declarators.length == 0) {
       // declaration without declarator, anonymous struct field?
-      CCompositeTypeMemberDeclaration newD =
-          createDeclarationForCompositeType(type, null, nofMember);
-      result = Collections.singletonList(newD);
-
-    } else if (declarators.length == 1) {
-      CCompositeTypeMemberDeclaration newD =
-          createDeclarationForCompositeType(type, declarators[0], nofMember);
-      result = Collections.singletonList(newD);
-
-    } else {
-      result = new ArrayList<>(declarators.length);
-      for (IASTDeclarator c : declarators) {
-
-        result.add(createDeclarationForCompositeType(type, c, nofMember));
-      }
+      return ImmutableList.of(
+          createDeclarationForCompositeType(
+              type, null, nofMember, packed, Math.max(alignment, pTypeAlignment)));
     }
-
-    return result;
+    ImmutableList.Builder<CCompositeTypeMemberDeclaration> result =
+        ImmutableList.builderWithExpectedSize(declarators.length);
+    for (int i = 0; i < declarators.length; i++) {
+      int memberAlignment = i == 0 ? Math.max(alignment, pTypeAlignment) : alignment;
+      result.add(
+          createDeclarationForCompositeType(
+              type, declarators[i], nofMember, packed, memberAlignment));
+    }
+    return result.build();
   }
 
   private CCompositeTypeMemberDeclaration createDeclarationForCompositeType(
-      CType type, IASTDeclarator d, int nofMember) {
+      CType type, IASTDeclarator d, int nofMember, boolean packed, int alignment) {
     String name = null;
 
     if (d != null) {
@@ -2134,13 +2350,15 @@ class ASTConverter {
 
       type = declarator.type();
       name = declarator.name();
+      packed |= hasPackedAttribute(d);
+      alignment = Math.max(alignment, getAlignedAttribute(d));
     }
 
     if (isNullOrEmpty(name)) {
       name = "__anon_type_member_" + nofMember;
     }
 
-    return new CCompositeTypeMemberDeclaration(type, name);
+    return new CCompositeTypeMemberDeclaration(type, name, packed, alignment);
   }
 
   private Declarator convert(IASTDeclarator d, CType specifier, boolean isFunctionParameter) {
@@ -2172,9 +2390,9 @@ class ASTConverter {
       // For example, array modifiers and pointer operators are declared in the
       // "wrong" way:
       // "int (*drives[4])[6]" is "array 4 of pointer to array 6 of int"
-      // (The inner most modifiers are the highest-level ones.)
+      // (The innermost modifiers are the highest-level ones.)
       // So we don't do this recursively, but instead collect all modifiers
-      // and apply them after we have reached the inner-most declarator.
+      // and apply them after we have reached the innermost declarator.
 
       // Collection of all modifiers (outermost modifier is first).
       List<IASTNode> modifiers = new ArrayList<>(1);
@@ -2198,8 +2416,8 @@ class ASTConverter {
           IASTExpression bitField = ((IASTFieldDeclarator) currentDecl).getBitFieldSize();
           if (bitField instanceof IASTLiteralExpression) {
             CExpression cExpression = convertExpressionWithoutSideEffects(bitField);
-            if (cExpression instanceof CIntegerLiteralExpression) {
-              bitFieldSize = ((CIntegerLiteralExpression) cExpression).getValue().intValue();
+            if (cExpression instanceof CIntegerLiteralExpression cIntegerLiteralExpression) {
+              bitFieldSize = cIntegerLiteralExpression.getValue().intValue();
             } else {
               throw parseContext.parseError("Unsupported bitfield specifier", d);
             }
@@ -2244,9 +2462,9 @@ class ASTConverter {
       // with multidimensional arrays
       List<IASTArrayModifier> tmpArrMod = new ArrayList<>();
       for (IASTNode modifier : modifiers) {
-        if (modifier instanceof IASTArrayModifier) {
-          tmpArrMod.add((IASTArrayModifier) modifier);
-        } else if (modifier instanceof IASTPointerOperator) {
+        if (modifier instanceof IASTArrayModifier iASTArrayModifier) {
+          tmpArrMod.add(iASTArrayModifier);
+        } else if (modifier instanceof IASTPointerOperator iASTPointerOperator) {
           // add accumulated array modifiers before adding next pointer operator
           for (int i = tmpArrMod.size() - 1; i >= 0; i--) {
             type = convert(tmpArrMod.get(i), type, isFunctionParameter);
@@ -2254,7 +2472,7 @@ class ASTConverter {
           // clear added modifiers
           tmpArrMod.clear();
 
-          type = typeConverter.convert((IASTPointerOperator) modifier, type);
+          type = typeConverter.convert(iASTPointerOperator, type, modifiers, d);
 
         } else {
           throw new AssertionError();
@@ -2285,7 +2503,12 @@ class ASTConverter {
    * <p>Example: {@code int a[] = { 1, 2 };} will be converted to {@code int a[2] = { 1, 2 };}
    */
   private CType addArrayLengthFromInitializer(
-      final CArrayType arrayType, final IASTInitializerClause initializer) {
+      final CArrayType arrayType, IASTInitializerClause initializer) {
+    if (initializer instanceof IASTInitializerList list
+        && isBracedStringInitializer(list, arrayType)) {
+      initializer = unpackBracedInitializer(list);
+    }
+
     if (arrayType.getLength() != null) {
       return arrayType;
 
@@ -2327,25 +2550,26 @@ class ASTConverter {
       CExpression lengthExp =
           new CIntegerLiteralExpression(getLocation(initializer), CNumericTypes.INT, length);
 
-      return new CArrayType(
-          arrayType.isConst(), arrayType.isVolatile(), arrayType.getType(), lengthExp);
+      return new CArrayType(arrayType.getQualifiers(), arrayType.getType(), lengthExp);
 
     } else if (initializer instanceof CASTLiteralExpression literalExpression
+        && literalExpression.getKind() == IASTLiteralExpression.lk_string_literal
         && (arrayType.getType().equals(CNumericTypes.CHAR)
             || arrayType.getType().equals(CNumericTypes.SIGNED_CHAR)
             || arrayType.getType().equals(CNumericTypes.UNSIGNED_CHAR))) {
-      // Arrays with unknown length but an string initializer
+      // Arrays with unknown length but a string initializer
       // have their length calculated from the initializer.
       // Example: char a[] = "abc";
       // will be converted as char a[4] = "abc";
 
-      int length = literalExpression.getLength() - 1;
+      FileLocation loc = getLocation(initializer);
+      int length =
+          ((CStringLiteralExpression) literalConverter.convert(literalExpression, arrayType, loc))
+              .getSize();
       CExpression lengthExp =
-          new CIntegerLiteralExpression(
-              getLocation(initializer), CNumericTypes.INT, BigInteger.valueOf(length));
+          new CIntegerLiteralExpression(loc, CNumericTypes.INT, BigInteger.valueOf(length));
 
-      return new CArrayType(
-          arrayType.isConst(), arrayType.isVolatile(), arrayType.getType(), lengthExp);
+      return new CArrayType(arrayType.getQualifiers(), arrayType.getType(), lengthExp);
 
     } else {
       return arrayType;
@@ -2370,9 +2594,69 @@ class ASTConverter {
         }
         String mode = getAttributeString(attribute.getArgumentClause().getTokenCharImage());
         type = handleModeAttribute((CSimpleType) type, mode, d);
+      } else if (name.equals(EclipseCdtWrapper.ATOMIC_ATTRIBUTE)) {
+        throw parseContext.parseError("_Atomic currently unsupported for declarators", d);
       }
     }
     return type;
+  }
+
+  /** Whether the node has the GCC attribute packed. */
+  private static boolean hasPackedAttribute(IASTAttributeOwner pNode) {
+    return Arrays.stream(pNode.getAttributes())
+        .anyMatch(attribute -> getAttributeString(attribute.getName()).equals("packed"));
+  }
+
+  /**
+   * Return the maximum alignment that the GCC attributes aligned of the node request, or 0 if there
+   * is none. Documentation: https://gcc.gnu.org/onlinedocs/gcc/Common-Attributes.html#index-aligned
+   */
+  private int getAlignedAttribute(IASTAttributeOwner pNode) {
+    int alignment = 0;
+    for (IASTAttribute attribute : pNode.getAttributes()) {
+      if (getAttributeString(attribute.getName()).equals("aligned")) {
+        alignment = Math.max(alignment, evaluateAlignedAttribute(attribute));
+      }
+    }
+    return alignment;
+  }
+
+  /** Return the maximum alignment of the alignment specifiers (C11 § 6.7.5), or 0 if none. */
+  private int getAlignmentSpecifier(IASTDeclSpecifier pDeclSpecifier) {
+    int alignment = 0;
+    if (pDeclSpecifier instanceof ICASTDeclSpecifier cDeclSpecifier) {
+      for (IASTAlignmentSpecifier specifier : cDeclSpecifier.getAlignmentSpecifiers()) {
+        int value =
+            specifier.getTypeId() != null
+                ? machineModel.getAlignof(convert(specifier.getTypeId()))
+                : checkAlignment(
+                    evaluateIntegerConstantExpression(specifier.getExpression()), specifier);
+        alignment = Math.max(alignment, value);
+      }
+    }
+    return alignment;
+  }
+
+  private int checkAlignment(BigInteger pAlignment, IASTNode pNode) {
+    if (pAlignment.signum() < 0 || pAlignment.bitCount() > 1) {
+      throw parseContext.parseError("Alignment " + pAlignment + " is not a power of two", pNode);
+    }
+    return pAlignment.intValueExact();
+  }
+
+  private int evaluateAlignedAttribute(IASTAttribute pAttribute) {
+    IASTToken argument = pAttribute.getArgumentClause();
+    if (argument == null) {
+      // __BIGGEST_ALIGNMENT__ of GCC
+      return switch (machineModel) {
+        case LINUX32, LINUX64, ARM64 -> 16;
+        case ARM -> 8;
+      };
+    }
+    return checkAlignment(
+        alignedAttributeEvaluator.evaluate(
+            AlignedAttributeEvaluator.getTokens(argument), pAttribute),
+        pAttribute);
   }
 
   /** Return normalized string for a name etc. in an attribute context. */
@@ -2432,46 +2716,46 @@ class ASTConverter {
 
     CSimpleType newType;
     switch (mode) {
-      case "word": // assume that pointers have word size, which is the case on our platforms
-        newType = machinemodel.getPointerSizedIntType();
-        break;
-      case "byte":
-      case "QI": // quarter integer
-        newType = CNumericTypes.CHAR;
-        break;
-      case "HI": // half integer
-        assert machinemodel.getSizeofShortInt() == 2; // not guaranteed by C, but on our platforms
+      case "word" ->
+          // assume that pointers have word size, which is the case on our platforms
+          newType = machineModel.getPointerSizedIntType();
+      case "byte", "QI" ->
+          // quarter integer
+          newType = CNumericTypes.CHAR;
+      case "HI" -> {
+        // half integer
+        assert machineModel.getSizeofShortInt() == 2; // not guaranteed by C, but on our platforms
         newType = CNumericTypes.SHORT_INT;
-        break;
-      case "SI": // single integer
-        assert machinemodel.getSizeofInt() == 4; // not guaranteed by C, but on our platforms
+      }
+      case "SI" -> {
+        // single integer
+        assert machineModel.getSizeofInt() == 4; // not guaranteed by C, but on our platforms
         newType = CNumericTypes.INT;
-        break;
-      case "DI": // double integer
-        if (machinemodel.getSizeofLongInt() == 8) {
+      }
+      case "DI" -> {
+        // double integer
+        if (machineModel.getSizeofLongInt() == 8) {
           newType = CNumericTypes.LONG_INT;
-        } else if (machinemodel.getSizeofLongLongInt() == 8) {
+        } else if (machineModel.getSizeofLongLongInt() == 8) {
           newType = CNumericTypes.LONG_LONG_INT;
         } else {
           // could occur, but not on our platforms
           throw new AssertionError("unexpected machine model");
         }
-        break;
-      default:
-        throw parseContext.parseError("Unsupported mode " + mode, context);
+      }
+      default -> throw parseContext.parseError("Unsupported mode " + mode, context);
     }
 
     // Copy const, volatile, and signedness from original type, rest from newType
     return new CSimpleType(
-        type.isConst(),
-        type.isVolatile(),
+        type.getQualifiers(),
         newType.getType(),
         newType.hasLongSpecifier(),
         newType.hasShortSpecifier(),
         type.hasSignedSpecifier(),
         type.hasUnsignedSpecifier(),
-        false, // checked above
-        false, // checked above
+        false,
+        false,
         newType.hasLongLongSpecifier());
   }
 
@@ -2484,7 +2768,13 @@ class ASTConverter {
       if (!isFunctionParameter && !isSafeAsArrayLength(lengthExp)) {
         lengthExp = createTemporaryVariableWithInitializer(getLocation(am), lengthExp);
       }
-      return new CArrayType(a.isConst(), a.isVolatile(), type, lengthExp);
+      return new CArrayType(
+          CTypeQualifiers.create(
+              typeConverter.hasUnexpectedCPAcheckerAttributeForAtomic(a),
+              a.isConst(),
+              a.isVolatile()),
+          type,
+          lengthExp);
 
     } else {
       throw parseContext.parseError("Unknown array modifier", am);
@@ -2504,10 +2794,9 @@ class ASTConverter {
 
   private Declarator convert(IASTFunctionDeclarator d, CType returnType, boolean isStaticFunction) {
 
-    if (!(d instanceof IASTStandardFunctionDeclarator)) {
+    if (!(d instanceof IASTStandardFunctionDeclarator sd)) {
       throw parseContext.parseError("Unknown non-standard function definition", d);
     }
-    IASTStandardFunctionDeclarator sd = (IASTStandardFunctionDeclarator) d;
 
     // handle return type
     returnType = typeConverter.convertPointerOperators(d.getPointerOperators(), returnType);
@@ -2515,8 +2804,7 @@ class ASTConverter {
       // type of functions is implicitly int it not specified
       returnType =
           new CSimpleType(
-              t.isConst(),
-              t.isVolatile(),
+              t.getQualifiers(),
               CBasicType.INT,
               t.hasLongSpecifier(),
               t.hasShortSpecifier(),
@@ -2566,32 +2854,32 @@ class ASTConverter {
   private Pair<CStorageClass, ? extends CType> convert(IASTDeclSpecifier d) {
     CStorageClass sc = typeConverter.convertCStorageClass(d);
 
-    if (d instanceof IASTCompositeTypeSpecifier) {
-      return Pair.of(sc, convert((IASTCompositeTypeSpecifier) d));
-
-    } else if (d instanceof IASTElaboratedTypeSpecifier) {
-      return Pair.of(sc, typeConverter.convert((IASTElaboratedTypeSpecifier) d));
-
-    } else if (d instanceof IASTEnumerationSpecifier) {
-      return Pair.of(sc, convert((IASTEnumerationSpecifier) d));
-
-    } else if (d instanceof IASTNamedTypeSpecifier) {
-      return Pair.of(sc, typeConverter.convert((IASTNamedTypeSpecifier) d));
-
-    } else if (d instanceof IASTSimpleDeclSpecifier) {
-      return Pair.of(sc, typeConverter.convert((IASTSimpleDeclSpecifier) d));
-
-    } else {
-      throw parseContext.parseError("unknown declSpecifier", d);
-    }
+    return switch (d) {
+      case IASTCompositeTypeSpecifier iASTCompositeTypeSpecifier ->
+          Pair.of(sc, convert(iASTCompositeTypeSpecifier));
+      case IASTElaboratedTypeSpecifier iASTElaboratedTypeSpecifier ->
+          Pair.of(sc, typeConverter.convert(iASTElaboratedTypeSpecifier));
+      case IASTEnumerationSpecifier iASTEnumerationSpecifier ->
+          Pair.of(sc, convert(iASTEnumerationSpecifier));
+      case IASTNamedTypeSpecifier iASTNamedTypeSpecifier ->
+          Pair.of(sc, typeConverter.convert(iASTNamedTypeSpecifier));
+      case IASTSimpleDeclSpecifier iASTSimpleDeclSpecifier ->
+          Pair.of(sc, typeConverter.convert(iASTSimpleDeclSpecifier));
+      default -> throw parseContext.parseError("unknown declSpecifier", d);
+    };
   }
 
   private CCompositeType convert(IASTCompositeTypeSpecifier d) {
+    // Store the attributes of the type in its members: packed in all members and aligned in the
+    // first member. GCC defines this as equivalent, cf. CCompositeType.
+    boolean packed = hasPackedAttribute(d);
+    int alignment = getAlignedAttribute(d);
     List<CCompositeTypeMemberDeclaration> list = new ArrayList<>(d.getMembers().length);
 
     int nofMember = 0;
     for (IASTDeclaration c : d.getMembers()) {
-      List<CCompositeTypeMemberDeclaration> newCs = convertDeclarationInCompositeType(c, nofMember);
+      List<CCompositeTypeMemberDeclaration> newCs =
+          convertDeclarationInCompositeType(c, nofMember, packed, list.isEmpty() ? alignment : 0);
       nofMember++;
       assert !newCs.isEmpty();
       list.addAll(newCs);
@@ -2604,6 +2892,9 @@ class ASTConverter {
           default ->
               throw parseContext.parseError("Unknown key " + d.getKey() + " for composite type", d);
         };
+    if (alignment > 0 && list.isEmpty()) {
+      throw parseContext.parseError("Unsupported aligned attribute for empty " + kind, d);
+    }
     String name = convert(d.getName());
     String origName = name;
     if (name.isEmpty()) {
@@ -2637,8 +2928,9 @@ class ASTConverter {
         }
       }
     }
+
     CCompositeType compositeType =
-        new CCompositeType(d.isConst(), d.isVolatile(), kind, list, name, origName);
+        new CCompositeType(typeConverter.convertCTypeQualifiers(d), kind, list, name, origName);
 
     // in cases like struct s { (struct s)* f }
     // we need to fill in the binding from the inner "struct s" type to the outer
@@ -2649,7 +2941,8 @@ class ASTConverter {
 
   private CEnumType convert(IASTEnumerationSpecifier d) {
     List<CEnumerator> list = new ArrayList<>(d.getEnumerators().length);
-    long lastValue = -1L; // initialize with -1, so the first one gets value 0
+    BigInteger lastValue =
+        BigInteger.valueOf(-1L); // initialize with -1, so the first one gets value 0
     for (IASTEnumerationSpecifier.IASTEnumerator c : d.getEnumerators()) {
       CEnumerator newC = convert(c, lastValue);
       list.add(newC);
@@ -2665,9 +2958,9 @@ class ASTConverter {
       name = "__anon_type_" + anonTypeCounter++;
     }
 
-    CSimpleType integerType = getEnumerationType(list);
+    CSimpleType integerType = getEnumerationType(list, hasPackedAttribute(d));
     CEnumType enumType =
-        new CEnumType(d.isConst(), d.isVolatile(), integerType, list, name, origName);
+        new CEnumType(typeConverter.convertCTypeQualifiers(d), integerType, list, name, origName);
     for (CEnumerator enumValue : enumType.getEnumerators()) {
       enumValue.setEnum(enumType);
     }
@@ -2675,9 +2968,27 @@ class ASTConverter {
   }
 
   private static final ImmutableList<CSimpleType> ENUM_REPRESENTATION_CANDIDATE_TYPES =
-      // list of types with incrementing size
+      // list of types with incrementing size.
+      // clang stops at unsigned long long, but GCC also uses its special signed/unsigned int128
+      // when values of that size are required.
+      // Supporting int128 may require additional implementation effort,
+      // so we stop at unsigned long long for now.
       ImmutableList.of(
-          CNumericTypes.SIGNED_INT, CNumericTypes.UNSIGNED_INT, CNumericTypes.SIGNED_LONG_LONG_INT);
+          CNumericTypes.SIGNED_INT,
+          CNumericTypes.UNSIGNED_INT,
+          CNumericTypes.SIGNED_LONG_LONG_INT,
+          CNumericTypes.UNSIGNED_LONG_LONG_INT);
+
+  /** GCC uses the smallest possible type for enumerations with the packed attribute. */
+  private static final ImmutableList<CSimpleType> PACKED_ENUM_REPRESENTATION_CANDIDATE_TYPES =
+      ImmutableList.<CSimpleType>builder()
+          .add(
+              CNumericTypes.SIGNED_CHAR,
+              CNumericTypes.UNSIGNED_CHAR,
+              CNumericTypes.SHORT_INT,
+              CNumericTypes.UNSIGNED_SHORT_INT)
+          .addAll(ENUM_REPRESENTATION_CANDIDATE_TYPES)
+          .build();
 
   /**
    * Compute a matching integer type for an enumeration. We use SIGNED_INT and switch to larger type
@@ -2687,34 +2998,40 @@ class ASTConverter {
    * an unsigned integer type. The choice of type is implementation-defined, but shall be capable of
    * representing the values of all the members of the enumeration.
    */
-  private CSimpleType getEnumerationType(final List<CEnumerator> enumerators) {
-    LongSummaryStatistics enumStatistics =
-        enumerators.stream().mapToLong(CEnumerator::getValue).summaryStatistics();
+  private CSimpleType getEnumerationType(final List<CEnumerator> enumerators, boolean packed) {
+    List<BigInteger> enumeratorValues = enumerators.stream().map(CEnumerator::getValue).toList();
 
     Preconditions.checkState(
-        enumStatistics.getCount() > 0, "enumeration does not provide any values");
-    final BigInteger minValue = BigInteger.valueOf(enumStatistics.getMin());
-    final BigInteger maxValue = BigInteger.valueOf(enumStatistics.getMax());
-    for (CSimpleType integerType : ENUM_REPRESENTATION_CANDIDATE_TYPES) {
-      if (minValue.compareTo(machinemodel.getMinimalIntegerValue(integerType)) >= 0
-          && maxValue.compareTo(machinemodel.getMaximalIntegerValue(integerType)) <= 0) {
+        !enumeratorValues.isEmpty(), "enumeration does not provide any values");
+    final BigInteger minValue = Collections.min(enumeratorValues);
+    final BigInteger maxValue = Collections.max(enumeratorValues);
+    for (CSimpleType integerType :
+        packed ? PACKED_ENUM_REPRESENTATION_CANDIDATE_TYPES : ENUM_REPRESENTATION_CANDIDATE_TYPES) {
+      if (minValue.compareTo(machineModel.getMinimalIntegerValue(integerType)) >= 0
+          && maxValue.compareTo(machineModel.getMaximalIntegerValue(integerType)) <= 0) {
         // if all enumeration values are matching into the range, we use it
         return integerType;
       }
     }
-    // if nothing works, use the largest type we have: ULL
-    return CNumericTypes.UNSIGNED_LONG_LONG_INT;
+    throw new CFAGenerationRuntimeException(
+        "The range of enum values does not fit into any of the available integer types of the"
+            + " selected machine model. Machine model: '"
+            + machineModel.name()
+            + "', available integer types: '"
+            + ENUM_REPRESENTATION_CANDIDATE_TYPES.stream().map(CType::toString).toList()
+            + "', enum values: "
+            + enumerators.stream().map(CEnumerator::getValue).toList());
   }
 
-  private CEnumerator convert(IASTEnumerationSpecifier.IASTEnumerator e, long lastValue) {
-    long value;
+  private CEnumerator convert(IASTEnumerationSpecifier.IASTEnumerator e, BigInteger lastValue) {
+    BigInteger value;
 
     if (e.getValue() == null) {
-      value = lastValue + 1;
+      value = lastValue.add(BigInteger.ONE);
     } else {
       // TODO Because we fully evaluate the expression here and never add e.getValue() itself
       // to the AST, any overflows in it will not be detectable by the analysis.
-      value = evaluateIntegerConstantExpression(e.getValue()).longValueExact();
+      value = evaluateIntegerConstantExpression(e.getValue());
     }
 
     String name = convert(e.getName());
@@ -2725,105 +3042,219 @@ class ASTConverter {
   }
 
   private IASTExpression toExpression(IASTInitializerClause i) {
-    if (i instanceof IASTExpression) {
-      return (IASTExpression) i;
+    if (i instanceof IASTExpression iASTExpression) {
+      return iASTExpression;
     }
     throw parseContext.parseError("Initializer clause in unexpected location", i);
   }
 
   private CInitializer convert(
       IASTInitializerClause i, CType type, @Nullable CVariableDeclaration declaration) {
-    if (i instanceof IASTExpression) {
-      CExpression exp = convertExpressionWithoutSideEffects((IASTExpression) i);
-      return new CInitializerExpression(exp.getFileLocation(), exp);
-    } else if (i instanceof IASTInitializerList) {
-      return convert((IASTInitializerList) i, type, declaration);
-    } else if (i instanceof ICASTDesignatedInitializer) {
-      return convert((ICASTDesignatedInitializer) i, type, declaration);
-    } else {
-      throw parseContext.parseError(
-          "unknown initializer claus: " + i.getClass().getSimpleName(), i);
-    }
+    return switch (i) {
+      case IASTExpression iASTExpression -> {
+        CExpression exp = convertExpressionWithoutSideEffects(iASTExpression);
+        yield new CInitializerExpression(exp.getFileLocation(), exp);
+      }
+      case IASTInitializerList iASTInitializerList ->
+          convert(iASTInitializerList, type, declaration);
+      case ICASTDesignatedInitializer iCASTDesignatedInitializer ->
+          convert(iCASTDesignatedInitializer, type, declaration);
+      default ->
+          throw parseContext.parseError(
+              "unknown initializer claus: " + i.getClass().getSimpleName(), i);
+    };
   }
 
-  private CInitializer convert(
-      IASTInitializer i, CType type, @Nullable CVariableDeclaration declaration) {
-    if (i == null) {
-      return null;
-
-    } else if (i instanceof IASTInitializerList) {
-      return convert((IASTInitializerList) i, type, declaration);
-    } else if (i instanceof IASTEqualsInitializer) {
-      return convert((IASTEqualsInitializer) i, type, declaration);
-    } else if (i instanceof ICASTDesignatedInitializer) {
-      return convert((ICASTDesignatedInitializer) i, type, declaration);
-    } else {
-      throw parseContext.parseError("unknown initializer: " + i.getClass().getSimpleName(), i);
-    }
+  private @Nullable CInitializer convert(
+      @Nullable IASTInitializer i, CType type, @Nullable CVariableDeclaration declaration) {
+    return switch (i) {
+      case null -> null;
+      case IASTInitializerList iASTInitializerList ->
+          convert(iASTInitializerList, type, declaration);
+      case IASTEqualsInitializer iASTEqualsInitializer ->
+          convert(iASTEqualsInitializer, type, declaration);
+      case ICASTDesignatedInitializer iCASTDesignatedInitializer ->
+          convert(iCASTDesignatedInitializer, type, declaration);
+      default ->
+          throw parseContext.parseError("unknown initializer: " + i.getClass().getSimpleName(), i);
+    };
   }
 
   private CInitializer convert(
       ICASTDesignatedInitializer init, CType type, @Nullable CVariableDeclaration declaration) {
     ICASTDesignator[] desInit = init.getDesignators();
 
-    CInitializer cInit = convert(init.getOperand(), type, declaration);
-
-    FileLocation fileLoc = cInit.getFileLocation();
+    FileLocation fileLoc = getLocation(init);
 
     List<CDesignator> designators = new ArrayList<>(desInit.length);
+    CType currentOwnerType = type.getCanonicalType();
 
     // convert all designators
     for (ICASTDesignator designator : desInit) {
-      CDesignator r;
-      if (designator instanceof ICASTFieldDesignator) {
-        r = new CFieldDesignator(fileLoc, convert(((ICASTFieldDesignator) designator).getName()));
-
-      } else if (designator instanceof ICASTArrayDesignator) {
-        r =
-            new CArrayDesignator(
-                fileLoc,
-                convertExpressionWithoutSideEffects(
-                    ((ICASTArrayDesignator) designator).getSubscriptExpression()));
-
-      } else if (designator instanceof IGCCASTArrayRangeDesignator) {
-        r =
-            new CArrayRangeDesignator(
-                fileLoc,
-                convertExpressionWithoutSideEffects(
-                    ((IGCCASTArrayRangeDesignator) designator).getRangeFloor()),
-                convertExpressionWithoutSideEffects(
-                    ((IGCCASTArrayRangeDesignator) designator).getRangeCeiling()));
-
-      } else {
-        throw parseContext.parseError("Unsupported Designator", designator);
-      }
-      designators.add(r);
+      DesignatorsAndLastType resolvedDesignator =
+          switch (designator) {
+            case ICASTFieldDesignator fieldDesignator ->
+                resolveFieldDesignator(fileLoc, currentOwnerType, fieldDesignator);
+            case ICASTArrayDesignator arrayDesignator ->
+                resolveArrayDesignator(fileLoc, currentOwnerType, arrayDesignator);
+            case IGCCASTArrayRangeDesignator arrayRangeDesignator ->
+                resolveArrayRangeDesignator(fileLoc, currentOwnerType, arrayRangeDesignator);
+            default -> throw parseContext.parseError("Unsupported Designator", designator);
+          };
+      designators.addAll(resolvedDesignator.designators());
+      currentOwnerType = resolvedDesignator.lastOwnerType().getCanonicalType();
     }
+    CInitializer cInit = convert(init.getOperand(), currentOwnerType, declaration);
 
     return new CDesignatedInitializer(fileLoc, designators, cInit);
   }
 
-  private CInitializer convert(
-      IASTInitializerList iList, CType type, @Nullable CVariableDeclaration declaration) {
+  private record DesignatorsAndLastType(List<CDesignator> designators, CType lastOwnerType) {}
 
+  private DesignatorsAndLastType resolveArrayDesignator(
+      FileLocation fileLoc, CType ownerType, ICASTArrayDesignator arrayDesignator) {
+
+    final CType elementType;
+    if (ownerType instanceof CArrayType arrayType) {
+      elementType = arrayType.getType().getCanonicalType();
+    } else {
+      // If an array designator is applied to a type different from array,
+      // we assume that the array type was already resolved by a parent initializer list.
+      elementType = ownerType;
+    }
+
+    CExpression subscriptExpression =
+        simplifyExpressionRecursively(
+            convertExpressionWithoutSideEffects(arrayDesignator.getSubscriptExpression()));
+    CDesignator designator = new CArrayDesignator(fileLoc, subscriptExpression);
+    return new DesignatorsAndLastType(ImmutableList.of(designator), elementType);
+  }
+
+  private DesignatorsAndLastType resolveArrayRangeDesignator(
+      FileLocation fileLoc, CType ownerType, IGCCASTArrayRangeDesignator rangeDesignator) {
+
+    final CType elementType;
+    if (ownerType instanceof CArrayType arrayType) {
+      elementType = arrayType.getType().getCanonicalType();
+    } else {
+      // If an array designator is applied to a type different from array,
+      // we assume that the array type was already resolved by a parent initializer list.
+      elementType = ownerType;
+    }
+
+    CExpression rangeFloor =
+        simplifyExpressionRecursively(
+            convertExpressionWithoutSideEffects(rangeDesignator.getRangeFloor()));
+    CExpression rangeCeiling =
+        simplifyExpressionRecursively(
+            convertExpressionWithoutSideEffects(rangeDesignator.getRangeCeiling()));
+
+    CDesignator designator = new CArrayRangeDesignator(fileLoc, rangeFloor, rangeCeiling);
+    return new DesignatorsAndLastType(ImmutableList.of(designator), elementType);
+  }
+
+  private DesignatorsAndLastType resolveFieldDesignator(
+      FileLocation fileLoc, CType ownerType, ICASTFieldDesignator fieldDesignator) {
+
+    String targetFieldName = convert(fieldDesignator.getName());
+
+    final List<CDesignator> designators;
+    CType currentOwnerType = ownerType;
+    if (ownerType instanceof CCompositeType compositeType) {
+      List<Pair<String, CType>> wayToField =
+          PositionInComposite.getWayToInnerField(compositeType, targetFieldName, new ArrayList<>());
+      Preconditions.checkState(!wayToField.isEmpty());
+
+      ImmutableList.Builder<CDesignator> listBuilder =
+          ImmutableList.builderWithExpectedSize(wayToField.size());
+      for (Pair<String, CType> wayToFieldPair : wayToField) {
+        String name = wayToFieldPair.getFirst();
+        listBuilder.add(new CFieldDesignator(fileLoc, name));
+        currentOwnerType = wayToFieldPair.getSecondNotNull();
+      }
+      designators = listBuilder.build();
+
+    } else {
+      designators = ImmutableList.of(new CFieldDesignator(fileLoc, targetFieldName));
+    }
+    return new DesignatorsAndLastType(designators, currentOwnerType);
+  }
+
+  /**
+   * Convert an initializer list for an array or scalar type. Any excess elements are still
+   * converted as if they fit the assigned type.
+   *
+   * <p>Example: For the below code, value '1' is used to initialize x.i == 1 and y[0],
+   * respectively. The values 2 and 3 are ignored in both initializations. But this method still
+   * returns an initializer that lists all three values: 1, 2, and 3.
+   *
+   * <pre>
+   *   struct {
+   *     int i;
+   *   } x = {1, 2, 3};
+   *   int y[1] = {1, 2, 3};
+   * </pre>
+   *
+   * <p>The provided assignment type must be a non-composite type, but it may contain nested
+   * composite types (for example an array of structs).
+   */
+  private CInitializer convertInitializerListForNonCompositeType(
+      IASTInitializerList iList, CType assignmentType, @Nullable CVariableDeclaration declaration) {
+
+    final CType elementType =
+        switch (assignmentType.getCanonicalType()) {
+          case CCompositeType _ ->
+              throw new IllegalArgumentException(
+                  "Given type is resolved to composite type, expected array or scalar: "
+                      + assignmentType);
+          case CArrayType arrayType -> arrayType.getType();
+          default -> assignmentType.getCanonicalType();
+        };
     List<CInitializer> initializerList = new ArrayList<>();
-
-    if (declaration != null && iList.getSize() == 1) {
-      if (type instanceof CSimpleType || type instanceof CPointerType) {
-        IASTInitializerClause result = unpackBracedInitializer(iList);
-        if (result != null) {
-          return convert(result, type, declaration);
-        }
+    for (IASTInitializerClause clause : iList.getClauses()) {
+      CInitializer newI = convert(clause, elementType, declaration);
+      if (newI != null) {
+        initializerList.add(newI);
       }
     }
+    return new CInitializerList(getLocation(iList), initializerList);
+  }
 
-    // TODO: we might need do to something similar for more types
-    if (type instanceof CArrayType) {
-      type = ((CArrayType) type).getType();
-    }
+  /** Convert an initializer list for a composite type (struct/union). */
+  private CInitializer convertInitializerListForCompositeType(
+      IASTInitializerList iList,
+      CCompositeType compositeType,
+      @Nullable CVariableDeclaration declaration) {
+    List<CInitializer> initializerList = new ArrayList<>();
 
-    for (IASTInitializerClause i : iList.getClauses()) {
-      CInitializer newI = convert(i, type, declaration);
+    PositionInComposite positionInComposite = new PositionInComposite(compositeType);
+
+    for (IASTInitializerClause clause : iList.getClauses()) {
+      CInitializer newI =
+          switch (clause) {
+            case IASTExpression expr -> {
+              positionInComposite.advanceToScalar();
+              CInitializer result =
+                  new CInitializerExpression(
+                      getLocation(expr), convertExpressionWithoutSideEffects(expr));
+              positionInComposite.advanceToNextElement();
+              yield result;
+            }
+            case IASTInitializerList nestedList -> {
+              CType targetType = positionInComposite.getCurrentType();
+              CInitializer result = convert(nestedList, targetType, declaration);
+              positionInComposite.advanceToNextElement();
+              yield result;
+            }
+            case ICASTDesignatedInitializer designatedInit -> {
+              CInitializer result = convert(designatedInit, compositeType, declaration);
+              positionInComposite.jumpToPositionAfterDesignator(designatedInit);
+              yield result;
+            }
+            default ->
+                throw parseContext.parseError(
+                    "unknown initializer clause: " + clause.getClass().getSimpleName(), clause);
+          };
       if (newI != null) {
         initializerList.add(newI);
       }
@@ -2832,11 +3263,43 @@ class ASTConverter {
     return new CInitializerList(getLocation(iList), initializerList);
   }
 
+  private CInitializer convert(
+      IASTInitializerList iList, CType type, @Nullable CVariableDeclaration declaration) {
+
+    if (declaration != null && iList.getSize() == 1) {
+      if (type instanceof CSimpleType
+          || type instanceof CPointerType
+          || (type.equals(declaration.getType()) && isBracedStringInitializer(iList, type))) {
+        IASTInitializerClause result = unpackBracedInitializer(iList);
+        if (result != null) {
+          return convert(result, type, declaration);
+        }
+      }
+    }
+
+    CType canonicalParentType = type.getCanonicalType();
+    if (canonicalParentType instanceof CCompositeType compositeType) {
+      return convertInitializerListForCompositeType(iList, compositeType, declaration);
+    } else {
+      return convertInitializerListForNonCompositeType(iList, type, declaration);
+    }
+  }
+
+  /** Whether {"abc"} initializes a char array like "abc" (C11 § 6.7.9 (14)). */
+  private static boolean isBracedStringInitializer(IASTInitializerList pList, CType pType) {
+    return pList.getSize() == 1
+        && pList.getClauses()[0] instanceof IASTLiteralExpression literal
+        && literal.getKind() == IASTLiteralExpression.lk_string_literal
+        && pType.getCanonicalType() instanceof CArrayType arrayType
+        && arrayType.getType().getCanonicalType() instanceof CSimpleType elemType
+        && elemType.getType() == CBasicType.CHAR;
+  }
+
   private @Nullable IASTInitializerClause unpackBracedInitializer(IASTInitializerList pIList) {
     if (pIList.getSize() == 1) {
       IASTInitializerClause clause = pIList.getClauses()[0];
-      if (clause instanceof IASTInitializerList) {
-        return unpackBracedInitializer((IASTInitializerList) clause);
+      if (clause instanceof IASTInitializerList iASTInitializerList) {
+        return unpackBracedInitializer(iASTInitializerList);
       }
       return clause;
     }
@@ -2852,56 +3315,67 @@ class ASTConverter {
         return null;
       }
 
-      final CInitializerExpression result;
-      if (initializer instanceof CAssignment) {
-        sideAssignmentStack.addPreSideAssignment(initializer);
-        result =
-            new CInitializerExpression(
-                getLocation(e), ((CAssignment) initializer).getLeftHandSide());
-
-      } else if (initializer instanceof CFunctionCallExpression) {
-        FileLocation loc = getLocation(i);
-
-        if (declaration != null && !declaration.getType().getCanonicalType().isConst()) {
-          // This is a variable declaration like "int i = f();"
-          // We can replace this with "int i; i = f();"
-          CIdExpression var = new CIdExpression(loc, declaration);
-          sideAssignmentStack.addPostSideAssignment(
-              new CFunctionCallAssignmentStatement(
-                  loc, var, (CFunctionCallExpression) initializer));
-          return null; // empty initializer
-
-        } else {
-          // This is something more complicated, like a function call inside an array initializer.
-          // We need a temporary variable.
-
-          CIdExpression var = createTemporaryVariableWithTypeOf(e);
-          sideAssignmentStack.addPreSideAssignment(
-              new CFunctionCallAssignmentStatement(
-                  loc, var, (CFunctionCallExpression) initializer));
-          result = new CInitializerExpression(loc, var);
+      final FileLocation loc = getLocation(ic);
+      CExpression initializedExpression;
+      switch (initializer) {
+        case CAssignment cAssignment -> {
+          sideAssignmentStack.addPreSideAssignment(initializer);
+          initializedExpression = cAssignment.getLeftHandSide();
         }
+        case CFunctionCallExpression cFunctionCallExpression -> {
+          if (declaration != null && !declaration.getType().getCanonicalType().isConst()) {
+            // This is a variable declaration like "int i = f();"
+            // We can replace this with "int i; i = f();"
+            CIdExpression var = new CIdExpression(loc, declaration);
+            sideAssignmentStack.addPostSideAssignment(
+                new CFunctionCallAssignmentStatement(loc, var, cFunctionCallExpression));
+            return null; // empty initializer
 
-      } else if (initializer instanceof CExpression) {
-        result = new CInitializerExpression(getLocation(ic), (CExpression) initializer);
+          } else {
+            // This is something more complicated, like a function call inside an array initializer.
+            // We need a temporary variable.
 
-      } else {
-        throw parseContext.parseError(
-            "Initializer is not free of side-effects, it is a "
-                + initializer.getClass().getSimpleName(),
-            e);
+            CIdExpression var = createTemporaryVariableWithTypeOf(e);
+            sideAssignmentStack.addPreSideAssignment(
+                new CFunctionCallAssignmentStatement(loc, var, cFunctionCallExpression));
+            initializedExpression = var;
+          }
+        }
+        case CExpression cExpression -> initializedExpression = cExpression;
+        default ->
+            throw parseContext.parseError(
+                "Initializer is not free of side-effects, it is a "
+                    + initializer.getClass().getSimpleName(),
+                e);
       }
 
-      if (!areInitializerAssignable(type, result.getExpression())) {
+      if (type.getCanonicalType() instanceof CPointerType
+          && initializedExpression.getExpressionType().getCanonicalType()
+              instanceof CArrayType initializerType
+          // String literals are kept as they are, which is easier for analyses (#1536).
+          && !(initializedExpression instanceof CStringLiteralExpression)) {
+        // TODO This is part of #1035 but should probably be handled generally somewhere else and
+        // removed here.
+        CType elementType = initializerType.getType();
+        initializedExpression =
+            new CUnaryExpression(
+                loc,
+                new CPointerType(initializerType.getQualifiers(), elementType),
+                new CArraySubscriptExpression(
+                    loc, elementType, initializedExpression, CIntegerLiteralExpression.ZERO),
+                CUnaryExpression.UnaryOperator.AMPER);
+      }
+
+      if (!areInitializerAssignable(type, initializedExpression)) {
         if (type.getCanonicalType() instanceof CPointerType
-            && CTypes.isIntegerType(result.getExpression().getExpressionType())) {
+            && CTypes.isIntegerType(initializedExpression.getExpressionType())) {
           if (declaration != null) {
             logger.logf(
                 Level.WARNING,
                 "%s: Initialization of pointer variable %s with integer expression %s.",
-                result.getFileLocation(),
+                initializedExpression.getFileLocation(),
                 type.toASTString(declaration.getName()),
-                result);
+                initializedExpression);
           }
         } else {
           throw parseContext.parseError(
@@ -2914,10 +3388,10 @@ class ASTConverter {
         }
       }
 
-      return result;
+      return new CInitializerExpression(loc, initializedExpression);
 
-    } else if (ic instanceof IASTInitializerList) {
-      return convert((IASTInitializerList) ic, type, declaration);
+    } else if (ic instanceof IASTInitializerList iASTInitializerList) {
+      return convert(iASTInitializerList, type, declaration);
     } else {
       throw parseContext.parseError("unknown initializer: " + i.getClass().getSimpleName(), i);
     }
@@ -2928,10 +3402,11 @@ class ASTConverter {
       CType pDeclarationType, CExpression pInitializerExpression) {
     return pDeclarationType.canBeAssignedFrom(pInitializerExpression.getExpressionType())
         || isStringInitialization(pDeclarationType, pInitializerExpression)
-        || ((pInitializerExpression instanceof CIntegerLiteralExpression)
+        || isStringElementAddressInitialization(pDeclarationType, pInitializerExpression)
+        || ((pInitializerExpression instanceof CIntegerLiteralExpression cIntegerLiteralExpression)
             // the literal '0' is by default treated as a Null-Pointer in context
             // of pointers (C-Standard 11 §6.3.2.3 (3))
-            && (((CIntegerLiteralExpression) pInitializerExpression).getValue().intValue() == 0)
+            && (cIntegerLiteralExpression.getValue().intValue() == 0)
             && pDeclarationType.canBeAssignedFrom(CPointerType.POINTER_TO_VOID));
   }
 
@@ -2954,15 +3429,30 @@ class ASTConverter {
       // neither array nor pointer and allows to drop a redundant second check for CArrayType or
       // CPointerType
       CType canonicalType = CPointerType.POINTER_TO_VOID;
-      if (pDeclarationType instanceof CArrayType) {
-        canonicalType = ((CArrayType) pDeclarationType).getType().getCanonicalType();
+      CType declarationType = pDeclarationType.getCanonicalType();
+      if (declarationType instanceof CArrayType cArrayType) {
+        canonicalType = cArrayType.getType().getCanonicalType();
       }
-      if (pDeclarationType instanceof CPointerType) {
-        canonicalType = ((CPointerType) pDeclarationType).getType().getCanonicalType();
+      if (declarationType instanceof CPointerType cPointerType) {
+        canonicalType = cPointerType.getType().getCanonicalType();
       }
-      return CTypes.copyDequalified(canonicalType).equals(CNumericTypes.CHAR);
+      return canonicalType.asUnqualified().equals(CNumericTypes.CHAR);
     }
     return false;
+  }
+
+  /**
+   * Whether a pointer to char is initialized with the address of a character of a string literal,
+   * e.g., {@code &("abc"[0])}. This is legal C, because string literals have the type {@code
+   * char[]} in C and not {@code const char[]} as in CPAchecker.
+   */
+  private boolean isStringElementAddressInitialization(
+      CType pDeclarationType, CExpression pInitializerExpression) {
+    return pDeclarationType.getCanonicalType() instanceof CPointerType
+        && pInitializerExpression instanceof CUnaryExpression unaryExpression
+        && unaryExpression.getOperator() == CUnaryExpression.UnaryOperator.AMPER
+        && unaryExpression.getOperand() instanceof CArraySubscriptExpression subscriptExpression
+        && isStringInitialization(pDeclarationType, subscriptExpression.getArrayExpression());
   }
 
   private List<CParameterDeclaration> convert(IASTParameterDeclaration[] ps) {
@@ -2981,6 +3471,7 @@ class ASTConverter {
 
   private CParameterDeclaration convert(IASTParameterDeclaration p) {
     Pair<CStorageClass, ? extends CType> specifier = convert(p.getDeclSpecifier());
+    typeConverter.checkNoCPAcheckerAttributeForThreadLocal(p.getDeclSpecifier(), p);
     if (specifier.getFirst() != CStorageClass.AUTO) {
       throw parseContext.parseError("Unsupported storage class for parameters", p);
     }
@@ -2994,7 +3485,7 @@ class ASTConverter {
 
     CType type = declarator.type();
     if (type instanceof CFunctionTypeWithNames functionType) {
-      type = new CPointerType(false, false, functionType);
+      type = new CPointerType(CTypeQualifiers.NONE, functionType);
     }
 
     return new CParameterDeclaration(getLocation(p), type, declarator.name());
@@ -3011,6 +3502,7 @@ class ASTConverter {
 
   CType convert(IASTTypeId t) {
     Pair<CStorageClass, ? extends CType> specifier = convert(t.getDeclSpecifier());
+    typeConverter.checkNoCPAcheckerAttributeForThreadLocal(t.getDeclSpecifier(), t);
     if (specifier.getFirst() != CStorageClass.AUTO) {
       throw parseContext.parseError("Unsupported storage class for type ids", t);
     }
@@ -3026,5 +3518,406 @@ class ASTConverter {
     }
 
     return declarator.type();
+  }
+
+  /**
+   * A position within a composite type. The position can be any given member (named or unnamed)
+   * within a hierarchical structure of (potentially nested) composite types.
+   *
+   * <p>Example:
+   *
+   * <pre>
+   *   struct {
+   *     union { <--- potential position
+   *       int a; <--- potential position
+   *       struct { <- potential position
+   *         int b; <- potential position
+   *       }
+   *     };
+   *     int c; <----- potential position
+   *     struct { <--- potential position
+   *       int d; <--- potential position
+   *     }
+   *   }
+   * </pre>
+   */
+  private class PositionInComposite {
+    private final CCompositeType rootType;
+
+    /**
+     * Path encoding to the current position within the root type. The path is represented as a list
+     * of member indices, where each index represents the position within a composite type at that
+     * nesting level.
+     *
+     * <p>Path semantics:
+     *
+     * <ul>
+     *   <li>[i] - positioned at member i of the root type
+     *   <li>[i,j] - positioned at member j of member i
+     *   <li>[i,j,k] - positioned at member k of member j of member i
+     * </ul>
+     *
+     * <p>Examples:
+     *
+     * <pre>
+     *   struct {
+     *     struct { <--- position [0]
+     *       int a; <--- position [0,0]
+     *       struct { <- position [0,1]
+     *         int b; <- position [0,1,0]
+     *       }
+     *     };
+     *     int c[5]; <----- position [1]: 'c'. position [1, 0]: c[0]. position [1,3]: c[3]
+     *     union { <--- position [2]
+     *       int d; <--- position [2,0]
+     *     }
+     *   }
+     * </pre>
+     */
+    private Deque<Integer> path;
+
+    /**
+     * Creates a new position at the first direct member of the given type.
+     *
+     * @param pRootType the root type being initialized (canonical type must be a CCompositeType)
+     */
+    PositionInComposite(CType pRootType) {
+      if (!(pRootType.getCanonicalType() instanceof CCompositeType compositeType)) {
+        throw new IllegalArgumentException(
+            "Type must resolve to a composite type, but does not: "
+                + pRootType
+                + "(resolves to "
+                + pRootType.getCanonicalType()
+                + ")");
+      }
+      rootType = compositeType;
+      path = new ArrayDeque<>();
+      path.addLast(0);
+    }
+
+    /** Get the type of the (potentially nested) member at the current position. */
+    CType getCurrentType() {
+      return getTypeAt(path);
+    }
+
+    private CType getTypeAt(Iterable<Integer> pathToTraverse) {
+      CType currentType = rootType;
+
+      for (int memberIndex : pathToTraverse) {
+        verify(memberIndex >= 0);
+        if (currentType instanceof CCompositeType compositeType) {
+          List<CCompositeTypeMemberDeclaration> members = compositeType.getMembers();
+
+          if (memberIndex >= members.size()) {
+            throw new IndexOutOfBoundsException(
+                "Position out of bounds: index "
+                    + memberIndex
+                    + ", but type "
+                    + compositeType
+                    + " has only "
+                    + members.size()
+                    + " members");
+          }
+          currentType = members.get(memberIndex).getType().getCanonicalType();
+
+        } else if (currentType instanceof CArrayType arrayType) {
+          currentType = arrayType.getType().getCanonicalType();
+
+        } else {
+          throw new AssertionError(
+              "Cannot traverse into into non-composite, non-array type at index "
+                  + memberIndex
+                  + ": "
+                  + currentType);
+        }
+      }
+
+      return currentType;
+    }
+
+    /**
+     * Advance the position to the next element, following the semantics of C11 positional
+     * initializers.
+     *
+     * <p>For structs, the position moves to the next sibling member at the current nesting level.
+     * If no more siblings exist, it pops to the structural parent level and advances there.
+     *
+     * <p>For unions, the position always pops to the structural parent level and advances there.
+     *
+     * <p>Example:
+     *
+     * <pre>
+     * struct {
+     *   int a;
+     *   int b;
+     *   struct {
+     *     int x;
+     *     int y;
+     *   } n;
+     *   union {
+     *     int z;
+     *     int w;
+     *   } u;
+     *   int c;
+     * }
+     * </pre>
+     *
+     * <ul>
+     *   <li>At 'a' advance to 'b'
+     *   <li>At 'b' advance to 'n'
+     *   <li>At 'n.x' advance to 'n.y'
+     *   <li>At 'n.y' advance to 'u'. 'n.y' is the last sub-member, so pop to the parent struct and
+     *       advance to 'u')
+     *   <li>At 'u.z' advance to 'c'. 'u.z' is the only member initialized in the union, so pop to
+     *       the parent struct and advance to 'c')
+     * </ul>
+     *
+     * @see #advanceToScalar()
+     */
+    void advanceToNextElement() {
+      int currentPosition = path.getLast();
+      int nextPositionOnSameLevel = currentPosition + 1;
+
+      Deque<Integer> pathToParent = removeLastPosition(path);
+      CType parentType = getTypeAt(pathToParent);
+
+      int numberOfElementsInParents =
+          switch (parentType) {
+            case CCompositeType compositeType -> {
+              if (compositeType.getKind() == ComplexTypeKind.UNION) {
+                // For unions the next position is not the next member within the union,
+                // but the next sibling of that union.
+                yield 1;
+              } else {
+                yield compositeType.getMembers().size();
+              }
+            }
+            case CArrayType arrayType -> arrayType.getLengthAsInt().orElse(0);
+            default -> 1;
+          };
+
+      if (nextPositionOnSameLevel < numberOfElementsInParents) {
+        path.removeLast();
+        path.addLast(nextPositionOnSameLevel);
+      } else {
+        // 'pop out' and advance to the next element (to the sibling of the parent of the old
+        // position)
+        path.removeLast();
+        if (!path.isEmpty()) {
+          advanceToNextElement();
+        }
+      }
+    }
+
+    private Deque<Integer> removeLastPosition(Deque<Integer> sequence) {
+      Deque<Integer> result = new ArrayDeque<>(sequence);
+      result.removeLast();
+      return result;
+    }
+
+    /**
+     * Advances to the next scalar, if the current position is at an array or composite type. If the
+     * position already is at a scalar, nothing happens.
+     *
+     * <p>Example:
+     *
+     * <pre>
+     * struct {
+     *   int a;
+     *   struct {
+     *     struct {
+     *      int x;
+     *     } m;
+     *     int y;
+     *   } n;
+     * }
+     * </pre>
+     *
+     * <ul>
+     *   <li>At 'a' stays at 'a'.
+     *   <li>At 'n' advances to 'n.m.x'
+     * </ul>
+     *
+     * @see #advanceToNextElement()
+     */
+    void advanceToScalar() {
+      CType currentType = getCurrentType();
+      while (currentType.getCanonicalType() instanceof CCompositeType
+          || currentType.getCanonicalType() instanceof CArrayType) {
+        // Descend to the first member/element
+        path.add(0);
+        currentType = getCurrentType();
+      }
+    }
+
+    /**
+     * Jump to the next position after the given designated initializer.
+     *
+     * @param designatedInit the designated initializer
+     */
+    void jumpToPositionAfterDesignator(ICASTDesignatedInitializer designatedInit) {
+
+      jumpToDesignator(designatedInit.getDesignators(), rootType);
+      advanceToNextElement();
+    }
+
+    private void jumpToDesignator(ICASTDesignator[] designatorSequence, CType parentType) {
+      path = getMemberIndicesToDesignators(Arrays.asList(designatorSequence), parentType);
+    }
+
+    private Deque<Integer> getMemberIndicesToDesignators(
+        List<ICASTDesignator> designatorSequence, CType parentType) {
+      Deque<Integer> indices = new ArrayDeque<>(designatorSequence.size());
+      CType currentPositionType = parentType;
+      for (ICASTDesignator designator : designatorSequence) {
+        var nextIndexAndType = resolveIndicesOfDesignator(designator, currentPositionType);
+        indices.addAll(nextIndexAndType.getFirst());
+        currentPositionType = nextIndexAndType.getSecond();
+      }
+      return indices;
+    }
+
+    private Pair<List<Integer>, CType> resolveIndicesOfDesignator(
+        ICASTDesignator designator, CType parentType) {
+      CType currentType = parentType.getCanonicalType();
+      return switch (designator) {
+        case ICASTFieldDesignator fieldDesignator -> {
+          String targetFieldName = fieldDesignator.getName().toString();
+          yield resolveIndicesOfFieldDesignator(targetFieldName, currentType);
+        }
+
+        case ICASTArrayDesignator arrayDesignator ->
+            resolveIndicesOfArraySubscript(arrayDesignator.getSubscriptExpression(), currentType);
+
+        case IGCCASTArrayRangeDesignator rangeDesignator ->
+            resolveIndicesOfArraySubscript(rangeDesignator.getRangeCeiling(), currentType);
+        case null, default ->
+            throw new AssertionError("Unexpected designator in sequence: " + designator);
+      };
+    }
+
+    private Pair<List<Integer>, CType> resolveIndicesOfFieldDesignator(
+        String fieldName, CType parentType) {
+      if (!(parentType instanceof CCompositeType compositeType)) {
+        throw new AssertionError(
+            "No composite type trying to reach " + fieldName + ": " + parentType);
+      }
+
+      List<Pair<String, CType>> wayToCurrentField =
+          getWayToInnerField(compositeType, fieldName, new ArrayList<>());
+      Preconditions.checkState(!wayToCurrentField.isEmpty());
+      CType nextTypeInDelegatorList = wayToCurrentField.getLast().getSecond();
+      List<Integer> indices = getMemberIndicesToField(compositeType, wayToCurrentField);
+      return Pair.of(indices, nextTypeInDelegatorList);
+    }
+
+    private Pair<List<Integer>, CType> resolveIndicesOfArraySubscript(
+        IASTExpression subscriptExpression, CType type) {
+      if (!(type instanceof CArrayType arrayType)) {
+        throw new AssertionError(
+            "Expected array type for array subscript expression "
+                + subscriptExpression
+                + ", but got: "
+                + type);
+      }
+      int index = evaluateIntegerConstantExpression(subscriptExpression).intValueExact();
+      CType nextTypeInDelegatorList = arrayType.getType();
+      return Pair.of(ImmutableList.of(index), nextTypeInDelegatorList);
+    }
+
+    /**
+     * Returns the sequence of member indices that represent the named way to a field.
+     *
+     * <p>Example: Given the below struct as composite type and the way '.a.z.t', the method returns
+     * '[0, 2, 1]'
+     *
+     * <pre>
+     *   struct {
+     *     struct {
+     *       int x;
+     *       int y;
+     *       struct {
+     *         int s;
+     *         int t;
+     *       } z;
+     *     } a;
+     *   }
+     * </pre>
+     */
+    private @NonNull List<Integer> getMemberIndicesToField(
+        CCompositeType compositeType, List<Pair<String, CType>> wayToField) {
+
+      List<Integer> indices = new ArrayList<>();
+      CType currentType = compositeType;
+
+      for (Pair<String, CType> nextField : wayToField) {
+        String fieldName = nextField.getFirst();
+        if (!(currentType instanceof CCompositeType currentCompositeType)) {
+          throw new AssertionError(
+              "Cannot navigate through non-composite type "
+                  + currentType
+                  + " to reach field "
+                  + fieldName);
+        }
+
+        List<CCompositeTypeMemberDeclaration> members = currentCompositeType.getMembers();
+        int memberIndex = getMemberIndex(members, fieldName, currentCompositeType);
+
+        indices.addLast(memberIndex);
+        currentType = nextField.getSecond().getCanonicalType();
+      }
+      return indices;
+    }
+
+    private int getMemberIndex(
+        List<CCompositeTypeMemberDeclaration> members,
+        String fieldName,
+        CCompositeType currentComposite) {
+
+      for (int memberIndex = 0; memberIndex < members.size(); memberIndex++) {
+        CCompositeTypeMemberDeclaration member = members.get(memberIndex);
+        if (member.getName().equals(fieldName)) {
+          return memberIndex;
+        }
+      }
+      throw new AssertionError(
+          String.format("Field %s not found in composite type %s", fieldName, currentComposite));
+    }
+
+    /**
+     * Resolves the path to a field within a composite type, traversing anonymous structs/unions.
+     *
+     * @param owner the composite type to search in
+     * @param fieldName the name of the field to find
+     * @param allReferences accumulator list tracking the path to the field
+     * @return immutable list of (field name, field type) pairs representing the path, or empty if
+     *     field not found
+     */
+    static List<Pair<String, CType>> getWayToInnerField(
+        CCompositeType owner, String fieldName, List<Pair<String, CType>> allReferences) {
+      for (CCompositeTypeMemberDeclaration member : owner.getMembers()) {
+        if (member.getName().equals(fieldName)) {
+          allReferences.add(Pair.of(member.getName(), member.getType()));
+          return ImmutableList.copyOf(allReferences);
+        }
+      }
+
+      // no field found in current struct, so proceed to the structs/unions which are
+      // fields inside the current struct
+      for (CCompositeTypeMemberDeclaration member : owner.getMembers()) {
+        CType memberType = member.getType().getCanonicalType();
+        if (memberType instanceof CCompositeType cCompositeType
+            && member.getName().contains("__anon_type_member_")) {
+          List<Pair<String, CType>> tmp = new ArrayList<>(allReferences);
+          tmp.add(Pair.of(member.getName(), member.getType()));
+          tmp = getWayToInnerField(cCompositeType, fieldName, tmp);
+          if (!tmp.isEmpty()) {
+            return ImmutableList.copyOf(tmp);
+          }
+        }
+      }
+
+      return ImmutableList.of();
+    }
   }
 }

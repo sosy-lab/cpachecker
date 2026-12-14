@@ -17,7 +17,6 @@ import static org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition.getDef
 
 import com.google.common.base.Preconditions;
 import com.google.common.base.Throwables;
-import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
 import com.google.common.util.concurrent.Futures;
@@ -64,7 +63,6 @@ import org.sosy_lab.cpachecker.exceptions.CompoundException;
 import org.sosy_lab.cpachecker.util.AbstractStates;
 import org.sosy_lab.cpachecker.util.CPAs;
 import org.sosy_lab.cpachecker.util.resources.ResourceLimitChecker;
-import org.sosy_lab.cpachecker.util.resources.ThreadCpuTimeLimit;
 import org.sosy_lab.cpachecker.util.statistics.StatisticsUtils;
 
 public abstract class AbstractParallelAlgorithm implements Algorithm, StatisticsProvider {
@@ -78,7 +76,7 @@ public abstract class AbstractParallelAlgorithm implements Algorithm, Statistics
   private final List<ConditionAdjustmentEventSubscriber> conditionAdjustmentEventSubscribers =
       new CopyOnWriteArrayList<>();
   private CFANode mainEntryNode = null;
-  private ImmutableList<Callable<ParallelAnalysisResult>> analyses;
+  protected ImmutableList<Callable<ParallelAnalysisResult>> analyses;
 
   protected boolean hasValidResult = false;
 
@@ -149,16 +147,16 @@ public abstract class AbstractParallelAlgorithm implements Algorithm, Statistics
         handleSingleFutureResult(f, futures);
       } catch (ExecutionException e) {
         Throwable cause = e.getCause();
-        if (cause instanceof CPAException) {
-          if (cause.getMessage().contains("recursion")) {
+        if (cause instanceof CPAException cpaException) {
+          if (cpaException.getMessage().contains("recursion")) {
             logger.logUserException(
                 Level.WARNING, cause, "Analysis not completed due to recursion");
           }
-          if (cause.getMessage().contains("pthread_create")) {
+          if (cpaException.getMessage().contains("pthread_create")) {
             logger.logUserException(
                 Level.WARNING, cause, "Analysis not completed due to concurrency");
           }
-          exceptions.add((CPAException) cause);
+          exceptions.add(cpaException);
 
         } else {
           // cancel other computations
@@ -220,36 +218,30 @@ public abstract class AbstractParallelAlgorithm implements Algorithm, Statistics
             pConfiguration,
             singleLogger,
             singleShutdownManager.getNotifier(),
-            aggregatedReachedSetManager.asView());
+            aggregatedReachedSetManager.asView(),
+            cfa);
 
-    final ConfigurableProgramAnalysis cpa = coreComponents.createCPA(cfa, pSpecification);
-    final Algorithm algorithm = coreComponents.createAlgorithm(cpa, cfa, pSpecification);
+    final ConfigurableProgramAnalysis cpa = coreComponents.createCPA(pSpecification);
+    final Algorithm algorithm = coreComponents.createAlgorithm(cpa, pSpecification);
     final ReachedSet reached = coreComponents.createReachedSet(cpa);
 
     AtomicBoolean terminated = new AtomicBoolean(false);
     return () -> {
       StatisticsEntry statisticsEntry =
-          stats.getNewSubStatistics(
-              reached,
-              pAnalysisName,
-              Iterables.getOnlyElement(
-                  FluentIterable.from(singleAnalysisOverallLimit.getResourceLimits())
-                      .filter(ThreadCpuTimeLimit.class),
-                  null),
-              terminated);
+          stats.getNewSubStatistics(reached, pAnalysisName, terminated);
 
-      if (algorithm instanceof ConditionAdjustmentEventSubscriber) {
-        conditionAdjustmentEventSubscribers.add((ConditionAdjustmentEventSubscriber) algorithm);
+      if (algorithm instanceof ConditionAdjustmentEventSubscriber caeSubscriber) {
+        conditionAdjustmentEventSubscribers.add(caeSubscriber);
       }
 
       singleAnalysisOverallLimit.start();
 
-      if (cpa instanceof StatisticsProvider) {
-        ((StatisticsProvider) cpa).collectStatistics(statisticsEntry.subStatistics);
+      if (cpa instanceof StatisticsProvider statsProvider) {
+        statsProvider.collectStatistics(statisticsEntry.subStatistics);
       }
 
-      if (algorithm instanceof StatisticsProvider) {
-        ((StatisticsProvider) algorithm).collectStatistics(statisticsEntry.subStatistics);
+      if (algorithm instanceof StatisticsProvider statsProvider) {
+        statsProvider.collectStatistics(statisticsEntry.subStatistics);
       }
 
       try {
@@ -468,14 +460,10 @@ public abstract class AbstractParallelAlgorithm implements Algorithm, Statistics
     }
 
     public synchronized AbstractParallelAlgorithm.StatisticsEntry getNewSubStatistics(
-        ReachedSet pReached,
-        String pName,
-        @Nullable ThreadCpuTimeLimit pRLimit,
-        AtomicBoolean pTerminated) {
+        ReachedSet pReached, String pName, AtomicBoolean pTerminated) {
       Collection<Statistics> subStats = new CopyOnWriteArrayList<>();
       AbstractParallelAlgorithm.StatisticsEntry entry =
-          new AbstractParallelAlgorithm.StatisticsEntry(
-              subStats, pReached, pName, pRLimit, pTerminated);
+          new AbstractParallelAlgorithm.StatisticsEntry(subStats, pReached, pName, pTerminated);
       allAnalysesStats.add(entry);
       return entry;
     }
@@ -505,13 +493,7 @@ public abstract class AbstractParallelAlgorithm implements Algorithm, Statistics
         String title = "Statistics for: " + subStats.name;
         pOut.println(title);
         pOut.println("=".repeat(title.length()));
-        if (subStats.rLimit != null) {
-          pOut.println(
-              "Time spent in analysis thread "
-                  + subStats.name
-                  + ": "
-                  + subStats.rLimit.getOverallUsedTime().formatAs(TimeUnit.SECONDS));
-        }
+
         boolean terminated = subStats.terminated.get();
         if (terminated) {
           Result result = determineAnalysisResult(pResult, subStats.name);
@@ -564,20 +546,16 @@ public abstract class AbstractParallelAlgorithm implements Algorithm, Statistics
 
     public final String name;
 
-    private final @Nullable ThreadCpuTimeLimit rLimit;
-
     private final AtomicBoolean terminated;
 
     public StatisticsEntry(
         Collection<Statistics> pSubStatistics,
         ReachedSet pReachedSet,
         String pName,
-        @Nullable ThreadCpuTimeLimit pRLimit,
         AtomicBoolean pTerminated) {
       subStatistics = Objects.requireNonNull(pSubStatistics);
       reachedSet = new AtomicReference<>(Objects.requireNonNull(pReachedSet));
       name = Objects.requireNonNull(pName);
-      rLimit = pRLimit;
       terminated = Objects.requireNonNull(pTerminated);
     }
 

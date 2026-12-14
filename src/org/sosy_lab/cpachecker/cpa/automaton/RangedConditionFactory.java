@@ -76,10 +76,8 @@ public class RangedConditionFactory {
     otherPaths.forEach(path -> prefixBuilder.addAll(path.getPrefixes()));
     Set<CFAPath> allPrefixes = prefixBuilder.build();
     Sets.difference(allPrefixes, rangePrefixes)
-        .forEach(
-            prefix ->
-                statesBuilder.add(
-                    new AutomatonInternalState(prefix.toString(), ImmutableList.of())));
+        .forEach(prefix ->
+            statesBuilder.add(new AutomatonInternalState(prefix.toString(), ImmutableList.of())));
 
     statesBuilder.addAll(generateFinalStates());
 

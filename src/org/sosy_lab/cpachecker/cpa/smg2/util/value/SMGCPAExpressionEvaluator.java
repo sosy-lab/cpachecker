@@ -8,18 +8,22 @@
 
 package org.sosy_lab.cpachecker.cpa.smg2.util.value;
 
-import com.google.common.base.Preconditions;
+import static com.google.common.base.Preconditions.checkArgument;
+import static com.google.common.base.Preconditions.checkNotNull;
+import static com.google.common.base.Preconditions.checkState;
+
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import java.math.BigInteger;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.logging.Level;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.common.log.LogManagerWithoutDuplicates;
-import org.sosy_lab.cpachecker.cfa.DummyCFAEdge;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
+import org.sosy_lab.cpachecker.cfa.ast.c.CArrayDesignator;
+import org.sosy_lab.cpachecker.cfa.ast.c.CArrayRangeDesignator;
 import org.sosy_lab.cpachecker.cfa.ast.c.CCastExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CCharLiteralExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CDesignatedInitializer;
@@ -36,6 +40,7 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CRightHandSide;
 import org.sosy_lab.cpachecker.cfa.ast.c.CSimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CStringLiteralExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
+import org.sosy_lab.cpachecker.cfa.model.BlankEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.cfa.model.c.CDeclarationEdge;
@@ -53,6 +58,7 @@ import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
 import org.sosy_lab.cpachecker.cfa.types.c.CSimpleType;
 import org.sosy_lab.cpachecker.cfa.types.c.CStorageClass;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
+import org.sosy_lab.cpachecker.cfa.types.c.CTypeQualifiers;
 import org.sosy_lab.cpachecker.cpa.constraints.constraint.Constraint;
 import org.sosy_lab.cpachecker.cpa.constraints.domain.ConstraintsSolver;
 import org.sosy_lab.cpachecker.cpa.constraints.domain.ConstraintsSolver.SolverResult;
@@ -71,7 +77,11 @@ import org.sosy_lab.cpachecker.cpa.smg2.util.SMGObjectAndOffsetMaybeNestingLvl;
 import org.sosy_lab.cpachecker.cpa.smg2.util.SMGObjectAndSMGState;
 import org.sosy_lab.cpachecker.cpa.smg2.util.SMGSolverException;
 import org.sosy_lab.cpachecker.cpa.smg2.util.SMGStateAndOptionalSMGObjectAndOffset;
+import org.sosy_lab.cpachecker.cpa.value.symbolic.type.AdditionExpression;
 import org.sosy_lab.cpachecker.cpa.value.symbolic.type.AddressExpression;
+import org.sosy_lab.cpachecker.cpa.value.symbolic.type.ConstantSymbolicExpression;
+import org.sosy_lab.cpachecker.cpa.value.symbolic.type.MultiplicationExpression;
+import org.sosy_lab.cpachecker.cpa.value.symbolic.type.SubtractionExpression;
 import org.sosy_lab.cpachecker.cpa.value.symbolic.type.SymbolicExpression;
 import org.sosy_lab.cpachecker.cpa.value.symbolic.type.SymbolicIdentifier;
 import org.sosy_lab.cpachecker.cpa.value.symbolic.type.SymbolicValueFactory;
@@ -80,6 +90,7 @@ import org.sosy_lab.cpachecker.cpa.value.type.Value;
 import org.sosy_lab.cpachecker.cpa.value.type.Value.UnknownValue;
 import org.sosy_lab.cpachecker.exceptions.CPATransferException;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
+import org.sosy_lab.cpachecker.exceptions.UnsupportedCodeException;
 import org.sosy_lab.cpachecker.util.smg.graph.SMGObject;
 import org.sosy_lab.cpachecker.util.smg.graph.SMGPointsToEdge;
 import org.sosy_lab.cpachecker.util.smg.graph.SMGSinglyLinkedListSegment;
@@ -89,6 +100,17 @@ import org.sosy_lab.java_smt.api.SolverException;
 
 public class SMGCPAExpressionEvaluator {
 
+  /** Names of the global variables of the standard streams (C11 7.21.1). */
+  private static final ImmutableSet<String> STANDARD_STREAM_NAMES =
+      ImmutableSet.of("stdin", "stdout", "stderr");
+
+  /**
+   * Size of the objects of the standard streams if the type {@code FILE} is incomplete, see {@link
+   * #initializeStandardStream(SMGState, String, CPointerType, CFAEdge)}.
+   */
+  private static final int INCOMPLETE_FILE_SIZE_IN_BYTES = 4096;
+
+  private final CType BIT_PRECISE_MEMORY_ADDRESS_TYPE;
   private final SMGCPAExportOptions exportSMGOptions;
   private final SMGOptions options;
   private final LogManagerWithoutDuplicates logger;
@@ -110,6 +132,7 @@ public class SMGCPAExpressionEvaluator {
     options = pSMGOptions;
     builtins = new SMGCPABuiltins(this, options, exportSMGOptions, machineModel, logger);
     solver = pSolver;
+    BIT_PRECISE_MEMORY_ADDRESS_TYPE = getBitPreciseMemoryAddressType(machineModel);
   }
 
   public SMGCPABuiltins getBuiltinFunctionHandler() {
@@ -122,7 +145,7 @@ public class SMGCPAExpressionEvaluator {
 
   /**
    * Transforms the entered {@link AddressExpression} into a non {@link AddressExpression} that is
-   * either a UNKNOWN {@link Value} or a valid pointer with the offset of the {@link
+   * either an UNKNOWN {@link Value} or a valid pointer with the offset of the {@link
    * AddressExpression}.
    *
    * @param addressExpression {@link AddressExpression} to be transformed.
@@ -134,23 +157,22 @@ public class SMGCPAExpressionEvaluator {
   public ValueAndSMGState transformAddressExpressionIntoPointerValue(
       AddressExpression addressExpression, SMGState currentState) throws SMGException {
     Value offset = addressExpression.getOffset();
-    if (!offset.isNumericValue()) {
-      return ValueAndSMGState.ofUnknownValue(currentState);
-    }
 
-    if (offset.asNumericValue().bigIntegerValue().compareTo(BigInteger.ZERO) == 0) {
+    if (offset instanceof NumericValue numOffset
+        && numOffset.bigIntegerValue().equals(BigInteger.ZERO)) {
       // offset == 0 -> known pointer
       return ValueAndSMGState.of(addressExpression.getMemoryAddress(), currentState);
     } else {
       // Offset known but not 0, search for/create the correct address
       List<ValueAndSMGState> pointers =
-          findOrcreateNewPointer(
+          findOrCreateNewPointer(
               addressExpression.getMemoryAddress(),
-              offset.asNumericValue().bigIntegerValue(),
+              offset,
+              addressExpression.getType(),
               currentState);
-      Preconditions.checkArgument(pointers.size() == 1);
+      checkArgument(pointers.size() == 1);
       // It is impossible for 0+ list abstractions to happen in this context -> only 1 return value
-      return pointers.get(0);
+      return pointers.getFirst();
     }
   }
 
@@ -159,21 +181,28 @@ public class SMGCPAExpressionEvaluator {
    * SPC/SMG of the given state. This returns a Value with the result, which is a boolean (1 or 0).
    * Note: this returns always false (0) if one of the 2 given Values is no valid address.
    *
-   * @param leftValue the left hand side address of the equality.
-   * @param rightValue the right hand side address of the equality.
+   * @param leftValue the left hand side address of the equality. Not allowed to be {@link
+   *     AddressExpression}.
+   * @param rightValue the right hand side address of the equality. Not allowed to be {@link
+   *     AddressExpression}.
    * @param state the current state in which the 2 values are address values.
    * @return a {@link Value} that is either 1 or 0 as true and false result of the equality.
    * @throws SMGException in case of critical errors
    */
   public Value checkEqualityForAddresses(Value leftValue, Value rightValue, SMGState state)
-      throws SMGException {
+      throws SMGException, SMGSolverException {
+    checkArgument(!(leftValue instanceof AddressExpression));
+    checkArgument(!(rightValue instanceof AddressExpression));
     Value isNotEqual = checkNonEqualityForAddresses(leftValue, rightValue, state);
-    if (isNotEqual.isUnknown()) {
+    if (!(isNotEqual instanceof NumericValue knownInequality)) {
       return isNotEqual;
     }
-    return isNotEqual.asNumericValue().bigIntegerValue().compareTo(BigInteger.ZERO) == 0
-        ? new NumericValue(1)
-        : new NumericValue(0);
+    if (knownInequality.bigIntegerValue().equals(BigInteger.ZERO)) {
+      return new NumericValue(1);
+    } else if (knownInequality.bigIntegerValue().equals(BigInteger.ONE)) {
+      return new NumericValue(0);
+    }
+    throw new SMGException("Disallowed C style numeric boolean value found: " + knownInequality);
   }
 
   /**
@@ -189,19 +218,20 @@ public class SMGCPAExpressionEvaluator {
    * @throws SMGException in case of critical errors
    */
   public Value checkNonEqualityForAddresses(Value leftValue, Value rightValue, SMGState state)
-      throws SMGException {
+      throws SMGException, SMGSolverException {
     ValueAndSMGState leftValueAndState = unpackAddressExpression(leftValue, state);
     leftValue = leftValueAndState.getValue();
     ValueAndSMGState rightValueAndState =
         unpackAddressExpression(rightValue, leftValueAndState.getState());
     rightValue = rightValueAndState.getValue();
     SMGState currentState = rightValueAndState.getState();
+
     // Check that both Values are truly addresses
     if (!isPointerValue(rightValue, currentState) || !isPointerValue(leftValue, currentState)) {
       return UnknownValue.getInstance();
     }
 
-    Preconditions.checkArgument(
+    checkArgument(
         !(leftValue instanceof AddressExpression) && !(rightValue instanceof AddressExpression));
     boolean isNotEqual = currentState.areNonEqualAddresses(leftValue, rightValue);
     return isNotEqual ? new NumericValue(1) : new NumericValue(0);
@@ -209,7 +239,7 @@ public class SMGCPAExpressionEvaluator {
 
   /**
    * Unpacks the {@link Value} iff it is a {@link AddressExpression}. Else returns the original. If
-   * the value is a AddressExpression with offset, a new pointer is created and mapped to a new
+   * the value is an AddressExpression with offset, a new pointer is created and mapped to a new
    * value that is returned.
    *
    * @param value a {@link Value} that may be a {@link AddressExpression}.
@@ -218,38 +248,42 @@ public class SMGCPAExpressionEvaluator {
    * @throws SMGException in case of critical errors.
    */
   public ValueAndSMGState unpackAddressExpression(Value value, SMGState state) throws SMGException {
-    if (!(value instanceof AddressExpression)) {
+    if (!(value instanceof AddressExpression addressExpr)) {
+      checkState(
+          !(value instanceof ConstantSymbolicExpression constValue)
+              || !(constValue.getValue() instanceof AddressExpression));
       return ValueAndSMGState.of(value, state);
     }
-    AddressExpression address1 = (AddressExpression) value;
-    Value offsetValue = address1.getOffset();
-    if (offsetValue.isNumericValue()
-        && offsetValue.asNumericValue().bigIntegerValue().compareTo(BigInteger.ZERO) == 0) {
-      return ValueAndSMGState.of(address1.getMemoryAddress(), state);
+
+    Value offsetValue = addressExpr.getOffset();
+    if (offsetValue instanceof NumericValue numOffset
+        && numOffset.bigIntegerValue().compareTo(BigInteger.ZERO) == 0) {
+      return ValueAndSMGState.of(addressExpr.getMemoryAddress(), state);
     } else {
       // Get the correct address with its offset in the SMGPointsToEdge
       Optional<SMGObjectAndOffsetMaybeNestingLvl> maybeTargetAndOffset =
-          state.getPointsToTarget(address1.getMemoryAddress());
+          state.getPointsToTarget(addressExpr.getMemoryAddress());
+      CType pointerType = state.getMemoryModel().getTypeForValue(addressExpr.getMemoryAddress());
+      checkNotNull(pointerType);
       if (maybeTargetAndOffset.isEmpty()) {
-        return ValueAndSMGState.ofUnknownValue(state);
+        return ValueAndSMGState.ofUnknownValue(
+            state, "Returned unknown value due to unknown target or offset in address evaluated.");
       }
       SMGObjectAndOffsetMaybeNestingLvl targetAndOffset = maybeTargetAndOffset.orElseThrow();
       SMGObject target = targetAndOffset.getSMGObject();
-      if (!offsetValue.isNumericValue()) {
+      if (!(offsetValue instanceof NumericValue numOffset)) {
         throw new SMGException(
             "Comparison of non numeric offset values not possible when comparing addresses.");
       }
       Value additionalOffset = targetAndOffset.getOffsetForObject();
-      if (!additionalOffset.isNumericValue()) {
-        return ValueAndSMGState.ofUnknownValue(state);
+      if (!(additionalOffset instanceof NumericValue numAdditionalOffset)) {
+        return ValueAndSMGState.ofUnknownValue(
+            state,
+            "Returned unknown value due to unknown offset value of some address in expression in.");
       }
-      BigInteger offset =
-          offsetValue
-              .asNumericValue()
-              .bigIntegerValue()
-              .add(additionalOffset.asNumericValue().bigIntegerValue());
+      Value offset = addBitOffsetValues(numOffset, numAdditionalOffset);
 
-      return searchOrCreatePointer(target, offset, state);
+      return searchOrCreatePointer(target, pointerType, offset, state);
     }
   }
 
@@ -264,31 +298,26 @@ public class SMGCPAExpressionEvaluator {
    * @return the offset in bits of a field as a {@link BigInteger}.
    */
   public BigInteger getFieldOffsetInBits(CType ownerExprType, String pFieldName) {
-    if (ownerExprType instanceof CElaboratedType) {
-
-      // CElaboratedType is either a struct, union or enum. getRealType returns the correct type
-      CType realType = ((CElaboratedType) ownerExprType).getRealType();
-
-      if (realType == null) {
-        // TODO: This is possible, i don't know when however, handle once i find out.
-        throw new AssertionError();
+    return switch (ownerExprType) {
+      case CElaboratedType cElaboratedType -> {
+        // CElaboratedType is either a struct, union or enum. getRealType returns the correct type
+        CType realType = cElaboratedType.getRealType();
+        if (realType == null) {
+          // TODO: This is possible, i don't know when however, handle once i find out.
+          throw new AssertionError();
+        }
+        yield getFieldOffsetInBits(realType, pFieldName);
       }
+      case CCompositeType cCompositeType ->
+          // Struct or Union type
+          machineModel.getFieldOffsetInBits(cCompositeType, pFieldName);
 
-      return getFieldOffsetInBits(realType, pFieldName);
-    } else if (ownerExprType instanceof CCompositeType) {
+      case CPointerType cPointerType ->
+          // structPointer -> field or (*structPointer).field
+          getFieldOffsetInBits(getCanonicalType(cPointerType.getType()), pFieldName);
 
-      // Struct or Union type
-      return machineModel.getFieldOffsetInBits((CCompositeType) ownerExprType, pFieldName);
-    } else if (ownerExprType instanceof CPointerType) {
-
-      // structPointer -> field or (*structPointer).field
-      CType type = getCanonicalType(((CPointerType) ownerExprType).getType());
-
-      return getFieldOffsetInBits(type, pFieldName);
-    }
-
-    // Should never happen
-    throw new AssertionError();
+      default -> throw new AssertionError();
+    };
   }
 
   /**
@@ -301,14 +330,35 @@ public class SMGCPAExpressionEvaluator {
    * @return the {@link Value} that is the address for the new heap memory region created with the
    *     size and the {@link SMGState} with the region (SMGObject) pointer and address Value added.
    */
-  public ValueAndSMGState createHeapMemoryAndPointer(SMGState pInitialSmgState, Value sizeInBits) {
+  public ValueAndSMGState createHeapMemoryAndPointer(
+      SMGState pInitialSmgState, Value sizeInBits, CType pointerType) {
     SMGObjectAndSMGState newObjectAndState = pInitialSmgState.copyAndAddNewHeapObject(sizeInBits);
     SMGObject newObject = newObjectAndState.getSMGObject();
     SMGState newState = newObjectAndState.getState();
 
     Value addressValue = SymbolicValueFactory.getInstance().newIdentifier(null);
     // New regions always have offset 0
-    SMGState finalState = newState.createAndAddPointer(addressValue, newObject, BigInteger.ZERO);
+    SMGState finalState =
+        newState.createAndAddPointer(
+            addressValue, newObject, new NumericValue(BigInteger.ZERO), pointerType);
+    return ValueAndSMGState.of(addressValue, finalState);
+  }
+
+  public ValueAndSMGState createExternalHeapMemoryAndPointer(
+      SMGState pInitialSmgState, Value sizeInBits, CType pointerType, String memoryLabel) {
+    SMGObjectAndSMGState newObjectAndState =
+        pInitialSmgState.copyAndAddNewHeapObject(sizeInBits, memoryLabel);
+    SMGObject newObject = newObjectAndState.getSMGObject();
+    SMGState newState = newObjectAndState.getState();
+    newState =
+        newState.copyAndReplaceMemoryModel(
+            newState.getMemoryModel().copyAndAddExternalObject(newObject));
+
+    Value addressValue = SymbolicValueFactory.getInstance().newIdentifier(null);
+    // New regions always have offset 0
+    SMGState finalState =
+        newState.createAndAddPointer(
+            addressValue, newObject, new NumericValue(BigInteger.ZERO), pointerType);
     return ValueAndSMGState.of(addressValue, finalState);
   }
 
@@ -321,14 +371,16 @@ public class SMGCPAExpressionEvaluator {
    * @return {@link ValueAndSMGState} of the pointer to the memory and its state.
    */
   public ValueAndSMGState createMallocZeroMemoryAndPointer(
-      SMGState pInitialSmgState, Value sizeInBits) {
+      SMGState pInitialSmgState, Value sizeInBits, CType pointerType) {
     SMGObjectAndSMGState newObjectAndState = pInitialSmgState.copyAndAddNewHeapObject(sizeInBits);
     SMGObject newObject = newObjectAndState.getSMGObject();
     SMGState newState = newObjectAndState.getState();
 
     Value addressValue = SymbolicValueFactory.getInstance().newIdentifier(null);
     // New regions always have offset 0
-    SMGState finalState = newState.createAndAddPointer(addressValue, newObject, BigInteger.ZERO);
+    SMGState finalState =
+        newState.createAndAddPointer(
+            addressValue, newObject, new NumericValue(BigInteger.ZERO), pointerType);
     SymbolicProgramConfiguration newSPC =
         finalState.getMemoryModel().setMemoryAsResultOfMallocZero(newObject);
     newSPC = newSPC.invalidateSMGObject(newObject, false);
@@ -346,19 +398,22 @@ public class SMGCPAExpressionEvaluator {
    * @return the {@link Value} that is the address for the new stack memory region created with the
    *     size and the {@link SMGState} with the region (SMGObject) pointer and address Value added.
    */
-  public ValueAndSMGState createStackMemoryAndPointer(SMGState pInitialSmgState, Value sizeInBits) {
+  public ValueAndSMGState createStackMemoryAndPointer(
+      SMGState pInitialSmgState, Value sizeInBits, CType pointerType) {
     SMGObjectAndSMGState newObjectAndState = pInitialSmgState.copyAndAddStackObject(sizeInBits);
     SMGObject newObject = newObjectAndState.getSMGObject();
     SMGState newState = newObjectAndState.getState();
 
     Value addressValue = SymbolicValueFactory.getInstance().newIdentifier(null);
     // New regions always have offset 0
-    SMGState finalState = newState.createAndAddPointer(addressValue, newObject, BigInteger.ZERO);
+    SMGState finalState =
+        newState.createAndAddPointer(
+            addressValue, newObject, new NumericValue(BigInteger.ZERO), pointerType);
     return ValueAndSMGState.of(addressValue, finalState);
   }
 
   /**
-   * This creates or finds and returns the address Value for the underyling expression. This also
+   * This creates or finds and returns the address Value for the underlying expression. This also
    * creates the pointers in the SMG if not yet created. Throws the exception only if either there
    * is no object or if nonsensical addresses are requested; i.e. &3; Used with the & operator for
    * example.
@@ -375,7 +430,7 @@ public class SMGCPAExpressionEvaluator {
     // only interesting in a failure case in which the analysis stops!
     SMGState currentState = pState;
     SMGCPAAddressVisitor addressVisitor =
-        new SMGCPAAddressVisitor(this, currentState, cfaEdge, logger, options);
+        new SMGCPAAddressVisitor(this, currentState, cfaEdge, logger);
     ImmutableList.Builder<ValueAndSMGState> resultBuilder = ImmutableList.builder();
     for (SMGStateAndOptionalSMGObjectAndOffset objectAndOffsetOrState :
         operand.accept(addressVisitor)) {
@@ -384,12 +439,11 @@ public class SMGCPAExpressionEvaluator {
       if (!objectAndOffsetOrState.hasSMGObjectAndOffset()) {
         // Functions are not declared, but the address might be requested anyway, so we have to
         // create the address
-        if (operand instanceof CIdExpression
+        if (operand instanceof CIdExpression cIdExpression
             && SMGCPAExpressionEvaluator.getCanonicalType(operand.getExpressionType())
                 instanceof CFunctionType) {
           currentState = objectAndOffsetOrState.getSMGState();
-          CFunctionDeclaration functionDcl =
-              (CFunctionDeclaration) ((CIdExpression) operand).getDeclaration();
+          CFunctionDeclaration functionDcl = (CFunctionDeclaration) cIdExpression.getDeclaration();
           Optional<SMGObject> functionObject = currentState.getObjectForFunction(functionDcl);
 
           if (functionObject.isEmpty()) {
@@ -401,26 +455,37 @@ public class SMGCPAExpressionEvaluator {
                   functionObject.orElseThrow(), currentState);
         } else {
           // This is not necessarily an error! If we can't get an address because a lookup is based
-          // on
-          // an unknown value for example. We create a dummy pointer in such cases that points
+          // on an unknown value for example. We create a dummy pointer in such cases that points
           // nowhere
-          // throw new SMG2Exception("No address could be created for the expression: " + operand);
-          // Try unknown first, wrapped in AddressExpr and see what happens
-          resultBuilder.add(ValueAndSMGState.ofUnknownValue(currentState));
+          resultBuilder.add(
+              ValueAndSMGState.ofUnknownValue(
+                  currentState,
+                  "Returned unknown value for address due to error in address creation in ",
+                  cfaEdge));
           continue;
         }
       }
       SMGObject target = objectAndOffsetOrState.getSMGObject();
       Value offset = objectAndOffsetOrState.getOffsetForObject();
-      if (!offset.isNumericValue()) {
-        // TODO: support symbolic offsets in the SMG
-        throw new SMGException("Symbolic offsets can currently not be saved in the SMG");
-        // resultBuilder.add(ValueAndSMGState.ofUnknownValue(objectAndOffsetOrState.getSMGState()));
-        // continue;
+      if (!(offset instanceof NumericValue)) {
+        if (!options.trackPredicates()) {
+          // Value analysis
+          resultBuilder.add(
+              ValueAndSMGState.ofUnknownValue(
+                  objectAndOffsetOrState.getSMGState(),
+                  "Symbolic offset when creating an address not supported in case"
+                      + " predicates are not tracked. Unknown value returned in ",
+                  cfaEdge));
+          continue;
+        }
       }
       // search for existing pointer first and return if found; else make a new one
       ValueAndSMGState addressAndState =
-          searchOrCreatePointer(target, offset.asNumericValue().bigIntegerValue(), currentState);
+          searchOrCreatePointer(
+              target,
+              SMGCPAExpressionEvaluator.getCanonicalType(operand.getExpressionType()),
+              offset,
+              currentState);
       resultBuilder.add(
           ValueAndSMGState.of(
               AddressExpression.withZeroOffset(
@@ -432,7 +497,7 @@ public class SMGCPAExpressionEvaluator {
 
   public List<ValueAndSMGState> createAddress(
       CRightHandSide operand, SMGState pState, CFAEdge cfaEdge) throws CPATransferException {
-    Preconditions.checkArgument(!(operand instanceof CFunctionCallExpression));
+    checkArgument(!(operand instanceof CFunctionCallExpression));
     return createAddress((CExpression) operand, pState, cfaEdge);
   }
 
@@ -450,19 +515,45 @@ public class SMGCPAExpressionEvaluator {
    *     representing an address to the target.
    * @throws SMGException in case of critical abstract memory materilization errors.
    */
-  public List<ValueAndSMGState> findOrcreateNewPointer(
-      Value targetAddress, BigInteger offsetInBits, SMGState pState) throws SMGException {
-    Preconditions.checkArgument(!(targetAddress instanceof AddressExpression));
+  public List<ValueAndSMGState> findOrCreateNewPointer(
+      Value targetAddress, BigInteger offsetInBits, CType targetAddressType, SMGState pState)
+      throws SMGException {
+    return findOrCreateNewPointer(
+        targetAddress, new NumericValue(offsetInBits), targetAddressType, pState);
+  }
+
+  /**
+   * Creates a new pointer (address) pointing to the result of *(targetAddress + offset). First
+   * searches for an existing pointer and only creates one if none is found. May return an unknown
+   * value with an error state if something goes wrong. Note: the address may have already an
+   * offset, this is respected and the new offset is the address offset + the entered offset.
+   *
+   * @param targetAddress the targets address {@link Value} (Not AddressExpression!) that should be
+   *     a valid address leading to a point-to-edge.
+   * @param offsetInBits the offset that is added to the address in bits.
+   * @param pState current {@link SMGState}.
+   * @return either an unknown {@link Value} and an error state, or a valid new {@link Value}
+   *     representing an address to the target.
+   * @throws SMGException in case of critical abstract memory materilization errors.
+   */
+  public List<ValueAndSMGState> findOrCreateNewPointer(
+      Value targetAddress, Value offsetInBits, CType targetAddressType, SMGState pState)
+      throws SMGException {
+    checkArgument(!(targetAddress instanceof AddressExpression));
 
     ImmutableList.Builder<ValueAndSMGState> returnBuilder = ImmutableList.builder();
     for (SMGStateAndOptionalSMGObjectAndOffset maybeTargetAndOffset :
         pState.dereferencePointer(targetAddress)) {
       if (!maybeTargetAndOffset.hasSMGObjectAndOffset()) {
         // The value is unknown and therefore does not point to a known memory location
-        returnBuilder.add(ValueAndSMGState.ofUnknownValue(maybeTargetAndOffset.getSMGState()));
+        returnBuilder.add(
+            ValueAndSMGState.ofUnknownValue(
+                maybeTargetAndOffset.getSMGState(),
+                "Returned unknown value due to unknown target or offset when creating a memory"
+                    + " address expression."));
         continue;
       }
-      // We don't want to materilize memory here?
+      // We don't want to materialize memory here?
       // pState = maybeTargetAndOffset.orElseThrow().getSMGState();
       SMGObject object = maybeTargetAndOffset.getSMGObject();
 
@@ -470,112 +561,34 @@ public class SMGCPAExpressionEvaluator {
       // The offset of the pointer used. (the pointer might point to an offset != 0, the other
       // offset needs to the added to that!)
       Value baseOffset = maybeTargetAndOffset.getOffsetForObject();
-      if (!baseOffset.isNumericValue()) {
-        returnBuilder.add(ValueAndSMGState.ofUnknownValue(maybeTargetAndOffset.getSMGState()));
+      if (!(baseOffset instanceof NumericValue) && !options.trackErrorPredicates()) {
+        returnBuilder.add(
+            ValueAndSMGState.ofUnknownValue(
+                maybeTargetAndOffset.getSMGState(),
+                "Returned unknown value due to unknown offset when creating a memory address"
+                    + " expression."));
         continue;
       }
-      BigInteger finalOffsetInBits =
-          baseOffset.asNumericValue().bigIntegerValue().add(offsetInBits);
+      Value finalOffsetInBits = addBitOffsetValues(baseOffset, offsetInBits);
+
+      // Casts can cause the type to not be CPointerType, but we don't want smaller types, as then
+      // some information about the pointer may be lost!
+      checkArgument(
+          targetAddressType instanceof CPointerType
+              || machineModel.getSizeof(targetAddressType).intValueExact()
+                  >= machineModel.getSizeof(machineModel.getPointerAsIntType()));
 
       // search for existing pointer first and return if found; else make a new one for the offset
       returnBuilder.add(
-          searchOrCreatePointer(object, finalOffsetInBits, maybeTargetAndOffset.getSMGState()));
+          searchOrCreatePointer(
+              object, targetAddressType, finalOffsetInBits, maybeTargetAndOffset.getSMGState()));
     }
     return returnBuilder.build();
   }
 
   public ValueAndSMGState searchOrCreatePointer(
-      SMGObject targetObject, BigInteger offsetInBits, SMGState pState) {
-    return pState.searchOrCreateAddress(targetObject, offsetInBits);
-  }
-
-  /**
-   * Creates a pointer from the numeric value entered on the state entered. The pointer is based on
-   * the states numeric address assumption. For numeric values less or equal to 0 a 0 pointer is
-   * returned. The pointers may also not be valid due to the offsets. This should optimally only be
-   * used in this, or a similar way (int *)(int)malloc(..);
-   *
-   * @param numericPointer {@link NumericValue} to be transformed into a pointer.
-   * @param state current {@link SMGState}
-   * @return {@link ValueAndSMGState} with a potential new state and a pointer value NOT wrapped in
-   *     a {@link AddressExpression}.
-   */
-  public ValueAndSMGState getPointerFromNumeric(Value numericPointer, SMGState state) {
-    Preconditions.checkArgument(numericPointer.isNumericValue());
-    if (numericPointer.asNumericValue().bigIntegerValue() != null) {
-      return getPointerFromNumeric(numericPointer.asNumericValue().bigIntegerValue(), state);
-    } else {
-      return ValueAndSMGState.ofUnknownValue(state);
-    }
-  }
-
-  /**
-   * @param numericPointer {@link BigInteger} to be transformed into a pointer.
-   * @param state current {@link SMGState}
-   * @return {@link ValueAndSMGState} with a potential new state and a pointer value NOT wrapped in
-   *     a {@link AddressExpression}.
-   */
-  private ValueAndSMGState getPointerFromNumeric(BigInteger numericPointer, SMGState state) {
-    // TODO: replace currentMemoryAssumptionMax with a better data structure
-    SMGObject bestObj = null;
-    if (numericPointer.compareTo(BigInteger.ZERO) <= 0) {
-      // negative or 0 -> invalid
-      return ValueAndSMGState.of(new NumericValue(0), state);
-    }
-    // bestDifFound = min dif to any boundary of memory!
-    @Nullable BigInteger bestDifFound = null;
-    // bestDifToMemBeginning is dif to current best mem region 0 offset, this can be negative!
-    BigInteger bestDifToMemBeginning = null;
-    for (Entry<SMGObject, BigInteger> entry :
-        state.getMemoryModel().getNumericAssumptionForMemoryRegionMap().entrySet()) {
-      // Search for the closest entry
-      BigInteger memoryRegionStart = entry.getValue();
-      SMGObject object = entry.getKey();
-      Value objSize = object.getSize();
-      if (!objSize.isNumericValue()) {
-        continue;
-      }
-      BigInteger memoryRegionEnd =
-          memoryRegionStart.add(object.getSize().asNumericValue().bigIntegerValue());
-      BigInteger difToZero = memoryRegionStart.subtract(numericPointer);
-      BigInteger difToEnd = memoryRegionEnd.subtract(numericPointer);
-      if (bestObj == null) {
-        bestObj = entry.getKey();
-        bestDifToMemBeginning = difToZero;
-        bestDifFound = difToZero;
-        if (bestDifFound.abs().compareTo(difToEnd.abs()) > 0) {
-          bestDifFound = difToEnd;
-        }
-        if (numericPointer.compareTo(memoryRegionStart) >= 0
-            && numericPointer.compareTo(memoryRegionEnd) < 0) {
-          // Inside mem region
-          break;
-        }
-
-      } else if (numericPointer.compareTo(memoryRegionStart) < 0) {
-        // smaller than obj
-        if (bestDifFound == null || difToZero.abs().compareTo(bestDifFound.abs()) < 0) {
-          bestDifFound = difToZero;
-          bestDifToMemBeginning = difToZero;
-          bestObj = object;
-        }
-
-      } else if (numericPointer.compareTo(memoryRegionEnd) > 0) {
-        // bigger than obj
-        if (bestDifFound == null || difToEnd.abs().compareTo(bestDifFound.abs()) < 0) {
-          bestDifFound = difToEnd;
-          bestDifToMemBeginning = difToZero;
-          bestObj = object;
-        }
-
-      } else {
-        // is inside object
-        bestObj = object;
-        bestDifToMemBeginning = difToZero;
-        break;
-      }
-    }
-    return searchOrCreatePointer(bestObj, bestDifToMemBeginning, state);
+      SMGObject targetObject, CType pointerType, Value offsetInBits, SMGState pState) {
+    return pState.searchOrCreateAddress(targetObject, pointerType, offsetInBits);
   }
 
   /**
@@ -584,35 +597,38 @@ public class SMGCPAExpressionEvaluator {
    * operator.
    *
    * @param variableName the variable name. The variable should exist, else an exception is thrown.
+   * @param type the type of the address created.
    * @param pState current {@link SMGState}
    * @return either unknown or a {@link Value} representing the address.
    */
   public ValueAndSMGState createAddressForLocalOrGlobalVariable(
-      String variableName, SMGState pState) {
+      String variableName, CType type, SMGState pState) {
     // Get the variable SMGObject
     Optional<SMGObjectAndOffsetMaybeNestingLvl> maybeObjectAndOffset =
         getTargetObjectAndOffset(pState, variableName, new NumericValue(BigInteger.ZERO));
     if (maybeObjectAndOffset.isEmpty()) {
       // TODO: improve error handling and add more specific exceptions to the visitor!
       // No address could be found
-      return ValueAndSMGState.ofUnknownValue(pState);
+      return ValueAndSMGState.ofUnknownValue(
+          pState,
+          "Returned unknown value due to unknown target or offset when creating a memory address"
+              + " expression for a local or global program variable: "
+              + variableName
+              + ".");
       // throw new SMG2Exception("No address could be created for the variable: " + variableName);
     }
     SMGObjectAndOffsetMaybeNestingLvl targetAndOffset = maybeObjectAndOffset.orElseThrow();
     SMGObject target = targetAndOffset.getSMGObject();
     Value offset = targetAndOffset.getOffsetForObject();
-    if (!offset.isNumericValue()) {
-      return ValueAndSMGState.ofUnknownValue(pState);
-    }
-    BigInteger numericOffset = offset.asNumericValue().bigIntegerValue();
+
     // search for existing pointer first and return if found
     Optional<SMGValue> maybeAddressValue =
-        pState.getMemoryModel().getAddressValueForPointsToTarget(target, numericOffset);
+        pState.getMemoryModel().getAddressValueForPointsToTarget(target, offset);
 
     if (maybeAddressValue.isPresent()) {
       Optional<Value> valueForSMGValue =
           pState.getMemoryModel().getValueFromSMGValue(maybeAddressValue.orElseThrow());
-      // Reuse pointer; there should never be a SMGValue without counterpart!
+      // Reuse pointer; there should never be an SMGValue without counterpart!
       // TODO: this might actually be expensive, check once this runs!
       return ValueAndSMGState.of(valueForSMGValue.orElseThrow(), pState);
     }
@@ -620,7 +636,7 @@ public class SMGCPAExpressionEvaluator {
     // If none is found, we need a new Value -> SMGValue mapping for the address + a new
     // PointsToEdge with the correct offset
     Value addressValue = SymbolicValueFactory.getInstance().newIdentifier(null);
-    SMGState newState = pState.createAndAddPointer(addressValue, target, numericOffset);
+    SMGState newState = pState.createAndAddPointer(addressValue, target, offset, type);
     return ValueAndSMGState.of(addressValue, newState);
   }
 
@@ -632,18 +648,20 @@ public class SMGCPAExpressionEvaluator {
    *
    * @param internalName internal name that should be unique.
    * @param sizeInBits size in bits for the memory region created.
+   * @param memoryType the type of the local
    * @return the Value leading to the created region (pointer) and the state with the pointer, value
    *     and the region added.
    * @throws CPATransferException may be thrown if i.e. there is no stackframe or the variable was
    *     not found (should never be possible).
    */
   public ValueAndSMGState createStackAllocation(
-      String internalName, Value sizeInBits, CType type, SMGState pState)
+      String internalName, Value sizeInBits, CType memoryType, SMGState pState)
       throws CPATransferException {
-    Preconditions.checkArgument(
-        !pState.getMemoryModel().getStackFrames().peek().containsVariable(internalName));
+    checkArgument(!pState.getMemoryModel().getStackFrames().peek().containsVariable(internalName));
     return createAddressForLocalOrGlobalVariable(
-        internalName, pState.copyAndAddLocalVariable(sizeInBits, internalName, type));
+        internalName,
+        CPointerType.POINTER_TO_VOID,
+        pState.copyAndAddLocalVariable(sizeInBits, internalName, memoryType));
   }
 
   /**
@@ -708,10 +726,32 @@ public class SMGCPAExpressionEvaluator {
       // If there is no object, the variable is not initialized
       SMGState errorState = initialState.withUninitializedVariableUsage(varName);
       // The Value does not matter here as the error state should always end the analysis
-      return ImmutableList.of(ValueAndSMGState.ofUnknownValue(errorState));
+      return ImmutableList.of(
+          ValueAndSMGState.ofUnknownValue(
+              errorState,
+              "Returned unknown value due to unknown target when creating a memory address"
+                  + " expression for a local or global program variable: "
+                  + varName
+                  + "."));
+    }
+    SMGState currentState = initialState;
+    if (!initialState.getMemoryModel().isObjectValid(maybeObject.orElseThrow())) {
+      // live vars may have invalidated this var because it's useless. The read should of course
+      // still be valid!
+      // TODO: add sanity check for live vars. But C does not allow access to invalidated stack vars
+      // anyway....
+      currentState =
+          initialState.copyAndReplaceMemoryModel(
+              initialState.getMemoryModel().validateSMGObject(maybeObject.orElseThrow()));
     }
     return readValue(
-        initialState, maybeObject.orElseThrow(), offsetInBits, sizeInBits, readType, materialize);
+        currentState,
+        maybeObject.orElseThrow(),
+        offsetInBits,
+        sizeInBits,
+        readType,
+        materialize,
+        null);
   }
 
   /**
@@ -734,9 +774,32 @@ public class SMGCPAExpressionEvaluator {
       BigInteger pSizeInBits,
       CType readType)
       throws SMGException, SMGSolverException {
+    return readValueWithPointerDereference(
+        pState, pointerValueToDeref, pOffset, pSizeInBits, readType, null);
+  }
 
-    // Offsets are always interpreted as int in C
-    // CType offsetType = CNumericTypes.INT;
+  /**
+   * Read the value at the address of the supplied {@link Value} at the offset with the size (type
+   * size) given.
+   *
+   * @param pState current {@link SMGState}.
+   * @param pointerValueToDeref the {@link Value} for the address of the memory to be read. This
+   *     should map to a known {@link SMGObject} or a {@link SMGPointsToEdge}.
+   * @param pOffset the offset as {@link BigInteger} in bits where to start reading in the object.
+   * @param pSizeInBits the size of the type to read in bits as {@link BigInteger}.
+   * @param readType the type of the read value before casts etc. Used to determine union float
+   *     conversion.
+   * @return {@link ValueAndSMGState} tuple for the read {@link Value} and the new {@link SMGState}.
+   */
+  public List<ValueAndSMGState> readValueWithPointerDereference(
+      SMGState pState,
+      Value pointerValueToDeref,
+      Value pOffset,
+      BigInteger pSizeInBits,
+      CType readType,
+      CExpression exprReading)
+      throws SMGException, SMGSolverException {
+
     ImmutableList.Builder<ValueAndSMGState> returnBuilder = ImmutableList.builder();
     // Get the SMGObject for the value
     for (SMGStateAndOptionalSMGObjectAndOffset maybeTargetAndOffset :
@@ -748,7 +811,11 @@ public class SMGCPAExpressionEvaluator {
                 .getSMGState()
                 .withUnknownPointerDereferenceWhenReading(pointerValueToDeref);
 
-        returnBuilder.add(ValueAndSMGState.ofUnknownValue(errorState));
+        returnBuilder.add(
+            ValueAndSMGState.ofUnknownValue(
+                errorState,
+                "Returned unknown value due to unknown target or offset when reading a value with"
+                    + " invalid pointer dereference."));
         continue;
       }
       pState = maybeTargetAndOffset.getSMGState();
@@ -756,16 +823,20 @@ public class SMGCPAExpressionEvaluator {
 
       // The object may be null if no such object exists, check and log if 0
       if (object.isZero()) {
-        SMGState errorState = pState.withNullPointerDereferenceWhenReading(object);
-        returnBuilder.add(ValueAndSMGState.ofUnknownValue(errorState));
+        SMGState errorState =
+            pState.withNullPointerDereferenceWhenReading(exprReading.toQualifiedASTString());
+        returnBuilder.add(
+            ValueAndSMGState.ofUnknownValue(
+                errorState, "Returned unknown value due to null-pointer dereference."));
         continue;
       }
 
       // The offset of the pointer used. (the pointer might point to an offset != 0, the other
       // offset  needs to the added to that!)
-      Value finalOffset = addOffsetValues(pOffset, maybeTargetAndOffset.getOffsetForObject());
+      Value finalOffset = addBitOffsetValues(pOffset, maybeTargetAndOffset.getOffsetForObject());
 
-      returnBuilder.addAll(readValue(pState, object, finalOffset, pSizeInBits, readType, true));
+      returnBuilder.addAll(
+          readValue(pState, object, finalOffset, pSizeInBits, readType, true, exprReading));
     }
     return returnBuilder.build();
   }
@@ -796,10 +867,8 @@ public class SMGCPAExpressionEvaluator {
         // int concreteListSize = targetAbstrList.getMinLength();
         int pointerToDerefNestingLvl = innerState.getMemoryModel().getNestingLevel(value);
         if (0 == pointerToDerefNestingLvl
-            && pOffsetInBits.isNumericValue()
-            && targetAbstrList
-                .getNextOffset()
-                .equals(pOffsetInBits.asNumericValue().bigIntegerValue())) {
+            && pOffsetInBits instanceof NumericValue numOffsetInBits
+            && targetAbstrList.getNextOffset().equals(numOffsetInBits.bigIntegerValue())) {
           // Access to the last list elements next pointer
           return ImmutableList.of(
               SMGStateAndOptionalSMGObjectAndOffset.of(targetObjWOMat, pOffsetInBits, innerState));
@@ -815,7 +884,7 @@ public class SMGCPAExpressionEvaluator {
         continue;
       }
 
-      Value finalOffset = addOffsetValues(targetAndOffset.getOffsetForObject(), pOffsetInBits);
+      Value finalOffset = addBitOffsetValues(targetAndOffset.getOffsetForObject(), pOffsetInBits);
 
       returnBuilder.add(
           SMGStateAndOptionalSMGObjectAndOffset.of(
@@ -868,14 +937,20 @@ public class SMGCPAExpressionEvaluator {
    * @param leftPointer {@link Value} left hand side pointer in the minus operation.
    * @param rightPointer {@link Value} right hand side pointer in the minus operation.
    * @return Either distance as {@link NumericValue} or {@link UnknownValue}.
-   * @throws SMGException in case of critical list materilization errors
+   * @throws SMGException in case of critical list materialization errors
    */
   public List<ValueAndSMGState> calculateAddressDistance(
       SMGState state, Value leftPointer, Value rightPointer) throws SMGException {
     SymbolicProgramConfiguration spc = state.getMemoryModel();
     if (!spc.isPointer(leftPointer) || !spc.isPointer(rightPointer)) {
+      // At least one should be a pointer, else there was an error on the way here!
+      checkArgument(spc.isPointer(leftPointer) || spc.isPointer(rightPointer));
       // Not known or not known as a pointer, return nothing
-      return ImmutableList.of(ValueAndSMGState.ofUnknownValue(state));
+      return ImmutableList.of(
+          ValueAndSMGState.ofUnknownValue(
+              state,
+              "Returned unknown value due non-address argument when calculating address"
+                  + " distance in pointer arithmetics."));
     }
     ImmutableList.Builder<ValueAndSMGState> returnBuilder = ImmutableList.builder();
     // We can only compare the underlying SMGObject for equality as the Values are distinct if they
@@ -884,7 +959,11 @@ public class SMGCPAExpressionEvaluator {
     for (SMGStateAndOptionalSMGObjectAndOffset leftTargetAndOffset :
         state.dereferencePointer(leftPointer)) {
       if (!leftTargetAndOffset.hasSMGObjectAndOffset()) {
-        returnBuilder.add(ValueAndSMGState.ofUnknownValue(leftTargetAndOffset.getSMGState()));
+        returnBuilder.add(
+            ValueAndSMGState.ofUnknownValue(
+                leftTargetAndOffset.getSMGState(),
+                "Returned unknown value due to unknown target or offset when calculating address"
+                    + " distance in pointer arithmetics."));
         continue;
       }
 
@@ -892,7 +971,11 @@ public class SMGCPAExpressionEvaluator {
       for (SMGStateAndOptionalSMGObjectAndOffset rightTargetAndOffset :
           state.dereferencePointer(rightPointer)) {
         if (!rightTargetAndOffset.hasSMGObjectAndOffset()) {
-          returnBuilder.add(ValueAndSMGState.ofUnknownValue(rightTargetAndOffset.getSMGState()));
+          returnBuilder.add(
+              ValueAndSMGState.ofUnknownValue(
+                  rightTargetAndOffset.getSMGState(),
+                  "Returned unknown value due to unknown target or offset when calculating address"
+                      + " distance in pointer arithmetics."));
           continue;
         }
 
@@ -900,38 +983,57 @@ public class SMGCPAExpressionEvaluator {
         SMGObject leftTarget = leftTargetAndOffset.getSMGObject();
         SMGObject rightTarget = rightTargetAndOffset.getSMGObject();
         if (!leftTarget.equals(rightTarget)) {
-          returnBuilder.add(ValueAndSMGState.ofUnknownValue(state));
+          returnBuilder.add(
+              ValueAndSMGState.ofUnknownValue(
+                  state,
+                  "Returned unknown value due to addresses not originating from same memory"
+                      + " allocating function call when calculating address distance in pointer"
+                      + " arithmetics."));
           continue;
         }
-        // int because this is always an int
 
-        // TODO: handle this symbolically
         Value rightOffset = rightTargetAndOffset.getOffsetForObject();
         Value leftOffset = leftTargetAndOffset.getOffsetForObject();
-        if (!rightOffset.isNumericValue() && !leftOffset.isNumericValue()) {
-          returnBuilder.add(ValueAndSMGState.ofUnknownValue(state));
+        Value distance;
+        if (!(rightOffset instanceof NumericValue numRightOffset)
+            || !(leftOffset instanceof NumericValue numLeftOffset)) {
+          if (!options.trackPredicates()) {
+            returnBuilder.add(
+                ValueAndSMGState.ofUnknownValue(
+                    state,
+                    "Returned unknown value due to unknown offset when calculating address"
+                        + " distance in pointer arithmetics."));
+            break;
+          }
+          CType addressDistanceType = getCTypeForBitPreciseMemoryAddresses();
+          SymbolicExpression leftOffsetSym =
+              ConstantSymbolicExpression.of(leftOffset, addressDistanceType);
+          SymbolicExpression rightOffsetSym =
+              ConstantSymbolicExpression.of(rightOffset, addressDistanceType);
+          distance =
+              SubtractionExpression.of(
+                  leftOffsetSym, rightOffsetSym, addressDistanceType, addressDistanceType);
+        } else {
+          distance =
+              new NumericValue(
+                  numLeftOffset
+                      .bigIntegerValue()
+                      .subtract(numRightOffset.bigIntegerValue())
+                      .intValue());
         }
-        returnBuilder.add(
-            ValueAndSMGState.of(
-                new NumericValue(
-                    leftOffset
-                        .asNumericValue()
-                        .bigIntegerValue()
-                        .subtract(rightOffset.asNumericValue().bigIntegerValue())
-                        .intValue()),
-                state));
+        returnBuilder.add(ValueAndSMGState.of(distance, state));
       }
     }
     return returnBuilder.build();
   }
 
   /**
-   * This is the most general read that should be used in the end by all read smg methods that need
+   * This is the most general read that should be used in the end by all read SMG methods that need
    * checks! This method checks that the offset and size of the read are in range and that the used
    * objects are valid. Might materialize a list! Might use an SMT solver if error predicates are
    * tracked and the offset is not numeric.
    *
-   * @param currentState the current {@link SMGState}.
+   * @param initialState the current {@link SMGState}.
    * @param object the {@link SMGObject} to be read from.
    * @param offsetValueInBits the offset in bits as {@link Value}.
    * @param sizeInBits size of the read value in bits as {@link BigInteger}.
@@ -942,40 +1044,41 @@ public class SMGCPAExpressionEvaluator {
    * @return {@link ValueAndSMGState} bundeling the most up-to-date state and the read value.
    * @throws SMGException for critical errors when materializing lists.
    */
-  private List<ValueAndSMGState> readValue(
-      SMGState currentState,
+  public List<ValueAndSMGState> readValue(
+      SMGState initialState,
       SMGObject object,
       Value offsetValueInBits,
       BigInteger sizeInBits,
       @Nullable CType readType,
-      boolean materialize)
+      boolean materialize,
+      CExpression exprReading)
       throws SMGException, SMGSolverException {
+    initialState.getMemoryModel().checkReadBlackList(object);
+    SMGState currentState = initialState;
     // Check that the offset and offset + size actually fit into the SMGObject
     Value objectSize = object.getSize();
     BigInteger offsetInBits;
-    if (offsetValueInBits.isNumericValue() && objectSize.isNumericValue()) {
+    if (offsetValueInBits instanceof NumericValue numOffsetValueInBits
+        && objectSize instanceof NumericValue numObjectSize) {
       // Typical read with known offset
-      offsetInBits = offsetValueInBits.asNumericValue().bigIntegerValue();
+      offsetInBits = numOffsetValueInBits.bigIntegerValue();
 
       boolean doesNotFitIntoObject =
           offsetInBits.compareTo(BigInteger.ZERO) < 0
-              || offsetInBits
-                      .add(sizeInBits)
-                      .compareTo(objectSize.asNumericValue().bigIntegerValue())
-                  > 0;
+              || offsetInBits.add(sizeInBits).compareTo(numObjectSize.bigIntegerValue()) > 0;
 
       if (doesNotFitIntoObject) {
         // Field read does not fit size of declared Memory
         SMGState errorState = currentState.withOutOfRangeRead(object, offsetInBits, sizeInBits);
         // Unknown value that should not be used with an error state that should stop the analysis
-        return ImmutableList.of(ValueAndSMGState.ofUnknownValue(errorState));
+        return ImmutableList.of(
+            ValueAndSMGState.ofUnknownValue(
+                errorState, "Returned unknown value due to out-of-range read operation."));
       }
 
     } else if (options.trackErrorPredicates()) {
       // Use an SMT solver to argue about the offset/size validity
-      CType calcTypeForMemAccess =
-          calculateSymbolicMemoryBoundaryCheckType(
-              object.getSize(), offsetValueInBits, machineModel);
+      CType calcTypeForMemAccess = getCTypeForBitPreciseMemoryAddresses();
       final ConstraintFactory constraintFactory =
           ConstraintFactory.getInstance(currentState, machineModel, logger, options, this, null);
       final Collection<Constraint> newConstraints =
@@ -998,27 +1101,35 @@ public class SMGCPAExpressionEvaluator {
         // Unknown value that should not be used with an error state that should stop the analysis
         return ImmutableList.of(
             ValueAndSMGState.ofUnknownValue(
-                currentState.withOutOfRangeRead(object, offsetValueInBits, sizeInBits)));
+                currentState.withOutOfRangeRead(object, offsetValueInBits, sizeInBits),
+                "Returned unknown value due to out-of-range read operation."));
       }
-      if (!offsetValueInBits.isNumericValue()) {
+
+      if (!(offsetValueInBits instanceof NumericValue numOffsetValueInBits)) {
         // We can't discern the read value, but the read itself was safe
-        return ImmutableList.of(ValueAndSMGState.ofUnknownValue(currentState));
+        return currentState.handleSymbolicOffsetForReadOperation(
+            object, offsetValueInBits, sizeInBits, exprReading, null, currentState);
       }
       // Symbolic size, but concrete offset, we can actually read
-      offsetInBits = offsetValueInBits.asNumericValue().bigIntegerValue();
+      offsetInBits = numOffsetValueInBits.bigIntegerValue();
 
     } else {
-      if (!offsetValueInBits.isNumericValue()) {
+      if (!(offsetValueInBits instanceof NumericValue)) {
         // Unknown offset -> invalid read due to over approximation
         SMGState errorState = currentState.withUnknownOffsetMemoryAccess();
         // Unknown value that should not be used with an error state that should stop the analysis
-        return ImmutableList.of(ValueAndSMGState.ofUnknownValue(errorState));
+        return ImmutableList.of(
+            ValueAndSMGState.ofUnknownValue(
+                errorState,
+                "Returned unknown value due to out-of-range read operation with unknown offset."));
       } else {
         // Unknown size -> invalid read due to over approximation
         // Unknown value that should not be used with an error state that should stop the analysis
         return ImmutableList.of(
             ValueAndSMGState.ofUnknownValue(
-                currentState.withOutOfRangeRead(object, offsetValueInBits, sizeInBits)));
+                currentState.withOutOfRangeRead(object, offsetValueInBits, sizeInBits),
+                "Returned unknown value due to out-of-range read operation with unknown size of"
+                    + " read."));
       }
     }
 
@@ -1039,23 +1150,22 @@ public class SMGCPAExpressionEvaluator {
   private ValueAndSMGState readValueWithoutMaterialization(
       SMGState currentState, SMGObject object, Value offsetValueInBits, BigInteger sizeInBits)
       throws SMGSolverException, SMGException {
-    // TODO: this can be refacored with readValue, so that the checks are 1 method
+    // TODO: this can be refactored with readValue, so that the checks are 1 method
     Value objectSize = object.getSize();
-    if (offsetValueInBits.isNumericValue() && objectSize.isNumericValue()) {
+    if (offsetValueInBits instanceof NumericValue numOffsetValueInBits
+        && objectSize instanceof NumericValue numObjectSize) {
       // Typical read with known offset
-      BigInteger offsetInBits = offsetValueInBits.asNumericValue().bigIntegerValue();
+      BigInteger offsetInBits = numOffsetValueInBits.bigIntegerValue();
       boolean doesNotFitIntoObject =
           offsetInBits.compareTo(BigInteger.ZERO) < 0
-              || offsetInBits
-                      .add(sizeInBits)
-                      .compareTo(objectSize.asNumericValue().bigIntegerValue())
-                  > 0;
+              || offsetInBits.add(sizeInBits).compareTo(numObjectSize.bigIntegerValue()) > 0;
 
       if (doesNotFitIntoObject) {
         // Field read does not fit size of declared Memory
         SMGState errorState = currentState.withOutOfRangeRead(object, offsetInBits, sizeInBits);
         // Unknown value that should not be used with an error state that should stop the analysis
-        return ValueAndSMGState.ofUnknownValue(errorState);
+        return ValueAndSMGState.ofUnknownValue(
+            errorState, "Returned unknown value due to out of range read.");
       }
 
       // The read in SMGState checks for validity and external allocation
@@ -1085,22 +1195,29 @@ public class SMGCPAExpressionEvaluator {
       if (satisfiabilityAndSMGState.isSAT()) {
         // Unknown value that should not be used with an error state that should stop the analysis
         return ValueAndSMGState.ofUnknownValue(
-            currentState.withOutOfRangeRead(object, offsetValueInBits, sizeInBits));
+            currentState.withOutOfRangeRead(object, offsetValueInBits, sizeInBits),
+            "Returned unknown value due to unknown size of read operation with out of range read.");
       }
 
       // We can't discern the read value, but the read itself was safe
-      return ValueAndSMGState.ofUnknownValue(currentState);
+      return ValueAndSMGState.ofUnknownValue(
+          currentState,
+          "Returned unknown value due to unknown size or offset in read operation with safe read.");
 
     } else {
-      if (!offsetValueInBits.isNumericValue()) {
+      if (!(offsetValueInBits instanceof NumericValue)) {
         // Unknown offset -> invalid read due to over approximation
         SMGState errorState = currentState.withUnknownOffsetMemoryAccess();
         // Unknown value that should not be used with an error state that should stop the analysis
-        return ValueAndSMGState.ofUnknownValue(errorState);
+        return ValueAndSMGState.ofUnknownValue(
+            errorState,
+            "Returned unknown value due to unknown offset of read operation with out of range"
+                + " read.");
       } else {
         // Unknown size
         return ValueAndSMGState.ofUnknownValue(
-            currentState.withOutOfRangeRead(object, offsetValueInBits, sizeInBits));
+            currentState.withOutOfRangeRead(object, offsetValueInBits, sizeInBits),
+            "Returned unknown value due to unknown size of read operation with out of range read.");
       }
     }
   }
@@ -1131,7 +1248,7 @@ public class SMGCPAExpressionEvaluator {
         // So to evade more expensive SAT checks, we just check the constraint on its own.
         currentState = currentState.updateLastCheckedMemoryBounds(constraint);
         SolverResult satResAndModel =
-            solver.checkUnsat(
+            solver.checkUnsatWithFreshSolver(
                 currentState.getConstraints().copyWithNew(constraint), stackFrameFunctionName);
         if (satResAndModel.isSAT()) {
           return SatisfiabilityAndSMGState.of(
@@ -1152,7 +1269,7 @@ public class SMGCPAExpressionEvaluator {
    * The type given should be the type of the size argument of a memory allocation function (e.g.
    * malloc(pExpressionType)). It is then promoted to a type that can handle the bit size
    * calculation from the byte size given. Allocation functions usually use size_t type (uint), if
-   * we multiply by 8 this might overflow, so we use a larger type).
+   * we multiply by 8 this might overflow, so we use a larger type.
    *
    * @param pExpressionType size type of argument of a memory allocation function (e.g.
    *     malloc(pExpressionType))
@@ -1164,14 +1281,15 @@ public class SMGCPAExpressionEvaluator {
       CType pExpressionType, MachineModel pMachineModel) throws SMGException {
     CType canonicalType = getCanonicalType(pExpressionType);
     // TODO: this fails for larger types and types that are non numeric (e.g. structs)
-    if (!(canonicalType instanceof CSimpleType)
-        || ((CSimpleType) canonicalType).getType().equals(CBasicType.UNSPECIFIED)
-        || ((CSimpleType) canonicalType).getType().isFloatingPointType()) {
+    if (!((canonicalType instanceof CPointerType) || (canonicalType instanceof CSimpleType))
+        || ((canonicalType instanceof CSimpleType cst)
+            && cst.getType().equals(CBasicType.UNSPECIFIED)
+            && cst.getType().isFloatingPointType())) {
       throw new SMGException(
           "Unhandled type: " + canonicalType + "; in symbolic memory size calculation.");
     }
 
-    if (((CSimpleType) canonicalType).hasLongLongSpecifier()) {
+    if (canonicalType instanceof CSimpleType simpleType && simpleType.hasLongLongSpecifier()) {
       // This might happen due to a cast.
       // We would need to handle this with casting the source of this type to size_t
       //   and then wrapping that with the long long type.
@@ -1182,45 +1300,56 @@ public class SMGCPAExpressionEvaluator {
     if (pMachineModel.getSizeof(canonicalType).intValueExact()
         >= pMachineModel.getSizeof(CNumericTypes.LONG_LONG_INT)) {
       return new CSimpleType(
-          false, false, CBasicType.INT128, false, false, true, false, false, false, false);
+          CTypeQualifiers.NONE, CBasicType.INT128, false, false, true, false, false, false, false);
     }
 
     return CNumericTypes.LONG_LONG_INT;
   }
 
-  public static CType calculateSymbolicMemoryBoundaryCheckType(
-      Value objSizeInBits, Value writeOffsetInBits, MachineModel pMachineModel)
-      throws SMGException {
-    CType calcTypeForMemAccess = null;
-    if (objSizeInBits instanceof SymbolicExpression symSize) {
-      calcTypeForMemAccess = (CType) symSize.getType();
+  /**
+   * Used for correct symbolic offset calculations. Always at least 3 bit larger than the current
+   * size of addresses to avoid overflows in the calculation of addresses. Note: When using a
+   * symbolic offset that's transformed to bit size, the original value itself needs its original
+   * correct type! (Usually INT128 or LONG_LONG_INT)
+   *
+   * @return a type that's at least 3 bit larger than the current size of addresses.
+   */
+  public CType getCTypeForBitPreciseMemoryAddresses() {
+    return BIT_PRECISE_MEMORY_ADDRESS_TYPE;
+  }
+
+  /**
+   * Used for correct symbolic offset calculations. Always at least 3 bit larger than the current
+   * size of addresses to avoid overflows in the calculation of addresses. Note: When using a
+   * symbolic offset that's transformed to bit size, the original value itself needs its original
+   * correct type!
+   *
+   * @return a type that's at least 3 bit larger than the current size of addresses.
+   */
+  private static CType getBitPreciseMemoryAddressType(MachineModel pMachineModel) {
+    CType memoryAddressTypeInBytes = CPointerType.POINTER_TO_CHAR;
+    int sizeOfMemoryAddressTypeInBits =
+        pMachineModel.getSizeofInBits(memoryAddressTypeInBytes).intValueExact();
+    int sizeOfLongLongInt = pMachineModel.getSizeofInBits(CNumericTypes.LONG_LONG_INT);
+    if (sizeOfMemoryAddressTypeInBits <= (sizeOfLongLongInt + 3)) {
+      CType longDongInt =
+          new CSimpleType(
+              CTypeQualifiers.NONE,
+              CBasicType.INT128,
+              false,
+              false,
+              true,
+              false,
+              false,
+              false,
+              false);
+      checkArgument(
+          sizeOfMemoryAddressTypeInBits
+              < (pMachineModel.getSizeofInBits(longDongInt).intValueExact() + 3));
+      return longDongInt;
     }
-    if (writeOffsetInBits instanceof SymbolicExpression symOffset) {
-      if (calcTypeForMemAccess != null) {
-        int sizeOfSizeType = pMachineModel.getSizeof(calcTypeForMemAccess).intValueExact();
-        int sizeOfOffsetType = pMachineModel.getSizeof((CType) symOffset.getType()).intValueExact();
-        boolean signedSizeType = ((CSimpleType) calcTypeForMemAccess).hasSignedSpecifier();
-        boolean signedOffsetType = ((CSimpleType) symOffset.getType()).hasSignedSpecifier();
-        if (sizeOfSizeType < sizeOfOffsetType) {
-          calcTypeForMemAccess = (CType) symOffset.getType();
-        } else if (sizeOfSizeType == sizeOfOffsetType) {
-          // If one is signed and the other isn't, we need a larger type that's signed
-          if (signedSizeType != signedOffsetType) {
-            if (pMachineModel.getSizeof(CNumericTypes.LONG_LONG_INT) > sizeOfSizeType) {
-              calcTypeForMemAccess = CNumericTypes.LONG_LONG_INT;
-            } else {
-              throw new SMGException(
-                  "Error in type size calculation for symbolic offset/size comparison when writing"
-                      + " a value.");
-            }
-          }
-        }
-      } else {
-        calcTypeForMemAccess = (CType) symOffset.getType();
-      }
-    }
-    Preconditions.checkNotNull(calcTypeForMemAccess);
-    return calcTypeForMemAccess;
+
+    return CNumericTypes.LONG_LONG_INT;
   }
 
   /**
@@ -1240,16 +1369,71 @@ public class SMGCPAExpressionEvaluator {
   public SatisfiabilityAndSMGState checkIsUnsatAndAddConstraint(
       Constraint newConstraint, String stackFrameFunctionName, SMGState currentState)
       throws SMGSolverException {
+    return checkIsUnsatAndAddConstraints(
+        ImmutableList.of(newConstraint), stackFrameFunctionName, currentState);
+  }
+
+  /**
+   * Returns false for SAT. True for UNSAT. Checks each given constraint individually as a memory
+   * access constraint (error constraint). The constraint will be added to the constraints of the
+   * state for SAT cases except for trivial SAT cases.
+   *
+   * @param newConstraints list of new {@link Constraint}s to be checked/added to the {@link
+   *     SMGState}.
+   * @param stackFrameFunctionName {@link String} name of current Stackframe
+   * @param currentState current {@link SMGState}.
+   * @return BooleanAndSMGState with the bool as isUnsat and the State possibly with new constraints
+   *     added to the error predicates (not regular constraints) if they were not trivial, or
+   *     possibly a model added for SAT.
+   * @throws SMGSolverException for {@link InterruptedException}, {@link SolverException} or {@link
+   *     UnrecognizedCodeException} wrapped.
+   */
+  public SatisfiabilityAndSMGState checkIsUnsatAndAddConstraints(
+      List<Constraint> newConstraints, String stackFrameFunctionName, SMGState currentState)
+      throws SMGSolverException {
     try {
       // If a constraint is trivial, its satisfiability is not influenced by other constraints.
       // So to evade more expensive SAT checks, we just check the constraint on its own.
+      // TODO: think about reusing the solver
       SolverResult satResAndModel =
-          solver.checkUnsat(
-              currentState.getConstraints().copyWithNew(newConstraint), stackFrameFunctionName);
+          solver.checkUnsatWithFreshSolver(
+              currentState.getConstraints().copyWithNew(newConstraints), stackFrameFunctionName);
       if (satResAndModel.satisfiability().equals(Satisfiability.SAT)) {
-        if (!newConstraint.isTrivial()) {
-          currentState = currentState.addConstraint(newConstraint);
+        for (Constraint newConstraint : newConstraints) {
+          if (!newConstraint.isTrivial()) {
+            currentState = currentState.addConstraint(newConstraint);
+          }
         }
+        return SatisfiabilityAndSMGState.of(
+            satResAndModel.satisfiability(),
+            currentState.replaceModelAndDefAssignmentAndCopy(
+                satResAndModel.definiteAssignments(), satResAndModel.model()));
+      }
+
+    } catch (InterruptedException | SolverException | UnrecognizedCodeException e) {
+      throw new SMGSolverException(e, currentState);
+    }
+
+    // trivial fallthrough and UNSAT
+    return SatisfiabilityAndSMGState.of(Satisfiability.UNSAT, currentState);
+  }
+
+  /**
+   * Checks satisfiability of all relevant constraints to the last added {@link Constraint} in the
+   * given {@link SMGState}. Only the last added constraint ({@link
+   * SMGState#getLastAddedConstraint()}), as well as the constraints that transitively share
+   * symbolic identifiers with it, are checked for satisfiability. The returned {@link SMGState}s
+   * symbolic value assignments and definite assignments are updated to the model returned by the
+   * solver for {@link Satisfiability#SAT} results.
+   */
+  public SatisfiabilityAndSMGState checkIsUnsatWithCurrentConstraints(SMGState currentState)
+      throws SMGSolverException {
+    try {
+      // TODO: think about reusing the solver
+      SolverResult satResAndModel =
+          solver.checkUnsatWithFreshSolver(
+              currentState.getConstraints(), currentState.getStackFrameTopFunctionName());
+      if (satResAndModel.satisfiability().equals(Satisfiability.SAT)) {
         return SatisfiabilityAndSMGState.of(
             satResAndModel.satisfiability(),
             currentState.replaceModelAndDefAssignmentAndCopy(
@@ -1279,13 +1463,12 @@ public class SMGCPAExpressionEvaluator {
   public List<SMGState> writeValueToExpression(
       CFAEdge edge, CExpression leftHandSideValue, Value valueToWrite, SMGState currentState)
       throws CPATransferException {
-    Value sizeInBits = new NumericValue(getBitSizeof(currentState, leftHandSideValue));
+    Value sizeInBits = getBitSizeof(currentState, leftHandSideValue, edge);
     ImmutableList.Builder<SMGState> successorsBuilder = ImmutableList.builder();
     // Get the memory for the left hand side variable
     // Write the return value into the left hand side variable
     for (SMGStateAndOptionalSMGObjectAndOffset variableMemoryAndOffsetOrState :
-        leftHandSideValue.accept(
-            new SMGCPAAddressVisitor(this, currentState, edge, logger, options))) {
+        leftHandSideValue.accept(new SMGCPAAddressVisitor(this, currentState, edge, logger))) {
       if (!variableMemoryAndOffsetOrState.hasSMGObjectAndOffset()) {
         // throw new SMG2Exception("No memory found to assign the value to.");
         successorsBuilder.add(variableMemoryAndOffsetOrState.getSMGState());
@@ -1296,7 +1479,7 @@ public class SMGCPAExpressionEvaluator {
       Value offset = variableMemoryAndOffsetOrState.getOffsetForObject();
 
       ValueAndSMGState castedValueAndState =
-          new SMGCPAValueVisitor(this, currentState, edge, logger, options)
+          new SMGCPAValueVisitor(this, currentState, edge, logger)
               .castCValue(valueToWrite, leftHandSideValue.getExpressionType(), currentState);
       valueToWrite = castedValueAndState.getValue();
       currentState = castedValueAndState.getState();
@@ -1315,30 +1498,61 @@ public class SMGCPAExpressionEvaluator {
   }
 
   /** TODO: Move all type related stuff into its own class once i rework getBitSizeOf */
-  public BigInteger getBitSizeof(SMGState pInitialSmgState, CExpression pExpression)
+  public Value getBitSizeof(SMGState pInitialSmgState, CExpression pExpression, CFAEdge pEdge)
       throws CPATransferException {
     // TODO check why old implementation did not use machineModel
     // Because in abstracted SMGs we might need the current SMG to get the correct type info.
     // TODO: rework because of that.
-    return getBitSizeof(pInitialSmgState, pExpression.getExpressionType());
+    return getBitSizeof(pInitialSmgState, pExpression.getExpressionType(), pEdge);
   }
 
-  public BigInteger getBitSizeof(SMGState pInitialSmgState, CRightHandSide pExpression)
+  public Value getBitSizeof(SMGState pInitialSmgState, CRightHandSide pExpression, CFAEdge pEdge)
       throws CPATransferException {
     // TODO check why old implementation did not use machineModel
     // Because in abstracted SMGs we might need the current SMG to get the correct type info.
     // TODO: rework because of that.
-    return getBitSizeof(pInitialSmgState, pExpression.getExpressionType());
+    return getBitSizeof(pInitialSmgState, pExpression.getExpressionType(), pEdge);
   }
 
-  public BigInteger getBitSizeof(SMGState pInitialSmgState, CType pType)
+  public Value getBitSizeof(SMGState pInitialSmgState, CType pType, CFAEdge pEdge)
       throws CPATransferException {
-    // TODO check why old implementation did not use machineModel
-    // Because in abstracted SMGs we might need the current SMG to get the correct type info.
-    // TODO: rework because of that.
-    // TODO: return VALUE instead of BigInt in all of these methods
-    return machineModel.getSizeofInBits(
-        pType, new SMG2SizeofVisitor(machineModel, this, pInitialSmgState, logger, options));
+    try {
+      // TODO: add edge to sizeOfVisitor!
+      return new NumericValue(
+          machineModel.getSizeofInBits(
+              pType, new SMG2SizeofVisitor(machineModel, this, pInitialSmgState, logger, options)));
+    } catch (UnsupportedOperationException unsException) {
+      // TODO: handle this properly
+      // Variable array length
+      if (pType.getCanonicalType() instanceof CArrayType arrayType
+          && unsException
+              .getMessage()
+              .contains("Could not determine variable array length for length")) {
+        CExpression arrayLength = arrayType.getLength();
+        CType arrayLengthType = arrayLength.getExpressionType().getCanonicalType();
+        // Evaluate using the value visitor, and reuse symbolic size
+        List<ValueAndSMGState> lengths =
+            new SMGCPAValueVisitor(this, pInitialSmgState, pEdge, logger)
+                .evaluate(arrayLength, arrayLengthType);
+        if (lengths.size() == 1) {
+          ValueAndSMGState arrayLengthValueAndState = lengths.getFirst();
+          Value arrayLengthValue = arrayLengthValueAndState.getValue();
+          checkState(
+              !arrayLengthValue.isExplicitlyKnown(),
+              "The sizeOf visitor returned a non-explicit value, but we found one later.");
+          if (options.allowSymbolicVariableArrayLength()) {
+            BigInteger byteSizeOfElementType =
+                machineModel.getSizeof(arrayType.getType().getCanonicalType());
+
+            return multiplyBitOffsetValues(
+                arrayLengthValue,
+                byteSizeOfElementType.multiply(
+                    BigInteger.valueOf(machineModel.getSizeofCharInBits())));
+          }
+        }
+      }
+      throw unsException;
+    }
   }
 
   // TODO: revisit this and decide if we want to split structs and unions because of the data
@@ -1407,14 +1621,15 @@ public class SMGCPAExpressionEvaluator {
 
       // The object may be null if no such object exists, check and log if 0
       if (sourceObject.isZero()) {
-        returnBuilder.add(pState.withNullPointerDereferenceWhenReading(sourceObject));
+        returnBuilder.add(
+            pState.withNullPointerDereferenceWhenReading("when copying memory, the source was 0"));
         continue;
       }
 
       // The offset of the pointer used. (the pointer might point to an offset != 0, the other
       // offset needs to the added to that!)
       Value finalSourceOffset =
-          addOffsetValues(maybeSourceAndOffset.getOffsetForObject(), sourceOffset);
+          addBitOffsetValues(maybeSourceAndOffset.getOffsetForObject(), sourceOffset);
 
       // The same for the target
       for (SMGStateAndOptionalSMGObjectAndOffset maybeTargetAndOffset :
@@ -1440,7 +1655,7 @@ public class SMGCPAExpressionEvaluator {
         // The offset of the pointer used. (the pointer might point to an offset != 0, the other
         // offset needs to the added to that!)
         Value finalTargetoffset =
-            addOffsetValues(maybeTargetAndOffset.getOffsetForObject(), targetOffset);
+            addBitOffsetValues(maybeTargetAndOffset.getOffsetForObject(), targetOffset);
 
         // Check that the memory regions don't overlapp as this results in undefined behaviour
         if (checkForUndefinedBehavior(
@@ -1481,13 +1696,19 @@ public class SMGCPAExpressionEvaluator {
       Value targetPointer,
       ImmutableList.Builder<SMGState> returnBuilder) {
     if (sourceObject.equals(targetObject)) {
-      if (!finalTargetOffset.isNumericValue() && !finalSourceOffset.isNumericValue()) {
+      if (!(finalTargetOffset instanceof NumericValue numFinalTargetOffset)) {
         // TODO: handle this symbolically
         // Note: this is nice to have, but not critical.
         return false;
       }
-      BigInteger finalTargetNumOffset = finalTargetOffset.asNumericValue().bigIntegerValue();
-      BigInteger finalSourceNumOffset = finalSourceOffset.asNumericValue().bigIntegerValue();
+      if (!(finalSourceOffset instanceof NumericValue numFinalSourceOffset)) {
+        // TODO: handle this symbolically
+        // Note: this is nice to have, but not critical.
+        return false;
+      }
+
+      BigInteger finalTargetNumOffset = numFinalTargetOffset.bigIntegerValue();
+      BigInteger finalSourceNumOffset = numFinalSourceOffset.bigIntegerValue();
       int compareOffsets = finalTargetNumOffset.compareTo(finalSourceNumOffset);
       if (compareOffsets == 0) {
         // overlap
@@ -1553,52 +1774,61 @@ public class SMGCPAExpressionEvaluator {
     SMGState currentState = pState;
     List<SMGStateAndOptionalSMGObjectAndOffset> maybefirstMemorysAndOffsets =
         currentState.dereferencePointer(firstAddress);
-    Preconditions.checkArgument(maybefirstMemorysAndOffsets.size() == 1);
+    checkArgument(maybefirstMemorysAndOffsets.size() == 1);
     SMGStateAndOptionalSMGObjectAndOffset maybefirstMemoryAndOffset =
-        maybefirstMemorysAndOffsets.get(0);
+        maybefirstMemorysAndOffsets.getFirst();
     currentState = maybefirstMemoryAndOffset.getSMGState();
     if (!maybefirstMemoryAndOffset.hasSMGObjectAndOffset()) {
       // The value is unknown and therefore does not point to a valid memory location
       return ValueAndSMGState.ofUnknownValue(
-          currentState.withUnknownPointerDereferenceWhenReading(firstAddress));
+          currentState.withUnknownPointerDereferenceWhenReading(firstAddress),
+          "Returned unknown value due to unknown value in string comparing expression with invalid"
+              + " dereference.");
     }
     SMGObject firstObject = maybefirstMemoryAndOffset.getSMGObject();
 
     // The object may be null if no such object exists, check and log if 0
     if (firstObject.isZero()) {
       return ValueAndSMGState.ofUnknownValue(
-          currentState.withNullPointerDereferenceWhenReading(firstObject));
+          currentState.withNullPointerDereferenceWhenReading(
+              "when comparing 2 strings, the first argument was zero"),
+          "Returned unknown value due to unknown value in string comparing expression with invalid"
+              + " dereference.");
     }
 
     // The offset of the pointer used. (the pointer might point to an offset != 0, the other offset
     // needs to the added to that!)
     Value firstOffsetInBits =
-        addOffsetValues(maybefirstMemoryAndOffset.getOffsetForObject(), pFirstOffsetInBits);
+        addBitOffsetValues(maybefirstMemoryAndOffset.getOffsetForObject(), pFirstOffsetInBits);
 
     // The same for the second address
     List<SMGStateAndOptionalSMGObjectAndOffset> maybeSecondMemorysAndOffsets =
         currentState.dereferencePointer(secondAddress);
-    Preconditions.checkArgument(maybeSecondMemorysAndOffsets.size() == 1);
+    checkArgument(maybeSecondMemorysAndOffsets.size() == 1);
     SMGStateAndOptionalSMGObjectAndOffset maybeSecondMemoryAndOffset =
-        maybeSecondMemorysAndOffsets.get(0);
+        maybeSecondMemorysAndOffsets.getFirst();
     currentState = maybeSecondMemoryAndOffset.getSMGState();
     if (!maybeSecondMemoryAndOffset.hasSMGObjectAndOffset()) {
       // The value is unknown and therefore does not point to a valid memory location
       return ValueAndSMGState.ofUnknownValue(
-          currentState.withUnknownPointerDereferenceWhenReading(secondAddress));
+          currentState.withUnknownPointerDereferenceWhenReading(secondAddress),
+          "Returned unknown value due to unknown value in string comparing expression with invalid"
+              + " dereference.");
     }
     SMGObject secondObject = maybeSecondMemoryAndOffset.getSMGObject();
 
     // The object may be null if no such object exists, check and log if 0
     if (secondObject.isZero()) {
       return ValueAndSMGState.ofUnknownValue(
-          currentState.withNullPointerDereferenceWhenWriting(secondObject));
+          currentState.withNullPointerDereferenceWhenWriting(secondObject),
+          "Returned unknown value due to unknown value in string comparing expression with invalid"
+              + " dereference.");
     }
 
     // The offset of the pointer used. (the pointer might point to an offset != 0, the other offset
     // needs to the added to that!)
     Value secondOffsetInBits =
-        addOffsetValues(maybeSecondMemoryAndOffset.getOffsetForObject(), pSecondOffsetInBits);
+        addBitOffsetValues(maybeSecondMemoryAndOffset.getOffsetForObject(), pSecondOffsetInBits);
 
     // Check that they are not ==, if they are the returned value is trivial 0
     if (firstObject.equals(secondObject) && firstOffsetInBits.equals(secondOffsetInBits)) {
@@ -1615,8 +1845,10 @@ public class SMGCPAExpressionEvaluator {
       Value value1 = valueAndState1.getValue();
       currentState = valueAndState1.getState();
 
-      if (!value1.isNumericValue()) {
-        return ValueAndSMGState.ofUnknownValue(currentState);
+      if (!(value1 instanceof NumericValue numValue1)) {
+        return ValueAndSMGState.ofUnknownValue(
+            currentState,
+            "Returned unknown value due to unknown value in string comparing expression.");
       }
 
       ValueAndSMGState valueAndState2 =
@@ -1625,28 +1857,25 @@ public class SMGCPAExpressionEvaluator {
       Value value2 = valueAndState2.getValue();
       currentState = valueAndState2.getState();
 
-      if (!value2.isNumericValue()) {
-        return ValueAndSMGState.ofUnknownValue(currentState);
+      if (!(value2 instanceof NumericValue numValue2)) {
+        return ValueAndSMGState.ofUnknownValue(
+            currentState,
+            "Returned unknown value due to unknown value in string comparing expression.");
       }
 
       // Now compare the 2 values. Non-equality of non-concrete values has to be checked by the SMG
       // method because of abstraction.
       // easy, just compare the numeric value and return if != 0
-      int compare =
-          value1
-              .asNumericValue()
-              .bigIntegerValue()
-              .compareTo(value2.asNumericValue().bigIntegerValue());
+      int compare = numValue1.bigIntegerValue().compareTo(numValue2.bigIntegerValue());
       if (compare != 0) {
         return ValueAndSMGState.of(new NumericValue(compare), pState);
       }
 
-      if ((value1.isNumericValue() && value1.asNumericValue().longValue() == 0)
-          || (value2.isNumericValue() && value2.asNumericValue().longValue() == 0)) {
+      if ((numValue1.longValue() == 0) || (numValue2.longValue() == 0)) {
         foundNoStringTerminationChar = false;
       } else {
-        firstOffsetInBits = addOffsetValues(firstOffsetInBits, sizeOfCharInBits);
-        secondOffsetInBits = addOffsetValues(secondOffsetInBits, sizeOfCharInBits);
+        firstOffsetInBits = addBitOffsetValues(firstOffsetInBits, sizeOfCharInBits);
+        secondOffsetInBits = addBitOffsetValues(secondOffsetInBits, sizeOfCharInBits);
       }
     }
     // Only if we can 100% say they are the same we return 0
@@ -1711,13 +1940,17 @@ public class SMGCPAExpressionEvaluator {
               new SMGCPAValueVisitor(
                   evaluator,
                   state,
-                  new DummyCFAEdge(CFANode.newDummyCFANode(), CFANode.newDummyCFANode()),
-                  logger,
-                  options))) {
+                  new BlankEdge(
+                      "dummy edge for variable sizes arrays",
+                      FileLocation.DUMMY,
+                      CFANode.newDummyCFANode(),
+                      CFANode.newDummyCFANode(),
+                      "dummy edge for variable sizes arrays"),
+                  logger))) {
         Value lengthValue = lengthValueAndState.getValue();
         // We simply ignore the State for this as if it's not numeric it does not matter
-        if (lengthValue.isNumericValue()) {
-          return lengthValue.asNumericValue().bigIntegerValue();
+        if (lengthValue instanceof NumericValue numLengthValue) {
+          return numLengthValue.bigIntegerValue();
         } else if (options.isGuessSizeOfUnknownMemorySize()) {
           return options.getGuessSize();
         }
@@ -1763,13 +1996,13 @@ public class SMGCPAExpressionEvaluator {
       // If its declared as array[] we use the size of the old array
       parameterType = valueType;
     }
-    Value paramSizeInBits = new NumericValue(getBitSizeof(currentState, parameterType));
+    Value paramSizeInBits = getBitSizeof(currentState, parameterType, edge);
 
     // Create the new local variable
     currentState =
         currentState.copyAndAddLocalVariable(paramSizeInBits, qualifiedVarName, parameterType);
     Optional<SMGObject> maybeObject =
-        currentState.getMemoryModel().getObjectForVisibleVariable(qualifiedVarName);
+        currentState.getMemoryModel().getObjectForVisibleVariable(qualifiedVarName, false);
     if (maybeObject.isEmpty()) {
       // If this is empty it means that the variable is on the blacklist, skip
       return currentState;
@@ -1785,7 +2018,7 @@ public class SMGCPAExpressionEvaluator {
       if (SMGCPAExpressionEvaluator.isStructOrUnionType(parameterType)
           || parameterType instanceof CArrayType) {
 
-        if (!paramAddrOffsetValue.isNumericValue()) {
+        if (!(paramAddrOffsetValue instanceof NumericValue)) {
           // Just continue for now. Reading not inited memory is unknown anyway.
           return currentState;
         }
@@ -1813,7 +2046,7 @@ public class SMGCPAExpressionEvaluator {
             newVariableMemory.getSize());
       } else if (parameterType instanceof CPointerType || parameterType instanceof CSimpleType) {
         // Sometimes a pointer is cast to a long or something
-        if (!paramAddrOffsetValue.isNumericValue()) {
+        if (!(paramAddrOffsetValue instanceof NumericValue)) {
           // Write unknown for unknown offset
           return currentState.writeToStackOrGlobalVariable(
               qualifiedVarName,
@@ -1841,8 +2074,8 @@ public class SMGCPAExpressionEvaluator {
             "Missing type handling when writing a pointer to a " + parameterType + ".");
       }
 
-    } else if (valueToWrite instanceof SymbolicIdentifier
-        && ((SymbolicIdentifier) valueToWrite).getRepresentedLocation().isPresent()) {
+    } else if (valueToWrite instanceof SymbolicIdentifier symbolicIdentifier
+        && symbolicIdentifier.getRepresentedLocation().isPresent()) {
       return copyStructOrArrayFromValueTo(
           valueToWrite, parameterType, newVariableMemory, ZeroOffsetInBits, currentState);
 
@@ -1873,10 +2106,10 @@ public class SMGCPAExpressionEvaluator {
       throws SMGException {
     // A SymbolicIdentifier with location is used to copy entire variable structures (i.e.
     // arrays/structs etc.). We allow arrays here for function parameters.
-    Preconditions.checkArgument(
-        rightHandSideValue instanceof SymbolicIdentifier
-            && ((SymbolicIdentifier) rightHandSideValue).getRepresentedLocation().isPresent());
-    Preconditions.checkArgument(
+    checkArgument(
+        rightHandSideValue instanceof SymbolicIdentifier symbolicIdentifier
+            && symbolicIdentifier.getRepresentedLocation().isPresent());
+    checkArgument(
         SMGCPAExpressionEvaluator.isStructOrUnionType(leftHandSideType)
             || leftHandSideType instanceof CArrayType);
 
@@ -1902,23 +2135,23 @@ public class SMGCPAExpressionEvaluator {
     // copySMGObjectContentToSMGObject checks for sizes etc.
     // I currently suspect that we know the copy sizes here concretely as this is the result of
     // struct assignments
-    if (!leftHandSideOffset.isNumericValue()) {
+    if (!(leftHandSideOffset instanceof NumericValue numLeftOffset)) {
       // If this triggers, handle the rest symbolic as well
       throw new SMGException("Symbolic offset in copy of complete memory structure.");
-    } else if (!leftHandSideMemory.getSize().isNumericValue()
-        || !paramMemory.getSize().isNumericValue()) {
+    }
+    if (!(leftHandSideMemory.getSize() instanceof NumericValue numLeftMemSize)) {
       // If this triggers, handle the rest symbolic as well
       throw new SMGException("Symbolic size in copy of complete memory structure.");
     }
-    BigInteger concreteLeftHandSideOffset = leftHandSideOffset.asNumericValue().bigIntegerValue();
+    if (!(paramMemory.getSize() instanceof NumericValue numParamMemSize)) {
+      // If this triggers, handle the rest symbolic as well
+      throw new SMGException("Symbolic size in copy of complete memory structure.");
+    }
+
+    BigInteger concreteLeftHandSideOffset = numLeftOffset.bigIntegerValue();
     BigInteger copySizeInBits =
-        leftHandSideMemory
-            .getSize()
-            .asNumericValue()
-            .bigIntegerValue()
-            .subtract(concreteLeftHandSideOffset);
-    BigInteger sourceCopySize =
-        paramMemory.getSize().asNumericValue().bigIntegerValue().subtract(paramBaseOffset);
+        numLeftMemSize.bigIntegerValue().subtract(concreteLeftHandSideOffset);
+    BigInteger sourceCopySize = numParamMemSize.bigIntegerValue().subtract(paramBaseOffset);
     if (copySizeInBits.compareTo(sourceCopySize) > 0) {
       copySizeInBits = sourceCopySize;
     }
@@ -1943,7 +2176,7 @@ public class SMGCPAExpressionEvaluator {
    */
   public List<SMGState> handleVariableDeclaration(
       SMGState pState, CVariableDeclaration pVarDecl, CFAEdge pEdge) throws CPATransferException {
-    // Don't check for existing variables or else an edge that declares a existing variable is not
+    // Don't check for existing variables or else an edge that declares an existing variable is not
     // changed!
     String varName = pVarDecl.getQualifiedName();
     CType cType = SMGCPAExpressionEvaluator.getCanonicalType(pVarDecl);
@@ -1958,7 +2191,7 @@ public class SMGCPAExpressionEvaluator {
 
     // There can only be one declaration result state
     return handleInitializerForDeclaration(
-        handleVariableDeclarationWithoutInizializer(currentState, pVarDecl).get(0),
+        handleVariableDeclarationWithoutInitializer(currentState, pVarDecl, pEdge).getFirst(),
         varName,
         pVarDecl,
         cType,
@@ -1969,8 +2202,8 @@ public class SMGCPAExpressionEvaluator {
     return BigInteger.valueOf(machineModel.getAlignof(pType));
   }
 
-  public List<SMGState> handleVariableDeclarationWithoutInizializer(
-      SMGState pState, CVariableDeclaration pVarDecl) throws CPATransferException {
+  public List<SMGState> handleVariableDeclarationWithoutInitializer(
+      SMGState pState, CVariableDeclaration pVarDecl, CFAEdge pEdge) throws CPATransferException {
     String varName = pVarDecl.getQualifiedName();
     if (pState.isLocalOrGlobalVariablePresent(varName)) {
       return ImmutableList.of(pState);
@@ -1994,21 +2227,22 @@ public class SMGCPAExpressionEvaluator {
     SMGState newState = pState;
     if (!newState.checkVariableExists(newState, varName)
         && (!isExtern || options.getAllocateExternalVariables())) {
-      newState = handleInitilizerExpression(varName, cType, newState, isExtern, pVarDecl);
+      newState = handleInitializerExpression(varName, cType, newState, isExtern, pVarDecl, pEdge);
     }
     return ImmutableList.of(newState);
   }
 
-  private SMGState handleInitilizerExpression(
+  private SMGState handleInitializerExpression(
       String varName,
       CType cType,
       SMGState newState,
       boolean isExtern,
-      CVariableDeclaration pVarDecl)
+      CVariableDeclaration pVarDecl,
+      CFAEdge pEdge)
       throws CPATransferException {
-    BigInteger typeSizeInBits;
+    Value typeSizeInBits;
     try {
-      typeSizeInBits = getBitSizeof(newState, cType);
+      typeSizeInBits = getBitSizeof(newState, cType, pEdge);
     } catch (UnsupportedOperationException e) {
       // The visitor forced my hand here!
       // Only to be caught by CEGAR based analyses!!!!
@@ -2018,18 +2252,20 @@ public class SMGCPAExpressionEvaluator {
       }
       throw e;
     }
-    if (cType instanceof CArrayType
-        && ((CArrayType) cType).getLength() == null
+    if (cType instanceof CArrayType cArrayType
+        && cArrayType.getLength() == null
         && pVarDecl.getInitializer() != null) {
       // For some reason the type size is not always correct.
       // in the case: static const char array[] = "blablabla"; for example the cType
       // is just const char[] and returns pointer size. We try to get it from the
       // initializer
       CInitializer init = pVarDecl.getInitializer();
-      if (init instanceof CInitializerExpression) {
-        CExpression initExpr = ((CInitializerExpression) init).getExpression();
+      if (init instanceof CInitializerExpression cInitializerExpression) {
+        CExpression initExpr = cInitializerExpression.getExpression();
         if (initExpr instanceof CStringLiteralExpression stringLit) {
-          typeSizeInBits = BigInteger.valueOf(8).multiply(BigInteger.valueOf(stringLit.getSize()));
+          typeSizeInBits =
+              new NumericValue(
+                  BigInteger.valueOf(8).multiply(BigInteger.valueOf(stringLit.getSize())));
         } else {
           throw new SMGException(
               "Could not determine correct type size for an array for initializer expression: "
@@ -2040,9 +2276,11 @@ public class SMGCPAExpressionEvaluator {
 
         CArrayType arrayType = (CArrayType) realCType;
         CType memberType = SMGCPAExpressionEvaluator.getCanonicalType(arrayType.getType());
-        BigInteger memberTypeSize = getBitSizeof(newState, memberType);
+        Value memberTypeSize = getBitSizeof(newState, memberType, pEdge);
         BigInteger numberOfMembers = BigInteger.valueOf(initList.getInitializers().size());
-        typeSizeInBits = BigInteger.valueOf(8).multiply(memberTypeSize).multiply(numberOfMembers);
+        typeSizeInBits =
+            multiplyBitOffsetValues(
+                memberTypeSize, BigInteger.valueOf(8).multiply(numberOfMembers));
 
       } else {
         throw new SMGException(
@@ -2055,14 +2293,58 @@ public class SMGCPAExpressionEvaluator {
     if (options.isHandleIncompleteExternalVariableAsExternalAllocation()
         && cType.isIncomplete()
         && isExtern) {
-      typeSizeInBits = BigInteger.valueOf(options.getExternalAllocationSize());
+      typeSizeInBits = new NumericValue(BigInteger.valueOf(options.getExternalAllocationSize()));
     }
-    Value vtypeSizeInBits = new NumericValue(typeSizeInBits);
+
     if (pVarDecl.isGlobal()) {
-      return newState.copyAndAddGlobalVariable(vtypeSizeInBits, varName, cType);
+      return newState.copyAndAddGlobalVariable(typeSizeInBits, varName, cType);
     } else {
-      return newState.copyAndAddLocalVariable(vtypeSizeInBits, varName, cType);
+      return newState.copyAndAddLocalVariable(typeSizeInBits, varName, cType);
     }
+  }
+
+  /**
+   * Initializes the global variable of one of the standard streams {@code stdin}, {@code stdout},
+   * and {@code stderr} (C11 7.21.1, 7.21.3), which are declared as {@code extern FILE *} and point
+   * to {@code FILE} objects that the program never frees. We model each {@code FILE} object as an
+   * internal global object with unknown content, so it is valid to read and write and is not
+   * reported by memtrack. Its size is the size of {@code FILE}, or {@value
+   * #INCOMPLETE_FILE_SIZE_IN_BYTES} bytes if {@code FILE} is incomplete.
+   *
+   * @param pState current {@link SMGState} with the variable of the stream.
+   * @param pStreamName name of the variable of the stream.
+   * @param pStreamType type of the variable of the stream.
+   * @param pEdge current {@link CFAEdge}.
+   * @return the state with the variable pointing to the {@code FILE} object.
+   * @throws CPATransferException if the pointer can not be written.
+   */
+  private SMGState initializeStandardStream(
+      SMGState pState, String pStreamName, CPointerType pStreamType, CFAEdge pEdge)
+      throws CPATransferException {
+    String fileObjectName = "__CPAchecker_INTERNAL_" + pStreamName + "_FILE";
+    CType fileType = getCanonicalType(pStreamType.getType());
+    Value fileSizeInBits =
+        fileType.isIncomplete()
+            ? new NumericValue(
+                BigInteger.valueOf(INCOMPLETE_FILE_SIZE_IN_BYTES)
+                    .multiply(BigInteger.valueOf(machineModel.getSizeofCharInBits())))
+            : getBitSizeof(pState, fileType, pEdge);
+    SMGState currentState = pState;
+    if (!currentState.isGlobalVariablePresent(fileObjectName)) {
+      currentState =
+          currentState.copyAndAddGlobalVariable(fileSizeInBits, fileObjectName, fileType);
+    }
+    ValueAndSMGState fileAddressAndState =
+        createAddressForLocalOrGlobalVariable(fileObjectName, pStreamType, currentState);
+    return fileAddressAndState
+        .getState()
+        .writeToStackOrGlobalVariable(
+            pStreamName,
+            new NumericValue(BigInteger.ZERO),
+            new NumericValue(machineModel.getSizeofInBits(pStreamType)),
+            fileAddressAndState.getValue(),
+            pStreamType,
+            pEdge);
   }
 
   /**
@@ -2092,6 +2374,11 @@ public class SMGCPAExpressionEvaluator {
         if (options.isHandleIncompleteExternalVariableAsExternalAllocation()) {
           currentState = currentState.setExternallyAllocatedFlag(pVarName);
         }
+        if (STANDARD_STREAM_NAMES.contains(pVarName)
+            && cType instanceof CPointerType streamPointerType
+            && currentState.isGlobalVariablePresent(pVarName)) {
+          currentState = initializeStandardStream(currentState, pVarName, streamPointerType, pEdge);
+        }
       } else {
         // Global variables (but not extern) without initializer are nullified in C
         currentState = currentState.writeToStackOrGlobalVariableToZero(pVarName, cType, pEdge);
@@ -2099,6 +2386,15 @@ public class SMGCPAExpressionEvaluator {
     }
 
     if (newInitializer != null) {
+      if (cType instanceof CArrayType || isStructOrUnionType(cType)) {
+        // Members and elements of an aggregate that are not explicitly initialized are initialized
+        // to 0 (C11 6.7.9 (19) and (21)). We zero the entire memory first, so that the initializer
+        // only needs to write the explicitly initialized values.
+        // This also zeroes padding bytes. Their value is only guaranteed to be zero for static
+        // storage duration (C11 6.7.9 (10)), otherwise padding bytes take unspecified values
+        // (C11 6.2.6.1 (6)), i.e. zero is a valid choice.
+        currentState = currentState.writeToStackOrGlobalVariableToZero(pVarName, cType, pEdge);
+      }
       return handleInitializer(
           currentState,
           pVarDecl,
@@ -2125,10 +2421,10 @@ public class SMGCPAExpressionEvaluator {
       CInitializer pInitializer)
       throws CPATransferException {
 
-    if (pInitializer instanceof CInitializerExpression) {
-      CExpression expression = ((CInitializerExpression) pInitializer).getExpression();
+    if (pInitializer instanceof CInitializerExpression cInitializerExpression) {
+      CExpression expression = cInitializerExpression.getExpression();
       // string literal handling
-      if (expression instanceof CStringLiteralExpression) {
+      if (expression instanceof CStringLiteralExpression cStringLiteralExpression) {
         return handleStringInitializer(
             pNewState,
             pVarDecl,
@@ -2137,8 +2433,8 @@ public class SMGCPAExpressionEvaluator {
             pOffset,
             pLValueType,
             pInitializer.getFileLocation(),
-            (CStringLiteralExpression) expression);
-      } else if (expression instanceof CCastExpression) {
+            cStringLiteralExpression);
+      } else if (expression instanceof CCastExpression cCastExpression) {
         // handle casting on initialization like 'char *str = (char *)"string";'
         return handleCastInitializer(
             pNewState,
@@ -2148,7 +2444,7 @@ public class SMGCPAExpressionEvaluator {
             pOffset,
             pLValueType,
             pInitializer.getFileLocation(),
-            (CCastExpression) expression);
+            cCastExpression);
       } else {
         return writeCExpressionToLocalOrGlobalVariable(
             pNewState, pEdge, variableName, pOffset, pLValueType, expression);
@@ -2198,7 +2494,7 @@ public class SMGCPAExpressionEvaluator {
       CCastExpression pExpression)
       throws CPATransferException {
     CExpression expression = pExpression.getOperand();
-    if (expression instanceof CStringLiteralExpression) {
+    if (expression instanceof CStringLiteralExpression cStringLiteralExpression) {
       return handleStringInitializer(
           pNewState,
           pVarDecl,
@@ -2207,8 +2503,8 @@ public class SMGCPAExpressionEvaluator {
           pOffset,
           pLValueType,
           pFileLocation,
-          (CStringLiteralExpression) expression);
-    } else if (expression instanceof CCastExpression) {
+          cStringLiteralExpression);
+    } else if (expression instanceof CCastExpression cCastExpression) {
       return handleCastInitializer(
           pNewState,
           pVarDecl,
@@ -2217,7 +2513,7 @@ public class SMGCPAExpressionEvaluator {
           pOffset,
           pLValueType,
           pFileLocation,
-          (CCastExpression) expression);
+          cCastExpression);
     } else {
       return writeCExpressionToLocalOrGlobalVariable(
           pNewState, pEdge, variableName, pOffset, pLValueType, expression);
@@ -2248,11 +2544,16 @@ public class SMGCPAExpressionEvaluator {
       // TODO: this has to be checked with a test!!!!
       Value offset = pOffset;
       CType fieldType = null;
-      if (initializer instanceof CDesignatedInitializer designatedInittializer) {
-        List<CDesignator> designators = ((CDesignatedInitializer) initializer).getDesignators();
-        initializer = designatedInittializer.getRightHandSide();
-        Preconditions.checkArgument(designators.size() == 1);
-        String fieldName = ((CFieldDesignator) designators.get(0)).getFieldName();
+      if (initializer instanceof CDesignatedInitializer designatedInitializer) {
+        List<CDesignator> designators = designatedInitializer.getDesignators();
+        if (designators.size() != 1) {
+          throw new UnsupportedCodeException(
+              "Nested designators in initializer " + pNewInitializer.toASTString(),
+              pEdge,
+              designatedInitializer);
+        }
+        initializer = designatedInitializer.getRightHandSide();
+        String fieldName = ((CFieldDesignator) designators.getFirst()).getFieldName();
 
         listCounter = 0;
         for (CCompositeType.CCompositeTypeMemberDeclaration memberNameAndType : memberDecls) {
@@ -2262,19 +2563,19 @@ public class SMGCPAExpressionEvaluator {
           }
           listCounter++;
         }
-        Preconditions.checkNotNull(fieldType);
+        checkNotNull(fieldType);
 
         BigInteger fieldOffset = machineModel.getFieldOffsetInBits(pLValueType, fieldName);
-        Preconditions.checkNotNull(fieldOffset);
-        offset = addOffsetValues(offset, fieldOffset);
+        checkNotNull(fieldOffset);
+        offset = addBitOffsetValues(offset, fieldOffset);
 
       } else {
         CCompositeTypeMemberDeclaration fieldDecl = memberDecls.get(listCounter);
 
         BigInteger fieldOffset =
             machineModel.getFieldOffsetInBits(pLValueType, fieldDecl.getName());
-        Preconditions.checkNotNull(fieldOffset);
-        offset = addOffsetValues(offset, fieldOffset);
+        checkNotNull(fieldOffset);
+        offset = addBitOffsetValues(offset, fieldOffset);
 
         fieldType = fieldDecl.getType();
       }
@@ -2284,15 +2585,16 @@ public class SMGCPAExpressionEvaluator {
               currentState, pVarDecl, pEdge, variableName, offset, fieldType, initializer);
 
       // If this ever fails: branch into the new states and perform the rest of the loop on both!
-      Preconditions.checkArgument(newStates.size() == 1);
-      currentState = newStates.get(0);
+      checkArgument(newStates.size() == 1);
+      currentState = newStates.getFirst();
       listCounter++;
     }
     return ImmutableList.of(currentState);
   }
 
-  /*
-   * Handles and inits, to the variable given, the given CInitializerList initializers. In this case arrays.
+  /**
+   * Handles and inits, to the variable given, the given CInitializerList initializers. In this case
+   * arrays (but we might interpret them as pointers!).
    */
   private List<SMGState> handleInitializerList(
       SMGState pState,
@@ -2305,55 +2607,118 @@ public class SMGCPAExpressionEvaluator {
       throws CPATransferException {
 
     CType memberType = SMGCPAExpressionEvaluator.getCanonicalType(pLValueType.getType());
-    BigInteger memberTypeSize = getBitSizeof(pState, memberType);
+    Value memberTypeSize = getBitSizeof(pState, memberType, pEdge);
 
-    List<CInitializer> initList = pNewInitializer.getInitializers();
-    // The initilizerlist might exceed the memory allocated. In this case we cut off the rest of the
-    // initializer
-    // Also, the initializer might be smaller, in that case we pad 0
-    if (pVarDecl != null && pVarDecl.getType().getCanonicalType().hasKnownConstantSize()) {
-      BigInteger typeSize = machineModel.getSizeof(pVarDecl.getType().getCanonicalType());
-      int initializerSize = pNewInitializer.getInitializers().size();
-      if (typeSize.intValueExact() < initializerSize) {
-        initList = initList.subList(0, typeSize.intValueExact());
-      }
-      // TODO: handle smaller initializer lists
-    }
+    // The initializer-list might exceed the memory allocated.
+    // In this case we cut off the rest of the initializer.
+    // Elements without explicit initializer are not written here, as the memory of a declared
+    // array is zeroed before its initializer is handled (see handleInitializerForDeclaration()).
+    int numberOfElements =
+        getNumberOfArrayElementsToInitialize(pLValueType, variableName, memberTypeSize, pEdge);
 
     SMGState currentState = pState;
-    Value offset = pOffset;
-    for (CInitializer initializer : initList) {
-      // TODO: this has to be checked with a test!!!!
-      if (initializer instanceof CDesignatedInitializer) {
-        initializer = ((CDesignatedInitializer) initializer).getRightHandSide();
+    // The index of the next element to initialize, i.e. the current position in the list.
+    // Designators change it, and following initializers continue from the designated position.
+    int index = 0;
+    for (CInitializer initializer : pNewInitializer.getInitializers()) {
+      int lastIndex = index;
+      if (initializer instanceof CDesignatedInitializer designatedInitializer) {
+        List<CDesignator> designators = designatedInitializer.getDesignators();
+        if (designators.size() != 1) {
+          throw new UnsupportedCodeException(
+              "Nested designators in array initializer " + pNewInitializer.toASTString(),
+              pEdge,
+              designatedInitializer);
+        }
+        switch (designators.getFirst()) {
+          case CArrayDesignator arrayDesignator -> {
+            index =
+                evaluateArrayDesignatorIndex(
+                    currentState, arrayDesignator.getSubscriptExpression(), pEdge);
+            lastIndex = index;
+          }
+          case CArrayRangeDesignator rangeDesignator -> {
+            index =
+                evaluateArrayDesignatorIndex(
+                    currentState, rangeDesignator.getFloorExpression(), pEdge);
+            lastIndex =
+                evaluateArrayDesignatorIndex(
+                    currentState, rangeDesignator.getCeilExpression(), pEdge);
+          }
+          default ->
+              throw new UnrecognizedCodeException(
+                  "Non array designator in initializer for array", pEdge, designatedInitializer);
+        }
+        initializer = designatedInitializer.getRightHandSide();
       }
 
-      List<SMGState> newStates =
-          handleInitializer(
-              currentState, pVarDecl, pEdge, variableName, offset, memberType, initializer);
+      for (int i = index; i <= lastIndex; i++) {
+        if (i >= numberOfElements) {
+          // Excess initializers are cut off
+          break;
+        }
+        Value offsetInBits =
+            addBitOffsetValues(
+                pOffset, multiplyBitOffsetValues(memberTypeSize, BigInteger.valueOf(i)));
+        List<SMGState> newStates =
+            handleInitializer(
+                currentState, pVarDecl, pEdge, variableName, offsetInBits, memberType, initializer);
 
-      offset = addOffsetValues(offset, memberTypeSize);
-
-      // If this ever fails we have to split the rest of the initializer such that all states are
-      // treated the same from this point onwards
-      Preconditions.checkArgument(newStates.size() == 1);
-      currentState = newStates.get(0);
+        // If this ever fails we have to split the rest of the initializer such that all states are
+        // treated the same from this point onwards
+        checkArgument(newStates.size() == 1);
+        currentState = newStates.getFirst();
+      }
+      index = lastIndex + 1;
     }
 
     return ImmutableList.of(currentState);
   }
 
   /**
-   * Returns the name of the global variable for an entered String literal. We expect all String
-   * literals to be global variables after the first usage, so that they can always be found by this
-   * variable name.
+   * Returns the number of elements of the array of the given type that is initialized by an
+   * initializer list. The array might be the variable itself, or a member or element of it, e.g. an
+   * array in a struct or a row of a multidimensional array.
    *
-   * @param pCStringLiteralExpression a {@link CStringLiteralExpression}
-   * @return a {@link String} that is the (global) variable name.
+   * <p>The size of declared arrays without explicit size, e.g. {@code int a[] = {1, 2};}, is
+   * already determined by the frontend using the initializer.
+   *
+   * @param pArrayType the type of the initialized array (not the type of the variable).
+   * @throws CPATransferException if the number of elements can not be determined, e.g. for flexible
+   *     array members.
    */
-  public String getCStringLiteralExpressionVairableName(
-      CStringLiteralExpression pCStringLiteralExpression) {
-    return "_" + pCStringLiteralExpression.getContentWithoutNullTerminator() + "_STRING_LITERAL";
+  private int getNumberOfArrayElementsToInitialize(
+      CArrayType pArrayType, String pVariableName, Value pMemberTypeSizeInBits, CFAEdge pEdge)
+      throws CPATransferException {
+    if (!(pMemberTypeSizeInBits instanceof NumericValue numMemberTypeSizeInBits)) {
+      throw new SMGException(
+          "Can't handle symbolic array element size in initializer for: " + pVariableName);
+    }
+    if (!pArrayType.hasKnownConstantSize()) {
+      throw new UnsupportedCodeException(
+          "Initializer for array without size in variable " + pVariableName, pEdge);
+    }
+
+    BigInteger memSizeInBits =
+        machineModel
+            .getSizeof(pArrayType)
+            .multiply(BigInteger.valueOf(machineModel.getSizeofCharInBits()));
+    return memSizeInBits.divide(numMemberTypeSizeInBits.bigIntegerValue()).intValueExact();
+  }
+
+  /** Evaluates the (constant) index expression of an array designator to a concrete index. */
+  private int evaluateArrayDesignatorIndex(
+      SMGState pState, CExpression pIndexExpression, CFAEdge pEdge) throws CPATransferException {
+    List<ValueAndSMGState> indexValuesAndStates =
+        new SMGCPAValueVisitor(this, pState, pEdge, logger)
+            .evaluate(pIndexExpression, getCanonicalType(pIndexExpression));
+    if (indexValuesAndStates.size() == 1
+        && indexValuesAndStates.getFirst().getValue() instanceof NumericValue numIndex) {
+      return numIndex.bigIntegerValue().intValueExact();
+    }
+    throw new SMGException(
+        "Could not evaluate array designator index to a concrete value: "
+            + pIndexExpression.toASTString());
   }
 
   /*
@@ -2382,9 +2747,9 @@ public class SMGCPAExpressionEvaluator {
     if (pCurrentExpressionType instanceof CPointerType) {
       // create a new memory region for the string (right hand side)
       CArrayType stringArrayType = pExpression.getExpressionType();
-      String stringVarName = getCStringLiteralExpressionVairableName(pExpression);
+      String stringVarName = pState.getCStringLiteralExpressionVariableName(pExpression);
 
-      Value sizeOfString = new NumericValue(getBitSizeof(pState, stringArrayType));
+      Value sizeOfString = getBitSizeof(pState, stringArrayType, pEdge);
       SMGState currentState =
           pState.copyAndAddGlobalVariable(sizeOfString, stringVarName, stringArrayType);
       List<SMGState> initedStates =
@@ -2394,20 +2759,28 @@ public class SMGCPAExpressionEvaluator {
               pEdge,
               stringVarName,
               new NumericValue(BigInteger.ZERO),
+              stringArrayType,
               pFileLocation,
               pExpression);
+
+      if (stringVarName.equals(variableName)) {
+        // TODO: split this method into 2. When variable arguments are used in a function call and
+        // then strings are inited in them, this case happens
+        return initedStates;
+      }
 
       ImmutableList.Builder<SMGState> stateBuilder = ImmutableList.builder();
       for (SMGState initedState : initedStates) {
         // Now create a pointer to the String memory and save that in the original variable
         ValueAndSMGState addressAndState =
-            createAddressForLocalOrGlobalVariable(stringVarName, initedState);
+            createAddressForLocalOrGlobalVariable(
+                stringVarName, pCurrentExpressionType, initedState);
         SMGState addressState = addressAndState.getState();
         stateBuilder.add(
             addressState.writeToStackOrGlobalVariable(
                 variableName,
                 pOffset,
-                new NumericValue(getBitSizeof(addressState, pCurrentExpressionType)),
+                getBitSizeof(addressState, pCurrentExpressionType, pEdge),
                 addressAndState.getValue(),
                 pCurrentExpressionType,
                 pEdge));
@@ -2415,16 +2788,33 @@ public class SMGCPAExpressionEvaluator {
       return stateBuilder.build();
     }
 
+    // The initialized array might be smaller than the string literal, e.g. char a[3] = "abc";
+    CArrayType destinationArrayType =
+        pCurrentExpressionType.getCanonicalType() instanceof CArrayType arrayType
+            ? arrayType
+            : pExpression.getExpressionType();
     return transformStringToArrayAndInitialize(
-        pState, pVarDecl, pEdge, variableName, pOffset, pFileLocation, pExpression);
+        pState,
+        pVarDecl,
+        pEdge,
+        variableName,
+        pOffset,
+        destinationArrayType,
+        pFileLocation,
+        pExpression);
   }
 
+  /**
+   * Initializes the array of the given type with the characters of the string literal. Characters
+   * (including the terminating \0) that exceed the destination array are cut off.
+   */
   private List<SMGState> transformStringToArrayAndInitialize(
       SMGState pState,
       CVariableDeclaration pVarDecl,
       CFAEdge pEdge,
       String variableName,
       Value pOffset,
+      CArrayType pDestinationArrayType,
       FileLocation pFileLocation,
       CStringLiteralExpression pExpression)
       throws CPATransferException {
@@ -2440,7 +2830,7 @@ public class SMGCPAExpressionEvaluator {
         pEdge,
         variableName,
         pOffset,
-        arrayType,
+        pDestinationArrayType,
         new CInitializerList(pFileLocation, charArrayInitialziersBuilder.build()));
   }
 
@@ -2457,10 +2847,10 @@ public class SMGCPAExpressionEvaluator {
       CType pWriteType,
       CExpression exprToWrite)
       throws CPATransferException {
-    Preconditions.checkArgument(!(exprToWrite instanceof CStringLiteralExpression));
+    checkArgument(!(exprToWrite instanceof CStringLiteralExpression));
     CType typeOfValueToWrite = SMGCPAExpressionEvaluator.getCanonicalType(exprToWrite);
     CType typeOfWrite = SMGCPAExpressionEvaluator.getCanonicalType(pWriteType);
-    BigInteger sizeOfTypeLeft = getBitSizeof(pState, typeOfWrite);
+    Value sizeOfTypeLeft = getBitSizeof(pState, typeOfWrite, cfaEdge);
     ImmutableList.Builder<SMGState> resultStatesBuilder = ImmutableList.builder();
     SMGState currentState = pState;
 
@@ -2468,32 +2858,27 @@ public class SMGCPAExpressionEvaluator {
       // Copy of the entire structure instead of just writing
       // Source == right hand side
       for (SMGStateAndOptionalSMGObjectAndOffset sourceObjectAndOffsetOrState :
-          exprToWrite.accept(new SMGCPAAddressVisitor(this, pState, cfaEdge, logger, options))) {
+          exprToWrite.accept(new SMGCPAAddressVisitor(this, pState, cfaEdge, logger))) {
         if (!sourceObjectAndOffsetOrState.hasSMGObjectAndOffset()) {
           resultStatesBuilder.add(sourceObjectAndOffsetOrState.getSMGState());
           continue;
         }
         currentState = sourceObjectAndOffsetOrState.getSMGState();
-        Preconditions.checkArgument(
-            pOffsetInBits.asNumericValue().bigIntegerValue().intValueExact() == 0);
 
+        // The struct may be only a part of the variable, e.g. a member initialized by an
+        // initializer list, so we copy only the size of the written type to its offset
         Optional<SMGObjectAndOffsetMaybeNestingLvl> maybeLeftHandSideVariableObject =
-            getTargetObjectAndOffset(currentState, variableName);
+            getTargetObjectAndOffset(currentState, variableName, pOffsetInBits);
         if (maybeLeftHandSideVariableObject.isEmpty()) {
           throw new SMGException("Usage of undeclared variable: " + variableName + ".");
         }
-        SMGObject addressToWriteTo = maybeLeftHandSideVariableObject.orElseThrow().getSMGObject();
-        Value offsetToWriteTo = maybeLeftHandSideVariableObject.orElseThrow().getOffsetForObject();
-
-        // The .asNumericValue().bigIntegerValue() might fail at some point, then we need to handle
-        // sizes symbolically as well
         resultStatesBuilder.add(
             currentState.copySMGObjectContentToSMGObject(
                 sourceObjectAndOffsetOrState.getSMGObject(),
                 sourceObjectAndOffsetOrState.getOffsetForObject(),
-                addressToWriteTo,
-                offsetToWriteTo,
-                subtractOffsetValues(addressToWriteTo.getSize(), offsetToWriteTo)));
+                maybeLeftHandSideVariableObject.orElseThrow().getSMGObject(),
+                maybeLeftHandSideVariableObject.orElseThrow().getOffsetForObject(),
+                sizeOfTypeLeft));
       }
 
     } else if (typeOfWrite instanceof CPointerType && typeOfValueToWrite instanceof CArrayType) {
@@ -2505,7 +2890,7 @@ public class SMGCPAExpressionEvaluator {
             currentState.writeToStackOrGlobalVariable(
                 variableName,
                 pOffsetInBits,
-                new NumericValue(sizeOfTypeLeft),
+                sizeOfTypeLeft,
                 addressToAssign,
                 typeOfWrite,
                 cfaEdge));
@@ -2513,7 +2898,7 @@ public class SMGCPAExpressionEvaluator {
 
     } else {
       // Just a normal write
-      SMGCPAValueVisitor vv = new SMGCPAValueVisitor(this, pState, cfaEdge, logger, options);
+      SMGCPAValueVisitor vv = new SMGCPAValueVisitor(this, pState, cfaEdge, logger);
       for (ValueAndSMGState valueAndState : vv.evaluate(exprToWrite, typeOfWrite)) {
 
         ValueAndSMGState valueAndStateToAssign =
@@ -2521,19 +2906,13 @@ public class SMGCPAExpressionEvaluator {
         Value valueToAssign = valueAndStateToAssign.getValue();
         currentState = valueAndStateToAssign.getState();
 
-        if (valueToAssign instanceof SymbolicIdentifier) {
-          Preconditions.checkArgument(
-              ((SymbolicIdentifier) valueToAssign).getRepresentedLocation().isEmpty());
+        if (valueToAssign instanceof SymbolicIdentifier symbolicIdentifier) {
+          checkArgument(symbolicIdentifier.getRepresentedLocation().isEmpty());
         }
 
         resultStatesBuilder.add(
             currentState.writeToStackOrGlobalVariable(
-                variableName,
-                pOffsetInBits,
-                new NumericValue(sizeOfTypeLeft),
-                valueToAssign,
-                typeOfWrite,
-                cfaEdge));
+                variableName, pOffsetInBits, sizeOfTypeLeft, valueToAssign, typeOfWrite, cfaEdge));
       }
     }
     return resultStatesBuilder.build();
@@ -2549,11 +2928,8 @@ public class SMGCPAExpressionEvaluator {
    *     Value}s.
    * @throws SMGException in case of unknowns.
    */
-  public static Value addOffsetValues(Value leftValue, BigInteger rightValue) throws SMGException {
-    if (rightValue.equals(BigInteger.ZERO)) {
-      return leftValue;
-    }
-    return addOffsetValues(leftValue, new NumericValue(rightValue));
+  public Value addBitOffsetValues(Value leftValue, BigInteger rightValue) throws SMGException {
+    return addBitOffsetValues(leftValue, new NumericValue(rightValue));
   }
 
   /**
@@ -2566,34 +2942,30 @@ public class SMGCPAExpressionEvaluator {
    *     Value}s.
    * @throws SMGException in case of unknowns.
    */
-  public static Value addOffsetValues(Value leftValue, Value rightValue) throws SMGException {
-    if (leftValue.isNumericValue() && rightValue.isNumericValue()) {
+  public Value addBitOffsetValues(Value leftValue, Value rightValue) throws SMGException {
+    if (leftValue instanceof NumericValue numLeftValue
+        && rightValue instanceof NumericValue numRightValue) {
       BigInteger concreteOffset =
-          leftValue
-              .asNumericValue()
-              .bigIntegerValue()
-              .add(rightValue.asNumericValue().bigIntegerValue());
+          numLeftValue.bigIntegerValue().add(numRightValue.bigIntegerValue());
       return new NumericValue(concreteOffset);
-    } else if (leftValue.isNumericValue()
-        && leftValue.asNumericValue().bigIntegerValue().equals(BigInteger.ZERO)) {
+
+    } else if (leftValue instanceof NumericValue numLeftValue
+        && numLeftValue.bigIntegerValue().equals(BigInteger.ZERO)) {
       return rightValue;
-    } else if (rightValue.isNumericValue()
-        && rightValue.asNumericValue().bigIntegerValue().equals(BigInteger.ZERO)) {
+
+    } else if (rightValue instanceof NumericValue numRightValue
+        && numRightValue.bigIntegerValue().equals(BigInteger.ZERO)) {
       return leftValue;
+
     } else if (!leftValue.isUnknown() && !rightValue.isUnknown()) {
       // Not numeric and not unknown -> symbolic
-      final SymbolicValueFactory factory = SymbolicValueFactory.getInstance();
+      CType offsetBitType = getCTypeForBitPreciseMemoryAddresses();
 
-      SymbolicExpression leftOperand =
-          factory.asConstant(leftValue, CNumericTypes.UNSIGNED_LONG_INT);
-      SymbolicExpression rightOperand =
-          factory.asConstant(rightValue, CNumericTypes.UNSIGNED_LONG_INT);
+      SymbolicExpression leftOperand = ConstantSymbolicExpression.of(leftValue, offsetBitType);
+      SymbolicExpression rightOperand = ConstantSymbolicExpression.of(rightValue, offsetBitType);
 
-      return factory.add(
-          leftOperand,
-          rightOperand,
-          CNumericTypes.UNSIGNED_LONG_INT,
-          CNumericTypes.UNSIGNED_LONG_INT);
+      return AdditionExpression.of(leftOperand, rightOperand, offsetBitType, offsetBitType);
+
     } else {
       // At some point this triggers with unknowns. And i want to know from where ;D
       throw new SMGException("Error assuming the offset of a memory access operation.");
@@ -2611,9 +2983,8 @@ public class SMGCPAExpressionEvaluator {
    *     {@link Value}s.
    * @throws SMGException in case of unknowns.
    */
-  public static Value subtractOffsetValues(BigInteger leftValue, Value rightValue)
-      throws SMGException {
-    return subtractOffsetValues(new NumericValue(leftValue), rightValue);
+  public Value subtractBitOffsetValues(BigInteger leftValue, Value rightValue) throws SMGException {
+    return subtractBitOffsetValues(new NumericValue(leftValue), rightValue);
   }
 
   /**
@@ -2627,8 +2998,8 @@ public class SMGCPAExpressionEvaluator {
    *     {@link Value}s.
    * @throws SMGException in case of unknowns.
    */
-  public static Value subtractValues(Value leftValue, BigInteger rightValue) throws SMGException {
-    return subtractOffsetValues(leftValue, new NumericValue(rightValue));
+  public Value subtractBitOffsetValues(Value leftValue, BigInteger rightValue) throws SMGException {
+    return subtractBitOffsetValues(leftValue, new NumericValue(rightValue));
   }
 
   /**
@@ -2642,80 +3013,81 @@ public class SMGCPAExpressionEvaluator {
    *     {@link Value}s.
    * @throws SMGException in case of unknowns.
    */
-  public static Value subtractOffsetValues(Value leftValue, Value rightValue) throws SMGException {
-    if (leftValue.isNumericValue() && rightValue.isNumericValue()) {
+  public Value subtractBitOffsetValues(Value leftValue, Value rightValue) throws SMGException {
+    if (leftValue instanceof NumericValue numLeftValue
+        && rightValue instanceof NumericValue numRightValue) {
       BigInteger concreteOffset =
-          leftValue
-              .asNumericValue()
-              .bigIntegerValue()
-              .subtract(rightValue.asNumericValue().bigIntegerValue());
+          numLeftValue.bigIntegerValue().subtract(numRightValue.bigIntegerValue());
       return new NumericValue(concreteOffset);
-    } else if (rightValue.isNumericValue()
-        && rightValue.asNumericValue().bigIntegerValue().equals(BigInteger.ZERO)) {
+
+    } else if (rightValue instanceof NumericValue numRightValue
+        && numRightValue.bigIntegerValue().equals(BigInteger.ZERO)) {
       return leftValue;
+
     } else if (!leftValue.isUnknown() && !rightValue.isUnknown()) {
       // Not numeric and not unknown -> symbolic
-      final SymbolicValueFactory factory = SymbolicValueFactory.getInstance();
+      CType offsetBitType = getCTypeForBitPreciseMemoryAddresses();
 
-      SymbolicExpression leftOperand = factory.asConstant(leftValue, CNumericTypes.INT);
-      SymbolicExpression rightOperand = factory.asConstant(rightValue, CNumericTypes.INT);
+      SymbolicExpression leftOperand = ConstantSymbolicExpression.of(leftValue, offsetBitType);
+      SymbolicExpression rightOperand = ConstantSymbolicExpression.of(rightValue, offsetBitType);
 
-      return factory.minus(leftOperand, rightOperand, CNumericTypes.INT, CNumericTypes.INT);
+      return SubtractionExpression.of(leftOperand, rightOperand, offsetBitType, offsetBitType);
+
     } else {
       // At some point this triggers with unknowns. And i want to know from where ;D
       throw new SMGException("Error assuming the offset of a memory access operation.");
     }
   }
 
-  public static Value multiplyValues(
-      Value leftValue, BigInteger rightValue, CType leftValueType, MachineModel pMachineModel)
-      throws SMGException {
-    if (rightValue.equals(BigInteger.ONE)) {
-      return leftValue;
-    } else if (rightValue.equals(BigInteger.ZERO)) {
-      return new NumericValue(rightValue);
+  /**
+   * Multiplies left with right values. If left is concrete, or right is 0, the result is a
+   * NumericValue. Else symbolic with the correct multiplication applied.
+   */
+  public Value multiplyBitOffsetValues(Value leftValue, BigInteger rightValue) throws SMGException {
+    return multiplyBitOffsetValues(leftValue, new NumericValue(rightValue));
+  }
+
+  /**
+   * Multiplies left with right value. If both are concrete, or one is 0, the result is a
+   * NumericValue. Else symbolic with the correct multiplication applied.
+   */
+  public Value multiplyBitOffsetValues(Value leftValue, Value rightValue) throws SMGException {
+
+    if (leftValue instanceof NumericValue numLeftValue
+        && rightValue instanceof NumericValue numRightValue) {
+      BigInteger concreteOffset =
+          numLeftValue.bigIntegerValue().multiply(numRightValue.bigIntegerValue());
+      return new NumericValue(concreteOffset);
+
+    } else if (rightValue instanceof NumericValue numRightValue) {
+
+      if (numRightValue.bigIntegerValue().equals(BigInteger.ONE)) {
+        return leftValue;
+      } else if (numRightValue.bigIntegerValue().equals(BigInteger.ZERO)) {
+        return new NumericValue(BigInteger.ZERO);
+      }
+
+    } else if (leftValue instanceof NumericValue numLeftValue) {
+
+      if (numLeftValue.bigIntegerValue().equals(BigInteger.ONE)) {
+        return rightValue;
+      } else if (numLeftValue.bigIntegerValue().equals(BigInteger.ZERO)) {
+        return new NumericValue(BigInteger.ZERO);
+      }
     }
 
-    return multiplyValues(leftValue, new NumericValue(rightValue), leftValueType, pMachineModel);
-  }
+    if (!leftValue.isUnknown() && !rightValue.isUnknown()) {
+      CType calculationAndReturnType = getCTypeForBitPreciseMemoryAddresses();
 
-  public static Value multiplyValues(Value leftValue, Value rightValue, MachineModel pMachineModel)
-      throws SMGException {
-    return multiplyValues(leftValue, rightValue, CNumericTypes.INT, pMachineModel);
-  }
-
-  public static Value multiplyValues(
-      Value leftValue, Value rightValue, CType symbolicValueType, MachineModel pMachineModel)
-      throws SMGException {
-    if (leftValue.isNumericValue() && rightValue.isNumericValue()) {
-      BigInteger concreteOffset =
-          leftValue
-              .asNumericValue()
-              .bigIntegerValue()
-              .multiply(rightValue.asNumericValue().bigIntegerValue());
-      return new NumericValue(concreteOffset);
-    } else if (rightValue.isNumericValue()
-        && rightValue.asNumericValue().bigIntegerValue().equals(BigInteger.ONE)) {
-      return leftValue;
-    } else if (leftValue.isNumericValue()
-        && leftValue.asNumericValue().bigIntegerValue().equals(BigInteger.ONE)) {
-      return rightValue;
-    } else if (!leftValue.isUnknown() && !rightValue.isUnknown()) {
       // Not numeric and not unknown -> symbolic
-      final SymbolicValueFactory factory = SymbolicValueFactory.getInstance();
-      // TODO: This is not really sound, we need to choose a type that does not overflow
-      //    for both values here as this is an internal calculation
-      CType calculationAndReturnType = CNumericTypes.LONG_LONG_INT;
-      if (rightValue.isNumericValue()
-          && rightValue.asNumericValue().bigIntegerValue().equals(BigInteger.valueOf(8))) {
-        calculationAndReturnType =
-            promoteMemorySizeTypeForBitCalculation(symbolicValueType, pMachineModel);
-      }
-      SymbolicExpression leftOperand = factory.asConstant(leftValue, calculationAndReturnType);
-      SymbolicExpression rightOperand = factory.asConstant(rightValue, calculationAndReturnType);
+      SymbolicExpression leftOperand =
+          ConstantSymbolicExpression.of(leftValue, calculationAndReturnType);
+      SymbolicExpression rightOperand =
+          ConstantSymbolicExpression.of(rightValue, calculationAndReturnType);
 
-      return factory.multiply(
+      return MultiplicationExpression.of(
           leftOperand, rightOperand, calculationAndReturnType, calculationAndReturnType);
+
     } else {
       // At some point this triggers with unknowns. And i want to know from where ;D
       throw new SMGException("Error assuming the offset of a memory access operation.");

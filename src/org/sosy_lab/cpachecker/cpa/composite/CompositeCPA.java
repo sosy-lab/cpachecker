@@ -169,32 +169,30 @@ public final class CompositeCPA
     }
 
     switch (merge) {
-      case "AGREE":
+      case "AGREE" -> {
         if (inCPAEnabledAnalysis) {
           PredicateCPA predicateCPA =
               Collections3.filterByClass(cpas.stream(), PredicateCPA.class)
                   .findFirst()
-                  .orElseThrow(
-                      () ->
-                          new InvalidConfigurationException(
-                              "Option 'cpa.composite.inCPAEnabledAnalysis' needs PredicateCPA"));
+                  .orElseThrow(() ->
+                      new InvalidConfigurationException(
+                          "Option 'cpa.composite.inCPAEnabledAnalysis' needs PredicateCPA"));
           return () ->
               new CompositeMergeAgreeCPAEnabledAnalysisOperator(
                   getMergeOperators(), getStopOperators(), predicateCPA.getPredicateManager());
         } else {
           return () -> new CompositeMergeAgreeOperator(getMergeOperators(), getStopOperators());
         }
-
-      case "PLAIN":
+      }
+      case "PLAIN" -> {
         if (inCPAEnabledAnalysis) {
           throw new InvalidConfigurationException(
               "Merge PLAIN is currently not supported for CompositeCPA in predicated analysis");
         } else {
           return () -> new CompositeMergePlainOperator(getMergeOperators());
         }
-
-      default:
-        throw new AssertionError();
+      }
+      default -> throw new AssertionError();
     }
   }
 
@@ -216,7 +214,7 @@ public final class CompositeCPA
     ImmutableList<PrecisionAdjustment> precisionAdjustments =
         transformedImmutableListCopy(cpas, ConfigurableProgramAnalysis::getPrecisionAdjustment);
 
-    if (precisionAdjustments.stream().allMatch(prec -> prec instanceof SimplePrecisionAdjustment)) {
+    if (precisionAdjustments.stream().allMatch(SimplePrecisionAdjustment.class::isInstance)) {
       @SuppressWarnings("unchecked") // cast is safe because we just checked this
       ImmutableList<SimplePrecisionAdjustment> simplePrecisionAdjustments =
           (ImmutableList<SimplePrecisionAdjustment>)
@@ -281,8 +279,8 @@ public final class CompositeCPA
     for (ConfigurableProgramAnalysis cpa : cpas) {
       if (pType.isAssignableFrom(cpa.getClass())) {
         return pType.cast(cpa);
-      } else if (cpa instanceof WrapperCPA) {
-        T result = ((WrapperCPA) cpa).retrieveWrappedCpa(pType);
+      } else if (cpa instanceof WrapperCPA wrapperCPA) {
+        T result = wrapperCPA.retrieveWrappedCpa(pType);
         if (result != null) {
           return result;
         }
@@ -311,14 +309,13 @@ public final class CompositeCPA
 
   @Override
   public void setPartitioning(BlockPartitioning partitioning) {
-    cpas.forEach(
-        cpa -> {
-          checkState(
-              cpa instanceof ConfigurableProgramAnalysisWithBAM,
-              "wrapped CPA does not support BAM: %s",
-              cpa.getClass().getCanonicalName());
-          ((ConfigurableProgramAnalysisWithBAM) cpa).setPartitioning(partitioning);
-        });
+    cpas.forEach(cpa -> {
+      checkState(
+          cpa instanceof ConfigurableProgramAnalysisWithBAM,
+          "wrapped CPA does not support BAM: %s",
+          cpa.getClass().getCanonicalName());
+      ((ConfigurableProgramAnalysisWithBAM) cpa).setPartitioning(partitioning);
+    });
   }
 
   @Override

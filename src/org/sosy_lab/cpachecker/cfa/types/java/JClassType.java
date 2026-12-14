@@ -12,6 +12,7 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkNotNull;
 
 import com.google.common.collect.ImmutableSet;
+import java.io.Serial;
 import java.util.HashSet;
 import java.util.Set;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -32,7 +33,7 @@ import org.sosy_lab.cpachecker.cfa.ast.java.VisibilityModifier;
  */
 public final class JClassType extends JClassOrInterfaceType {
 
-  private static final long serialVersionUID = 2051770436134716617L;
+  @Serial private static final long serialVersionUID = 2051770436134716617L;
 
   private static final String NAME_OF_CLASS_OBJECT = "java.lang.Object";
   private static final String SIMPLE_NAME_OF_CLASS_OBJECT = "Object";
@@ -286,11 +287,11 @@ public final class JClassType extends JClassOrInterfaceType {
   }
 
   /**
-   * Returns a <code>Set</code> containing a <code>JClassType</code> for each sub class that
-   * directly extends the described class.
+   * Returns a <code>Set</code> containing a <code>JClassType</code> for each subclass that directly
+   * extends the described class.
    *
-   * @return a <code>Set</code> containing a <code>JClassType</code> for each sub class that
-   *     directly extends the described class
+   * @return a <code>Set</code> containing a <code>JClassType</code> for each subclass that directly
+   *     extends the described class
    */
   public Set<JClassType> getDirectSubClasses() {
     return ImmutableSet.copyOf(directSubClasses);
@@ -392,12 +393,12 @@ public final class JClassType extends JClassOrInterfaceType {
   }
 
   /**
-   * Returns a <code>Set</code> containing a <code>JClassType</code> for each sub class that extends
+   * Returns a <code>Set</code> containing a <code>JClassType</code> for each subclass that extends
    * the described class.
    *
-   * <p>This includes direct and indirect sub classes.
+   * <p>This includes direct and indirect subclasses.
    *
-   * @return a <code>Set</code> containing a <code>JClassType</code> for each sub class that extends
+   * @return a <code>Set</code> containing a <code>JClassType</code> for each subclass that extends
    *     the described class
    */
   public Set<JClassType> getAllSubTypesOfClass() {

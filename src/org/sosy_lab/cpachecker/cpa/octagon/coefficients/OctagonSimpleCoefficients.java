@@ -10,7 +10,6 @@ package org.sosy_lab.cpachecker.cpa.octagon.coefficients;
 
 import com.google.common.base.Preconditions;
 import java.util.Arrays;
-import java.util.Objects;
 import org.sosy_lab.cpachecker.cpa.octagon.OctagonState;
 import org.sosy_lab.cpachecker.cpa.octagon.values.OctagonDoubleValue;
 import org.sosy_lab.cpachecker.cpa.octagon.values.OctagonIntValue;
@@ -93,10 +92,10 @@ public class OctagonSimpleCoefficients extends AOctagonCoefficients {
   /** {@inheritDoc} */
   @Override
   public IOctagonCoefficients add(IOctagonCoefficients other) {
-    if (other instanceof OctagonSimpleCoefficients) {
-      return add((OctagonSimpleCoefficients) other);
-    } else if (other instanceof OctagonIntervalCoefficients) {
-      return add((OctagonIntervalCoefficients) other);
+    if (other instanceof OctagonSimpleCoefficients octagonSimpleCoefficients) {
+      return add(octagonSimpleCoefficients);
+    } else if (other instanceof OctagonIntervalCoefficients octagonIntervalCoefficients) {
+      return add(octagonIntervalCoefficients);
     } else if (other instanceof OctagonUniversalCoefficients) {
       return OctagonUniversalCoefficients.INSTANCE;
     }
@@ -124,10 +123,10 @@ public class OctagonSimpleCoefficients extends AOctagonCoefficients {
   /** {@inheritDoc} */
   @Override
   public IOctagonCoefficients sub(IOctagonCoefficients other) {
-    if (other instanceof OctagonSimpleCoefficients) {
-      return sub((OctagonSimpleCoefficients) other);
-    } else if (other instanceof OctagonIntervalCoefficients) {
-      return sub((OctagonIntervalCoefficients) other);
+    if (other instanceof OctagonSimpleCoefficients octagonSimpleCoefficients) {
+      return sub(octagonSimpleCoefficients);
+    } else if (other instanceof OctagonIntervalCoefficients octagonIntervalCoefficients) {
+      return sub(octagonIntervalCoefficients);
     } else if (other instanceof OctagonUniversalCoefficients) {
       return OctagonUniversalCoefficients.INSTANCE;
     }
@@ -205,10 +204,10 @@ public class OctagonSimpleCoefficients extends AOctagonCoefficients {
   @Override
   protected IOctagonCoefficients divInner(IOctagonCoefficients coeffs) {
     assert coeffs.hasOnlyOneValue();
-    if (coeffs instanceof OctagonSimpleCoefficients) {
-      return divInner((OctagonSimpleCoefficients) coeffs);
-    } else if (coeffs instanceof OctagonIntervalCoefficients) {
-      return divInner((OctagonIntervalCoefficients) coeffs);
+    if (coeffs instanceof OctagonSimpleCoefficients octagonSimpleCoefficients) {
+      return divInner(octagonSimpleCoefficients);
+    } else if (coeffs instanceof OctagonIntervalCoefficients octagonIntervalCoefficients) {
+      return divInner(octagonIntervalCoefficients);
     } else if (coeffs instanceof OctagonUniversalCoefficients) {
       return OctagonUniversalCoefficients.INSTANCE;
     }
@@ -364,7 +363,7 @@ public class OctagonSimpleCoefficients extends AOctagonCoefficients {
     final int prime = 31;
     int result = 7;
     result = prime * result + Arrays.hashCode(coefficients);
-    result = prime * result + Objects.hash(size);
+    result = prime * result + Integer.hashCode(size);
     return result;
   }
 

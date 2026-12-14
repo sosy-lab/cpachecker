@@ -10,6 +10,7 @@ package org.sosy_lab.cpachecker.cpa.smg2.abstraction;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
+import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
@@ -19,6 +20,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -29,9 +31,11 @@ import org.sosy_lab.common.collect.PersistentMap;
 import org.sosy_lab.cpachecker.cpa.smg2.SMGCPAStatistics;
 import org.sosy_lab.cpachecker.cpa.smg2.SMGState;
 import org.sosy_lab.cpachecker.cpa.smg2.SMGState.EqualityCache;
+import org.sosy_lab.cpachecker.cpa.smg2.StackFrame;
 import org.sosy_lab.cpachecker.cpa.smg2.SymbolicProgramConfiguration;
 import org.sosy_lab.cpachecker.cpa.smg2.util.SMGException;
 import org.sosy_lab.cpachecker.cpa.smg2.util.SMGValueAndSMGState;
+import org.sosy_lab.cpachecker.cpa.value.type.NumericValue;
 import org.sosy_lab.cpachecker.cpa.value.type.Value;
 import org.sosy_lab.cpachecker.util.smg.SMG;
 import org.sosy_lab.cpachecker.util.smg.datastructures.PersistentSet;
@@ -51,7 +55,9 @@ public class SMGCPAAbstractionManager {
 
   private EqualityCache<SMGObject> objectCache;
 
-  private int minimumLengthForListsForAbstraction;
+  private final int minimumLengthForListsForAbstraction;
+
+  private final int maxTriesBeforeAbort;
 
   private final SMGCPAStatistics statistics;
 
@@ -60,7 +66,8 @@ public class SMGCPAAbstractionManager {
     LOOPINGSLL,
     DLL,
     LOOPINGDLL,
-    NONE
+    NONE,
+    NONE_NOT_SLL
   }
 
   public SMGCPAAbstractionManager(
@@ -71,6 +78,21 @@ public class SMGCPAAbstractionManager {
     // Set caches for tests
     equalityCache = EqualityCache.of();
     objectCache = EqualityCache.of();
+    maxTriesBeforeAbort = 3;
+  }
+
+  public SMGCPAAbstractionManager(
+      SMGState pState,
+      int pMinimumLengthForListsForAbstraction,
+      SMGCPAStatistics pStatistics,
+      int pMaxTriesBeforeAbort) {
+    state = pState;
+    minimumLengthForListsForAbstraction = pMinimumLengthForListsForAbstraction;
+    statistics = pStatistics;
+    // Set caches for tests
+    equalityCache = EqualityCache.of();
+    objectCache = EqualityCache.of();
+    maxTriesBeforeAbort = pMaxTriesBeforeAbort;
   }
 
   /*
@@ -105,52 +127,108 @@ public class SMGCPAAbstractionManager {
    *
    */
   public SMGState findAndAbstractLists() throws SMGException {
+    if (maxTriesBeforeAbort <= 0) {
+      throw new SMGException(
+          "Maximum tries to find abstraction for list has been reached with the following"
+              + " memory-model:\n"
+              + state.getMemoryModel());
+    }
+
     SMGState currentState = state;
-    equalityCache = EqualityCache.of();
-    objectCache = EqualityCache.of();
     statistics.startTotalListSearchTime();
 
-    // Sort in DLL and SLL candidates and also order by nesting
-    List<Set<SMGCandidate>> orderedListCandidatesByNesting = getListCandidates();
+    List<Set<SMGCandidate>> orderedListCandidatesByNesting;
+    try {
+      // Sort in DLL and SLL candidates and also order by nesting
+      // TODO: refactor and split getListCandidates()
+      orderedListCandidatesByNesting = getListCandidates();
+    } finally {
+      statistics.stopTotalListSearchTime();
+    }
+    if (orderedListCandidatesByNesting.isEmpty()) {
+      return currentState;
+    }
 
-    assert currentState.getMemoryModel().getSmg().checkSMGSanity();
-    statistics.stopTotalListSearchTime();
+    assert currentState.getMemoryModel().checkSMGSanity();
+
     statistics.startTotalAbstractionTime();
-    // Abstract top level nesting first
-    for (Set<SMGCandidate> candidates : orderedListCandidatesByNesting) {
-      for (SMGCandidate candidate : candidates) {
-        // Not valid means kicked out by abstraction
-        if (!currentState.getMemoryModel().isObjectValid(candidate.getObject())) {
-          continue;
-        }
-        if (candidate.isDLL()) {
-          currentState =
-              currentState.abstractIntoDLL(
-                  candidate.getObject(),
-                  candidate.getSuspectedNfo(),
-                  candidate.getSuspectedNfoTargetOffset(),
-                  candidate.getSuspectedPfo().orElseThrow(),
-                  candidate.getSuspectedPfoTargetPointerOffset().orElseThrow(),
-                  ImmutableSet.of());
+    try {
+      // Abstract top level nesting first
+      for (Set<SMGCandidate> candidates : orderedListCandidatesByNesting) {
+        for (SMGCandidate candidate : candidates) {
+          // Not valid means kicked out by abstraction
+          if (!currentState.getMemoryModel().isObjectValid(candidate.getObject())) {
+            SMGValue ptrToObj = candidate.getPointerToObject();
+            Optional<SMGPointsToEdge> pte =
+                currentState.getMemoryModel().getSmg().getPTEdge(ptrToObj);
+            if (pte.isPresent()
+                && currentState.getMemoryModel().isObjectValid(pte.orElseThrow().pointsTo())) {
+              candidate =
+                  SMGCandidate.moveCandidateTo(ptrToObj, pte.orElseThrow().pointsTo(), candidate);
+            } else {
+              continue;
+            }
+          }
 
-        } else {
-          currentState =
-              currentState.abstractIntoSLL(
-                  candidate.getObject(),
-                  candidate.getSuspectedNfo(),
-                  candidate.getSuspectedNfoTargetOffset(),
-                  ImmutableSet.of());
+          // Check that there are pointers towards the candidate
+          Preconditions.checkArgument(
+              !currentState
+                  .getMemoryModel()
+                  .getSmg()
+                  .getPointerValuesForTarget(candidate.getObject())
+                  .isEmpty());
+
+          if (candidate.isDLL()) {
+            currentState =
+                currentState.abstractIntoDLL(
+                    candidate.getObject(),
+                    candidate.getSuspectedNfo(),
+                    candidate.getSuspectedNfoTargetOffset(),
+                    candidate.getSuspectedPfo().orElseThrow(),
+                    candidate.getSuspectedPfoTargetPointerOffset().orElseThrow(),
+                    ImmutableSet.of(),
+                    new HashSet<>());
+
+          } else {
+            currentState =
+                currentState.abstractIntoSLL(
+                    candidate.getObject(),
+                    candidate.getSuspectedNfo(),
+                    candidate.getSuspectedNfoTargetOffset(),
+                    ImmutableSet.of(),
+                    new HashSet<>());
+          }
         }
       }
+
+      currentState = currentState.removeUnusedValues();
+    } finally {
+      statistics.stopTotalAbstractionTime();
     }
-    statistics.stopTotalAbstractionTime();
+
+    currentState =
+        new SMGCPAAbstractionManager(
+                currentState,
+                minimumLengthForListsForAbstraction,
+                statistics,
+                maxTriesBeforeAbort - 1)
+            .findAndAbstractLists();
+
     assert candidatesHaveBeenAbstracted(orderedListCandidatesByNesting, currentState);
+    assert currentState.getMemoryModel().checkSMGSanity();
+    assert checkNestingLevel(currentState);
     return currentState;
   }
 
   private boolean candidatesHaveBeenAbstracted(
       List<Set<SMGCandidate>> orderedListCandidatesByNesting, SMGState stateAfterAbstraction)
       throws SMGException {
+
+    assert new SMGCPAAbstractionManager(
+            stateAfterAbstraction, minimumLengthForListsForAbstraction, null)
+        .getListCandidates()
+        .isEmpty();
+
     PersistentSet<SMGObject> objectsAfterAbstr =
         stateAfterAbstraction.getMemoryModel().getHeapObjects();
     for (Set<SMGCandidate> set : orderedListCandidatesByNesting) {
@@ -177,11 +255,13 @@ public class SMGCPAAbstractionManager {
           if (sourceObjMap != null) {
             for (SMGObject sourceObj : sourceObjMap.keySet()) {
               // Only stack obj pointers
-              if (!state.getMemoryModel().isHeapObject(sourceObj)
-                  && (pte.isEmpty()
-                      || !(pte.orElseThrow().pointsTo() instanceof SMGSinglyLinkedListSegment sll)
-                      || sll.getMinLength() != candidate.maximalSizeOfList)) {
-                return false;
+              if (!state.getMemoryModel().isHeapObject(sourceObj)) {
+                if (pte.isEmpty()) {
+                  return false;
+                } else if (!(pte.orElseThrow().pointsTo() instanceof SMGSinglyLinkedListSegment sll)
+                    || sll.getMinLength() != candidate.maximalSizeOfList) {
+                  return false;
+                }
               }
             }
           }
@@ -191,7 +271,10 @@ public class SMGCPAAbstractionManager {
     return true;
   }
 
+  // TODO: refactor and split
   List<Set<SMGCandidate>> getListCandidates() throws SMGException {
+    equalityCache = EqualityCache.of();
+    objectCache = EqualityCache.of();
 
     SymbolicProgramConfiguration memModel = state.getMemoryModel();
     SMG smg = memModel.getSmg();
@@ -207,7 +290,7 @@ public class SMGCPAAbstractionManager {
     ImmutableSet.Builder<SMGCandidate> foundChains = ImmutableSet.builder();
     for (SMGObject heapObj : heapObjs) {
       if (!smg.isValid(heapObj)
-          || !heapObj.getSize().isNumericValue()
+          || !(heapObj.getSize() instanceof NumericValue heapObjSize)
           || alreadySeen.contains(heapObj)) {
         continue;
       }
@@ -221,11 +304,12 @@ public class SMGCPAAbstractionManager {
           // will be found via the prev object
           continue;
         }
-        SMGValue nextPointerValue = readNfoEdges.get(0).hasValue();
+        SMGValue nextPointerValue = readNfoEdges.getFirst().hasValue();
         if (!smg.isPointer(nextPointerValue)
-            || !smg.getPTEdge(nextPointerValue)
-                .orElseThrow()
-                .getOffset()
+            || !(smg.getPTEdge(nextPointerValue).orElseThrow().getOffset()
+                instanceof NumericValue numNextPointerOffset)
+            || !numNextPointerOffset
+                .bigIntegerValue()
                 .equals(sllHeapObj.getNextPointerTargetOffset())) {
           // Incorrect or not usable next element, maybe a prev exists though, don't put current in
           // seen list, and it will be found via the prev object
@@ -234,12 +318,8 @@ public class SMGCPAAbstractionManager {
         SMGObject target = smg.getPTEdge(nextPointerValue).orElseThrow().pointsTo();
         if (target != heapObj
             && smg.isValid(target)
-            && target.getSize().isNumericValue()
-            && target
-                .getSize()
-                .asNumericValue()
-                .bigIntegerValue()
-                .equals(sllHeapObj.getSize().asNumericValue().bigIntegerValue())) {
+            && target.getSize() instanceof NumericValue numTargetSize
+            && numTargetSize.bigIntegerValue().equals(heapObjSize.bigIntegerValue())) {
 
           SMGCandidateOrRejectedObject maybeCandidate =
               lookThroughObject(
@@ -254,12 +334,10 @@ public class SMGCPAAbstractionManager {
               foundChains.add(candidate);
             }
             alreadySeen.addAll(candidate.suspectedElements);
-            break;
           }
         }
         // Incorrect or not usable next element, maybe a prev exists though,
         //   don't put current in seen list, and it will be found via the prev object
-        continue;
 
       } else {
         List<SMGHasValueEdge> valuesInHeapObj =
@@ -270,12 +348,11 @@ public class SMGCPAAbstractionManager {
           // Can't be a list if there is no pointers
           continue;
         }
-        BigInteger heapObjSize = heapObj.getSize().asNumericValue().bigIntegerValue();
+        BigInteger heapObjSizeBigInt = heapObjSize.bigIntegerValue();
         SMGCandidateOrRejectedObject maybeCandidate = null;
         // Search through all possible values of the object first, remember to reject the obj if
         // nothing is found
-        for (int i = 0; i < valuesInHeapObj.size(); i++) {
-          SMGHasValueEdge valueEdge = valuesInHeapObj.get(i);
+        for (SMGHasValueEdge valueEdge : valuesInHeapObj) {
           Optional<SMGPointsToEdge> maybePTE = smg.getPTEdge(valueEdge.hasValue());
 
           if (maybePTE.isPresent()) {
@@ -288,16 +365,21 @@ public class SMGCPAAbstractionManager {
             BigInteger ptrValueOffsetInHeapObj = valueEdge.getOffset();
             // pointerTargetOffset is the offset of the pointer towards to target, not the offset
             // of any value! This has to be the same for all ptrs between list elements!
-            BigInteger pointerTargetOffset = pointsToEdge.getOffset();
+            Value pointerTargetOffset = pointsToEdge.getOffset();
+            Preconditions.checkArgument(pointerTargetOffset instanceof NumericValue);
 
             if (target != heapObj
                 && smg.isValid(target)
-                && target.getSize().isNumericValue()
-                && target.getSize().asNumericValue().bigIntegerValue().equals(heapObjSize)) {
+                && target.getSize() instanceof NumericValue numTargetSize
+                && numTargetSize.bigIntegerValue().equals(heapObjSizeBigInt)) {
 
               maybeCandidate =
                   lookThroughObject(
-                      heapObj, target, ptrValueOffsetInHeapObj, pointerTargetOffset, alreadySeen);
+                      heapObj,
+                      target,
+                      ptrValueOffsetInHeapObj,
+                      ((NumericValue) pointerTargetOffset).bigIntegerValue(),
+                      alreadySeen);
               if (maybeCandidate.isListCandidate()) {
                 SMGCandidate candidate = maybeCandidate.getCandidate();
                 if (candidate.suspectedElements.size() > 1) {
@@ -340,7 +422,7 @@ public class SMGCPAAbstractionManager {
           Set<SMGObject> objsWithPtrsTowardsHeapObj =
               smg.getValuesToRegionsTheyAreSavedIn().get(ptrValue).keySet();
           if (!pCandidate.suspectedElements.containsAll(objsWithPtrsTowardsHeapObj)) {
-            return SMGCandidate.moveCandidateTo(maybeRoot, pCandidate);
+            return SMGCandidate.moveCandidateTo(ptrValue, maybeRoot, pCandidate);
           }
         }
       }
@@ -355,7 +437,14 @@ public class SMGCPAAbstractionManager {
 
       if (len == pCandidate.maximalSizeOfList) {
         // Correct object for len
-        return SMGCandidate.moveCandidateTo(canObj, pCandidate);
+        Set<SMGValue> ptrsTowardsHeapObj = smg.getPointerValuesForTarget(canObj);
+        for (SMGValue ptrValue : ptrsTowardsHeapObj) {
+          Set<SMGObject> objsWithPtrsTowardsHeapObj =
+              smg.getValuesToRegionsTheyAreSavedIn().get(ptrValue).keySet();
+          if (!pCandidate.suspectedElements.containsAll(objsWithPtrsTowardsHeapObj)) {
+            return SMGCandidate.moveCandidateTo(ptrValue, canObj, pCandidate);
+          }
+        }
       }
     }
     // Should never happen
@@ -397,8 +486,7 @@ public class SMGCPAAbstractionManager {
       SMGObject nextObj,
       BigInteger suspectedNfo,
       BigInteger nextPointerTargetOffset,
-      Set<SMGObject> alreadySeen)
-      throws SMGException {
+      Set<SMGObject> alreadySeen) {
     SMG smg = state.getMemoryModel().getSmg();
     PersistentMap<SMGObject, PersistentSet<SMGHasValueEdge>> objsAndHVEs =
         smg.getSMGObjectsWithSMGHasValueEdges();
@@ -427,17 +515,29 @@ public class SMGCPAAbstractionManager {
         Optional<SMGPointsToEdge> maybePrevPTE = smg.getPTEdge(nextValueEdge.hasValue());
         if (maybePrevPTE.isPresent() && maybePrevPTE.orElseThrow().pointsTo().equals(currentObj)) {
           maybePfo = Optional.of(nextValueEdge.getOffset());
-          maybePrevPointerTargetOffset = Optional.of(maybePrevPTE.orElseThrow().getOffset());
+          Value pteTargetOffsetValue = maybePrevPTE.orElseThrow().getOffset();
+          Preconditions.checkArgument(pteTargetOffsetValue instanceof NumericValue);
+          maybePrevPointerTargetOffset =
+              Optional.of(((NumericValue) pteTargetOffsetValue).bigIntegerValue());
         }
       }
     }
-    return lookThroughPrevAndThenSearchForList(
-        currentObj,
-        suspectedNfo,
-        nextPointerTargetOffset,
-        maybePfo,
-        maybePrevPointerTargetOffset,
-        alreadySeenInChain);
+    SMGCandidateOrRejectedObject maybeListCandidate =
+        lookThroughPrevAndThenSearchForList(
+            currentObj,
+            suspectedNfo,
+            nextPointerTargetOffset,
+            maybePfo,
+            maybePrevPointerTargetOffset,
+            alreadySeenInChain,
+            new HashSet<>());
+
+    if (maybeListCandidate.isListCandidate() || currentObj instanceof SMGSinglyLinkedListSegment) {
+      return maybeListCandidate;
+    }
+
+    // Try other NFOs if possible
+    return maybeListCandidate;
   }
 
   private SMGCandidateOrRejectedObject lookThroughPrevAndThenSearchForList(
@@ -446,16 +546,10 @@ public class SMGCPAAbstractionManager {
       BigInteger nextPointerTargetOffset,
       Optional<BigInteger> maybePfo,
       Optional<BigInteger> maybePrevPointerTargetOffset,
-      Set<SMGObject> alreadySeenInChain)
-      throws SMGException {
+      Set<SMGObject> alreadySeenInChain,
+      Set<SMGObject> alreadySeenLeftMost) {
     SMG smg = state.getMemoryModel().getSmg();
-    int minimumLengthForLists;
-    // We count the currentObj as being the first valid candidate
-    if (currentObj instanceof SMGSinglyLinkedListSegment sllHeapObj) {
-      minimumLengthForLists = minimumLengthForListsForAbstraction - sllHeapObj.getMinLength();
-    } else {
-      minimumLengthForLists = minimumLengthForListsForAbstraction - 1;
-    }
+
     // Also collect all list segments to the left, as otherwise we might use the prev
     // pointer instead as the next pointer (as we might be at the end of the list for next
     // or the list might be longer than the threshold for prev but not for next)
@@ -467,14 +561,23 @@ public class SMGCPAAbstractionManager {
             maybePfo,
             maybePrevPointerTargetOffset,
             alreadySeenInChain);
+    if (alreadySeenLeftMost.contains(leftMostObj)) {
+      return SMGCandidateOrRejectedObject.ofRejectedObject(leftMostObj);
+    } else {
+      alreadySeenLeftMost.add(leftMostObj);
+    }
     Preconditions.checkArgument(state.getMemoryModel().isHeapObject(leftMostObj));
+    int minimumLengthForLists = minimumLengthForListsForAbstraction - leftMostObj.getMinLength();
+    if (leftMostObj instanceof SMGSinglyLinkedListSegment) {
+      minimumLengthForLists = 1;
+    }
     // Leftmost might not be a list obj, but a following obj might be a list start.
     // If we find leftmost not to be a list obj, we exclude it from the overall list and start w
     // next
     SMGHasValueEdge nextPtrOfLeftmost =
         smg.readValue(leftMostObj, suspectedNfo, state.getMemoryModel().getSizeOfPointer(), false)
             .getHvEdges()
-            .get(0);
+            .getFirst();
     Preconditions.checkArgument(smg.isPointer(nextPtrOfLeftmost.hasValue()));
     SMGObject nextOfLeftmost = smg.getPTEdge(nextPtrOfLeftmost.hasValue()).orElseThrow().pointsTo();
     // TODO: use read instead of looping through the offsets in both lookThroughs
@@ -489,8 +592,8 @@ public class SMGCPAAbstractionManager {
             maybePrevPointerTargetOffset,
             alreadySeenInChain,
             minimumLengthForLists);
-    if (!listType.equals(ListType.NONE)) {
-      Preconditions.checkArgument(ListType.DLL != listType || !maybePfo.isEmpty());
+    if (!listType.equals(ListType.NONE) && !listType.equals(ListType.NONE_NOT_SLL)) {
+      Preconditions.checkArgument(ListType.DLL != listType || maybePfo.isPresent());
       boolean isDll = listType.equals(ListType.DLL) || listType.equals(ListType.LOOPINGDLL);
       maybePfo = isDll ? maybePfo : Optional.empty();
       maybePrevPointerTargetOffset = isDll ? maybePrevPointerTargetOffset : Optional.empty();
@@ -507,6 +610,7 @@ public class SMGCPAAbstractionManager {
 
       SMGCandidate newCandidate =
           new SMGCandidate(
+              null,
               leftMostObj,
               suspectedNfo,
               nextPointerTargetOffset,
@@ -520,14 +624,21 @@ public class SMGCPAAbstractionManager {
       }
       return SMGCandidateOrRejectedObject.ofSMGCandidate(newCandidate);
     } else {
-      if (!currentObj.equals(leftMostObj)) {
+      // The current chain has been rejected, e.g. because of an outside pointer.
+      // However, it might be that the list is being reversed currently and the "next" element is in
+      // another shape.
+      // Restarting here would loop us endlessly between the current list shape and the other.
+      // Hence, we check that this is not the case
+      if (!currentObj.equals(leftMostObj)
+          && !(maybePfo.isEmpty() && listType.equals(ListType.NONE_NOT_SLL))) {
         return lookThroughPrevAndThenSearchForList(
             currentObj,
             suspectedNfo,
             nextPointerTargetOffset,
             maybePfo,
             maybePrevPointerTargetOffset,
-            alreadySeenInChain);
+            alreadySeenInChain,
+            alreadySeenLeftMost);
       }
       // NONE case, add leftMostObj to seen, restart the chain w next
       return SMGCandidateOrRejectedObject.ofRejectedObject(leftMostObj);
@@ -543,25 +654,30 @@ public class SMGCPAAbstractionManager {
       Optional<BigInteger> maybePrevPointerTargetOffset,
       Set<SMGObject> alreadySeenInChain,
       int remainingMinLength) {
+    // We know entering into this that prevObj is a possible list start
+    // (either because it's the first list segment, there is an external non-list pointer etc.)
     alreadySeenInChain.add(prevObj);
 
     SMG smg = state.getMemoryModel().getSmg();
     boolean looping = alreadySeenInChain.contains(potentialNextObj);
-    if (!looping
-        && smg.isValid(potentialNextObj)
-        && state.getMemoryModel().isHeapObject(potentialNextObj)
-        && state.getMemoryModel().isHeapObject(prevObj)
-        && potentialNextObj.getSize().isNumericValue()
-        && potentialNextObj
-            .getSize()
-            .asNumericValue()
-            .bigIntegerValue()
-            .equals(prevObj.getSize().asNumericValue().bigIntegerValue())) {
 
+    if (!looping
+        && state.areTwoObjectsPartOfList(
+            potentialNextObj, prevObj, maybeNfo, nextPointerTargetOffset)
+        && state.nestedMemoryHasEqualOutsidePointers(prevObj, potentialNextObj, maybeNfo, maybePfo)
+        && !state.listElementsHaveOutsidePointerInBetween(
+            prevObj,
+            potentialNextObj,
+            maybeNfo,
+            nextPointerTargetOffset,
+            maybePfo,
+            maybePrevPointerTargetOffset)) {
+      // We check the next pointer in areTwoObjectsPartOfList and the prev below to filter it later
       ImmutableList<BigInteger> exemptOffsetsOfList = ImmutableList.of(maybeNfo);
       if (maybePfo.isPresent()) {
         exemptOffsetsOfList = ImmutableList.of(maybeNfo, maybePfo.orElseThrow());
       }
+
       if (state.checkEqualValuesForTwoStatesWithExemptions(
           prevObj,
           potentialNextObj,
@@ -571,11 +687,12 @@ public class SMGCPAAbstractionManager {
           equalityCache,
           objectCache,
           true,
+          true,
           true)) {
 
         // filter out DLLs where we accidentally used the pfo as nfo and are at the "end"
         if (maybeNfo.subtract(smg.getSizeOfPointer()).compareTo(BigInteger.ZERO) >= 0) {
-          // We assume nfo to follow pfo directly
+          // We assume pfo to follow nfo directly
           SMGHasValueEdge maybeRealNext =
               smg.readValue(
                       potentialNextObj,
@@ -583,7 +700,7 @@ public class SMGCPAAbstractionManager {
                       smg.getSizeOfPointer(),
                       false)
                   .getHvEdges()
-                  .get(0);
+                  .getFirst();
           if (smg.isPointer(maybeRealNext.hasValue())
               && smg.getPTEdge(maybeRealNext.hasValue()).orElseThrow().pointsTo().equals(prevObj)) {
             return ListType.NONE;
@@ -619,11 +736,10 @@ public class SMGCPAAbstractionManager {
         }
 
         // potentialNextObj is a valid list segment
-        int reduce = 1;
-        if (prevObj instanceof SMGSinglyLinkedListSegment targetSLL) {
-          reduce = targetSLL.getMinLength();
+        remainingMinLength = remainingMinLength - potentialNextObj.getMinLength();
+        if (potentialNextObj instanceof SMGSinglyLinkedListSegment) {
+          remainingMinLength = 0;
         }
-        remainingMinLength = remainingMinLength - reduce;
         alreadySeenInChain.add(potentialNextObj);
 
         // Next checking
@@ -640,7 +756,9 @@ public class SMGCPAAbstractionManager {
               SMGObject targetOfPtrInNextObj = pointsToEdge.pointsTo();
               // pointerTargetOffset is the offset of the pointer towards to target, not the offset
               // of any value! This has to be the same for all ptrs between list elements!
-              BigInteger pointerTargetOffset = pointsToEdge.getOffset();
+              Value pteTargetOffset = pointsToEdge.getOffset();
+              Preconditions.checkArgument(pteTargetOffset instanceof NumericValue);
+              BigInteger pointerTargetOffset = ((NumericValue) pteTargetOffset).bigIntegerValue();
               if (nextPointerTargetOffset.equals(pointerTargetOffset)) {
                 // viable next pointer and possibly viable next obj
                 return lookThroughNext(
@@ -665,6 +783,19 @@ public class SMGCPAAbstractionManager {
       }
       return maybePfo.isPresent() ? ListType.DLL : ListType.SLL;
     }
+    if (maybePfo.isEmpty()
+        && state
+            .getMemoryModel()
+            .getSmg()
+            .getAllSourcesForPointersPointingTowards(prevObj)
+            .contains(potentialNextObj)
+        && state
+            .getMemoryModel()
+            .getSmg()
+            .getAllSourcesForPointersPointingTowards(potentialNextObj)
+            .contains(prevObj)) {
+      return ListType.NONE_NOT_SLL;
+    }
     return ListType.NONE;
   }
 
@@ -678,16 +809,14 @@ public class SMGCPAAbstractionManager {
       BigInteger nextPointerTargetOffset,
       Optional<BigInteger> maybePfo,
       Optional<BigInteger> maybePrevPointerTargetOffset,
-      Set<SMGObject> alreadySeenInChain)
-      throws SMGException {
+      Set<SMGObject> alreadySeenInChain) {
     alreadySeenInChain.add(currentObj);
     SMG smg = state.getMemoryModel().getSmg();
-    /* TODO: either remove or re-enable eq check
-    ImmutableList<BigInteger> exemptOffsetsOfList = ImmutableList.of(maybeNfo);
-    if (maybePfo.isPresent()) {
-      exemptOffsetsOfList = ImmutableList.of(maybeNfo, maybePfo.orElseThrow());
+    if (state.objectHasOutsidePointerTowards(
+        currentObj, maybeNfo, nextPointerTargetOffset, maybePfo, maybePrevPointerTargetOffset)) {
+      // We only abstract sections with no outside pointers towards them, except for ALL ptrs
+      return currentObj;
     }
-    */
     if (maybePfo.isPresent()) {
       Preconditions.checkArgument(maybePrevPointerTargetOffset.isPresent());
       // We suspect it's a DLL, so we use the prev pointers as far as possible
@@ -699,7 +828,7 @@ public class SMGCPAAbstractionManager {
                   false)
               .getHvEdges();
       Preconditions.checkArgument(maybeReadBackPtrs.size() == 1);
-      SMGHasValueEdge maybeReadBackPtr = maybeReadBackPtrs.get(0);
+      SMGHasValueEdge maybeReadBackPtr = maybeReadBackPtrs.getFirst();
       if (smg.isPointer(maybeReadBackPtr.hasValue())) {
         // possible back-pointer
         SMGPointsToEdge maybeBackPointerEdge =
@@ -709,45 +838,19 @@ public class SMGCPAAbstractionManager {
         //  (invalid objs that are non 0 in chain etc.)
         // Use the more advanced equality check that checks pointers via memory shape
         if (alreadySeenInChain.contains(maybePrevObj)
-            || !state.getMemoryModel().isHeapObject(maybePrevObj)
-            || !smg.isValid(maybePrevObj)
-            || !maybeBackPointerEdge.getOffset().equals(maybePrevPointerTargetOffset.orElseThrow())
-            || !maybePrevObj.getSize().isNumericValue()
-            || !maybePrevObj
-                .getSize()
-                .asNumericValue()
-                .bigIntegerValue()
-                .equals(currentObj.getSize().asNumericValue().bigIntegerValue())) {
-          // if (!state.checkEqualValuesForTwoStatesWithExemptions(
-          //   currentObj, maybePrevObj, exemptOffsetsOfList, state, state, equalityCache, true)) {
+            || !state.areTwoObjectsPartOfList(
+                currentObj, maybePrevObj, maybeNfo, nextPointerTargetOffset)) {
           return currentObj;
-          // }
         }
-        List<SMGHasValueEdge> valuesInMaybePrevHeapObj =
-            ImmutableList.sortedCopyOf(
-                Comparator.comparing(SMGHasValueEdge::getOffset),
-                smg.getSMGObjectsWithSMGHasValueEdges()
-                    .getOrDefault(maybePrevObj, PersistentSet.of()));
 
-        // Next checking
-        for (SMGHasValueEdge maybePrevHVE : valuesInMaybePrevHeapObj) {
-          if (maybePrevHVE.getOffset().equals(maybeNfo)) {
-            Optional<SMGPointsToEdge> maybePTE = smg.getPTEdge(maybePrevHVE.hasValue());
-
-            if (maybePTE.isPresent()
-                && maybePTE.orElseThrow().pointsTo().equals(currentObj)
-                && maybePTE.orElseThrow().getOffset().equals(nextPointerTargetOffset)) {
-              // maybePrevObj is a list element to the left
-              return lookThroughPrev(
-                  maybePrevObj,
-                  maybeNfo,
-                  nextPointerTargetOffset,
-                  maybePfo,
-                  maybePrevPointerTargetOffset,
-                  alreadySeenInChain);
-            }
-          }
-        }
+        // maybePrevObj is a list element to the left
+        return lookThroughPrev(
+            maybePrevObj,
+            maybeNfo,
+            nextPointerTargetOffset,
+            maybePfo,
+            maybePrevPointerTargetOffset,
+            alreadySeenInChain);
       }
 
     } else {
@@ -756,58 +859,44 @@ public class SMGCPAAbstractionManager {
         Set<SMGObject> objsWithPtrsTowardsHeapObj =
             smg.getValuesToRegionsTheyAreSavedIn().get(ptrValue).keySet();
         SMGPointsToEdge pte = smg.getPTEdge(ptrValue).orElseThrow();
-        if (!pte.getOffset().equals(nextPointerTargetOffset)) {
+        if (!(pte.getOffset() instanceof NumericValue pteOffset)
+            || !pteOffset.bigIntegerValue().equals(nextPointerTargetOffset)) {
           continue;
         }
 
         for (SMGObject maybePrevObj : objsWithPtrsTowardsHeapObj) {
+          // We search for segments to the left here
           if (alreadySeenInChain.contains(maybePrevObj)
-              || !smg.isValid(maybePrevObj)
-              || !state.getMemoryModel().isHeapObject(maybePrevObj)
-              || !maybePrevObj.getSize().isNumericValue()
-              || !maybePrevObj
-                  .getSize()
-                  .asNumericValue()
-                  .bigIntegerValue()
-                  .equals(currentObj.getSize().asNumericValue().bigIntegerValue())) {
+              || !state.areTwoObjectsPartOfList(
+                  currentObj, maybePrevObj, maybeNfo, nextPointerTargetOffset)) {
             continue;
           }
-          List<SMGHasValueEdge> valuesInMaybePrevHeapObj =
-              ImmutableList.sortedCopyOf(
-                  Comparator.comparing(SMGHasValueEdge::getOffset),
-                  smg.getSMGObjectsWithSMGHasValueEdges()
-                      .getOrDefault(maybePrevObj, PersistentSet.of()));
 
-          // Next checking
-          for (SMGHasValueEdge maybePrevHVE : valuesInMaybePrevHeapObj) {
-            if (maybePrevHVE.getOffset().equals(maybeNfo)) {
-              Optional<SMGPointsToEdge> maybePTE = smg.getPTEdge(maybePrevHVE.hasValue());
-
-              if (maybePTE.isPresent()
-                  && maybePTE
-                      .orElseThrow()
-                      .equals(pte) // && state.checkEqualValuesForTwoStatesWithExemptions(
-              // currentObj, maybePrevObj, exemptOffsetsOfList, state, state, equalityCache, true)
-              ) {
-                // maybePrevObj is a list element to the left
-                return lookThroughPrev(
-                    maybePrevObj,
-                    maybeNfo,
-                    nextPointerTargetOffset,
-                    maybePfo,
-                    maybePrevPointerTargetOffset,
-                    alreadySeenInChain);
-              }
-            }
-          }
+          // maybePrevObj is a list element to the left
+          return lookThroughPrev(
+              maybePrevObj,
+              maybeNfo,
+              nextPointerTargetOffset,
+              maybePfo,
+              maybePrevPointerTargetOffset,
+              alreadySeenInChain);
         }
       }
     }
     return currentObj;
   }
 
+  /*
+   *  TODO: modify that it always represents the nesting and finds the correct nesting level
+   */
   List<Set<SMGCandidate>> findNestingOfCandidates(Set<SMGCandidate> allListCandidates)
       throws SMGException {
+    if (allListCandidates.isEmpty()) {
+      // Nothing to order. The traversal below visits every path through the heap, which is
+      // expensive for large heaps, e.g., hash tables with many elements.
+      return new ArrayList<>();
+    }
+
     // Search by traversing the SMG starting from non-heap objs
     Map<SMGCandidate, Integer> nestingMap = new HashMap<>();
     List<Set<SMGCandidate>> currentOrdering = new ArrayList<>();
@@ -879,9 +968,6 @@ public class SMGCPAAbstractionManager {
         Preconditions.checkNotNull(correctCandidate);
         // Don't count this candidate twice
         if (!alreadyFoundCandidates.contains(correctCandidate)) {
-          if (level == 0 && correctCandidate.getObject().toString().contains("SMGObject99")) {
-            alreadyFoundCandidates.add(correctCandidate);
-          }
           nestingMap.put(
               correctCandidate,
               Integer.max(nestingMap.getOrDefault(correctCandidate, level), level));
@@ -943,7 +1029,7 @@ public class SMGCPAAbstractionManager {
     BigInteger nfo = pMaybeConnectedCandidate.getSuspectedNfo();
 
     if (!state.getMemoryModel().getSmg().isValid(pCurrentObj)
-        || !pCurrentObj.getSize().isNumericValue()
+        || !(pCurrentObj.getSize() instanceof NumericValue)
         || !pMaybeConnectedCandidate.object.isSizeEqual(pCurrentObj)) {
       return false;
     }
@@ -1032,8 +1118,8 @@ public class SMGCPAAbstractionManager {
     }
 
     int addSize = 1;
-    if (root instanceof SMGSinglyLinkedListSegment) {
-      addSize = ((SMGSinglyLinkedListSegment) root).getMinLength();
+    if (root instanceof SMGSinglyLinkedListSegment sMGSinglyLinkedListSegment) {
+      addSize = sMGSinglyLinkedListSegment.getMinLength();
     }
 
     for (SMGHasValueEdge hve : smg.getEdges(root)) {
@@ -1074,7 +1160,9 @@ public class SMGCPAAbstractionManager {
       SMGCandidate candidateWithListInfo =
           getLinkedCandidateLength(
               candidate.getObject(), candidate.getSuspectedNfo(), 0, new HashSet<>(), candidate);
-      if (minimumLengthForListsForAbstraction <= candidateWithListInfo.maximalSizeOfList) {
+      if (minimumLengthForListsForAbstraction <= candidateWithListInfo.maximalSizeOfList
+          || candidateWithListInfo.suspectedElements.stream()
+              .anyMatch(o -> o instanceof SMGSinglyLinkedListSegment)) {
         refinedLinkedCandidatesBuilder.add(candidateWithListInfo);
       }
     }
@@ -1087,7 +1175,7 @@ public class SMGCPAAbstractionManager {
     Set<SMGCandidate> candidates = new HashSet<>();
     Set<SMGObject> alreadyVisited = new HashSet<>();
     for (SMGObject heapObj : state.getMemoryModel().getHeapObjects()) {
-      if (!smg.isValid(heapObj) || !heapObj.getSize().isNumericValue()) {
+      if (!smg.isValid(heapObj) || !(heapObj.getSize() instanceof NumericValue)) {
         continue;
       }
       Optional<SMGCandidate> possibleCandidate =
@@ -1124,7 +1212,7 @@ public class SMGCPAAbstractionManager {
         return Optional.of(dll.getPrevOffset());
       } else if (dll.getPrevOffset().compareTo(nfo) == 0) {
         // DLL got turned, turn back
-
+        throw new AssertionError("Error during shape refinement.");
       } else {
         throw new AssertionError("Error during shape refinement.");
       }
@@ -1201,12 +1289,13 @@ public class SMGCPAAbstractionManager {
         pState.getMemoryModel().getSmg().getPTEdge(value).orElseThrow().pointsTo();
     Value rootObjSize = root.getSize();
     Value nextObjSize = nextObject.getSize();
-    if (!rootObjSize.isNumericValue() || !nextObjSize.isNumericValue()) {
+    if (!(rootObjSize instanceof NumericValue numRootObjSize)
+        || !(nextObjSize instanceof NumericValue numNextObjSize)) {
       throw new SMGException(
           "Symbolic memory size in linked list abstraction not supported at the moment.");
     }
-    BigInteger rootObjConcreteSize = rootObjSize.asNumericValue().bigIntegerValue();
-    BigInteger nextObjConcreteSize = nextObjSize.asNumericValue().bigIntegerValue();
+    BigInteger rootObjConcreteSize = numRootObjSize.bigIntegerValue();
+    BigInteger nextObjConcreteSize = numNextObjSize.bigIntegerValue();
     if (!pState.getMemoryModel().getSmg().isValid(nextObject)
         || rootObjConcreteSize.compareTo(nextObjConcreteSize) != 0) {
       return Optional.empty();
@@ -1231,7 +1320,7 @@ public class SMGCPAAbstractionManager {
 
     ImmutableSet<SMGHasValueEdge> setOfPointers =
         getPointersToSameSizeObjectsWithoutOffset(root, smg, alreadyVisited, nfo);
-    if (setOfPointers.size() < 1) {
+    if (setOfPointers.isEmpty()) {
       return Optional.empty();
     }
 
@@ -1272,7 +1361,7 @@ public class SMGCPAAbstractionManager {
 
     ImmutableSet<SMGHasValueEdge> setOfPointers =
         getPointersToSameSizeObjectsWithoutOffset(root, smg, alreadyVisited, nfo);
-    if (setOfPointers.size() < 1) {
+    if (setOfPointers.isEmpty()) {
       return Optional.empty();
     }
 
@@ -1299,7 +1388,8 @@ public class SMGCPAAbstractionManager {
     return Optional.empty();
   }
 
-  private SMGObject findNextObjectForListWithNFO(SMGObject root, BigInteger nfo, SMG smg) {
+  private @Nullable SMGObject findNextObjectForListWithNFO(
+      SMGObject root, BigInteger nfo, SMG smg) {
     SMGObject nextObject = null;
     for (SMGHasValueEdge hve : smg.getEdges(root)) {
       SMGValue value = hve.hasValue();
@@ -1330,11 +1420,11 @@ public class SMGCPAAbstractionManager {
       return Optional.empty();
     }
     thisAlreadyVisited.add(potentialRoot);
-    if (potentialRoot instanceof SMGSinglyLinkedListSegment) {
+    if (potentialRoot instanceof SMGSinglyLinkedListSegment sll) {
       pAlreadyVisited.add(potentialRoot);
-      SMGSinglyLinkedListSegment sll = (SMGSinglyLinkedListSegment) potentialRoot;
       // BigInteger.ZERO is potentially wrong, but this code is about to be removed
-      return Optional.of(new SMGCandidate(potentialRoot, sll.getNextOffset(), BigInteger.ZERO));
+      return Optional.of(
+          new SMGCandidate(null, potentialRoot, sll.getNextOffset(), BigInteger.ZERO));
     }
 
     ImmutableSet<SMGHasValueEdge> setOfPointers =
@@ -1344,7 +1434,7 @@ public class SMGCPAAbstractionManager {
     // We abort after we find 1 valid pointer for the candidate
     ImmutableList<SMGHasValueEdge> sortedPointersList =
         ImmutableList.sortedCopyOf(Comparator.comparing(SMGHasValueEdge::getOffset), setOfPointers);
-    // If there are no targets that match this one, this is either a end part or not a list
+    // If there are no targets that match this one, this is either an end part or not a list
     if (setOfPointers.isEmpty()) {
       return Optional.empty();
     }
@@ -1357,7 +1447,7 @@ public class SMGCPAAbstractionManager {
           && (sll.getNextOffset().compareTo(nfo) == 0)) {
         pAlreadyVisited.add(potentialRoot);
         // BigInteger.ZERO is potentially wrong, but this code is about to be removed
-        return Optional.of(new SMGCandidate(potentialRoot, nfo, BigInteger.ZERO));
+        return Optional.of(new SMGCandidate(null, potentialRoot, nfo, BigInteger.ZERO));
       }
 
       // Check that reached object has a pointer at the same offset
@@ -1369,13 +1459,13 @@ public class SMGCPAAbstractionManager {
             potentialRoot, nfo, heapObjects)) {
           pAlreadyVisited.add(potentialRoot);
           // BigInteger.ZERO is potentially wrong, but this code is about to be removed
-          return Optional.of(new SMGCandidate(potentialRoot, nfo, BigInteger.ZERO));
-        } else if (true) {
+          return Optional.of(new SMGCandidate(null, potentialRoot, nfo, BigInteger.ZERO));
+        } else {
           // TODO: check that there is a "external" pointer pointing towards this (a pointer that is
           // not inside the list)
           pAlreadyVisited.add(potentialRoot);
           // BigInteger.ZERO is potentially wrong, but this code is about to be removed
-          return Optional.of(new SMGCandidate(potentialRoot, nfo, BigInteger.ZERO));
+          return Optional.of(new SMGCandidate(null, potentialRoot, nfo, BigInteger.ZERO));
         }
       }
     }
@@ -1412,11 +1502,11 @@ public class SMGCPAAbstractionManager {
   private ImmutableSet<SMGHasValueEdge> getPointersToSameSizeObjects(
       SMGObject root, SMG pInputSmg, Set<SMGObject> alreadyVisited) throws SMGException {
     Value rootObjSize = root.getSize();
-    if (!rootObjSize.isNumericValue()) {
+    if (!(rootObjSize instanceof NumericValue numRootObjSize)) {
       throw new SMGException(
           "Symbolic memory size in linked list abstraction not supported at the moment.");
     }
-    BigInteger rootObjConcreteSize = rootObjSize.asNumericValue().bigIntegerValue();
+    BigInteger rootObjConcreteSize = numRootObjSize.bigIntegerValue();
     ImmutableSet.Builder<SMGHasValueEdge> res = ImmutableSet.builder();
     for (SMGHasValueEdge hve : pInputSmg.getEdges(root)) {
       SMGValue value = hve.hasValue();
@@ -1427,18 +1517,13 @@ public class SMGCPAAbstractionManager {
         if (alreadyVisited.contains(reachedObject)) {
           continue;
         }
-        if (!reachedObject.getSize().isNumericValue()) {
+        if (!(reachedObject.getSize() instanceof NumericValue numReachedObjSize)) {
           throw new SMGException(
               "Symbolic memory size in linked list abstraction not supported at the moment.");
         }
         // If the followup is invalid or size does not match, next
         if (!pInputSmg.isValid(reachedObject)
-            || reachedObject
-                    .getSize()
-                    .asNumericValue()
-                    .bigIntegerValue()
-                    .compareTo(rootObjConcreteSize)
-                != 0) {
+            || numReachedObjSize.bigIntegerValue().compareTo(rootObjConcreteSize) != 0) {
           continue;
         }
 
@@ -1456,11 +1541,11 @@ public class SMGCPAAbstractionManager {
       SMGObject root, SMG pInputSmg, Set<SMGObject> alreadyVisted, BigInteger offsetToAvoid)
       throws SMGException {
     Value rootObjSize = root.getSize();
-    if (!rootObjSize.isNumericValue()) {
+    if (!(rootObjSize instanceof NumericValue numRootObjSize)) {
       throw new SMGException(
           "Symbolic memory size in linked list abstraction not supported at the moment.");
     }
-    BigInteger rootObjConcreteSize = rootObjSize.asNumericValue().bigIntegerValue();
+    BigInteger rootObjConcreteSize = numRootObjSize.bigIntegerValue();
     ImmutableSet.Builder<SMGHasValueEdge> res = ImmutableSet.builder();
     for (SMGHasValueEdge hve : pInputSmg.getEdges(root)) {
       SMGValue value = hve.hasValue();
@@ -1474,18 +1559,13 @@ public class SMGCPAAbstractionManager {
         if (alreadyVisted.contains(reachedObject)) {
           continue;
         }
-        if (!reachedObject.getSize().isNumericValue()) {
+        if (!(reachedObject.getSize() instanceof NumericValue numReachedObjectSize)) {
           throw new SMGException(
               "Symbolic memory size in linked list abstraction not supported at the moment.");
         }
         // If the followup is invalid or size does not match, next
         if (!pInputSmg.isValid(reachedObject)
-            || reachedObject
-                    .getSize()
-                    .asNumericValue()
-                    .bigIntegerValue()
-                    .compareTo(rootObjConcreteSize)
-                != 0) {
+            || numReachedObjectSize.bigIntegerValue().compareTo(rootObjConcreteSize) != 0) {
           continue;
         }
 
@@ -1499,11 +1579,155 @@ public class SMGCPAAbstractionManager {
     return res.build();
   }
 
-  protected static class SMGCandidateOrRejectedObject {
-    private final SMGObject nonListObj;
-    private final SMGCandidate possibleCandidate;
+  /**
+   * Checks the nesting level of abstracted lists. Base level is 0. Only abstracted objects can be
+   * parents and there can only be exactly one parent. Each nested object has level one greater the
+   * abstracted object that is its parent. Addresses with FIRST, LAST and REGION specifier always
+   * have the same level as the targets, while ALL addresses go up one level.
+   */
+  private boolean checkNestingLevel(SMGState pCurrentState) {
+    Set<SMGObject> alreadyChecked = new HashSet<>();
+    SymbolicProgramConfiguration spc = pCurrentState.getMemoryModel();
+    SMG smg = spc.getSmg();
+    Iterator<StackFrame> stackFrames = spc.getStackFrames().iterator();
+    while (stackFrames.hasNext()) {
+      StackFrame stackFrame = stackFrames.next();
+      for (SMGObject stackObj : stackFrame.getAllObjects()) {
+        if (alreadyChecked.contains(stackObj)) {
+          continue;
+        } else {
+          alreadyChecked.add(stackObj);
+        }
 
-    private SMGCandidateOrRejectedObject(SMGObject pNonListObj, SMGCandidate pPossibleCandidate) {
+        assert stackObj.getNestingLevel() == 0;
+
+        int currentMinLevel = 0;
+        // Get all pointers/target objects from this obj and traverse subSMG.
+        FluentIterable<SMGHasValueEdge> pointers =
+            smg.getHasValueEdgesByPredicate(stackObj, h -> smg.isPointer(h.hasValue()));
+        for (SMGHasValueEdge hve : pointers) {
+          SMGValue value = hve.hasValue();
+          SMGPointsToEdge pte = smg.getPTEdge(value).orElseThrow();
+          SMGTargetSpecifier specifier = pte.targetSpecifier();
+          SMGObject target = pte.pointsTo();
+          int targetNestingLvl = target.getNestingLevel();
+
+          if (target.isZero()) {
+            assert specifier.equals(SMGTargetSpecifier.IS_REGION);
+            assert targetNestingLvl == 0;
+            assert smg.getNestingLevel(value) == 0;
+            alreadyChecked.add(target);
+
+          } else if (specifier.equals(SMGTargetSpecifier.IS_ALL_POINTER)) {
+            // Level is 1 larger than target
+            assert smg.getNestingLevel(value) + 1 == targetNestingLvl;
+            assert currentMinLevel <= targetNestingLvl;
+            assert target instanceof SMGSinglyLinkedListSegment;
+            checkNestingLevel(pCurrentState, target, currentMinLevel, alreadyChecked);
+
+          } else {
+            // Level is equal to target
+            assert smg.getNestingLevel(value) == targetNestingLvl;
+            assert currentMinLevel <= targetNestingLvl;
+
+            if (target instanceof SMGSinglyLinkedListSegment) {
+              assert specifier.equals(SMGTargetSpecifier.IS_FIRST_POINTER)
+                  || specifier.equals(SMGTargetSpecifier.IS_LAST_POINTER);
+            } else {
+              assert specifier.equals(SMGTargetSpecifier.IS_REGION);
+            }
+            checkNestingLevel(pCurrentState, target, currentMinLevel, alreadyChecked);
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  private void checkNestingLevel(
+      SMGState currentState,
+      SMGObject currentObject,
+      int initialMinLevel,
+      Set<SMGObject> alreadyChecked) {
+    if (alreadyChecked.contains(currentObject)) {
+      return;
+    } else {
+      alreadyChecked.add(currentObject);
+    }
+
+    SymbolicProgramConfiguration spc = currentState.getMemoryModel();
+    SMG smg = spc.getSmg();
+
+    // Get all pointers/target objects from this obj and traverse subSMG.
+    FluentIterable<SMGHasValueEdge> pointers =
+        smg.getHasValueEdgesByPredicate(currentObject, h -> smg.isPointer(h.hasValue()));
+    for (SMGHasValueEdge hve : pointers) {
+      SMGValue value = hve.hasValue();
+      BigInteger offset = hve.getOffset();
+      SMGPointsToEdge pte = smg.getPTEdge(value).orElseThrow();
+      SMGTargetSpecifier specifier = pte.targetSpecifier();
+      SMGObject target = pte.pointsTo();
+      int targetNestingLvl = target.getNestingLevel();
+      int valueNestingLvl = smg.getNestingLevel(value);
+
+      int currentMinLevel = initialMinLevel;
+      if (currentObject instanceof SMGDoublyLinkedListSegment dll
+          && !offset.equals(dll.getNextOffset())
+          && !offset.equals(dll.getPrevOffset())) {
+        currentMinLevel = dll.getNestingLevel();
+      } else if (currentObject instanceof SMGSinglyLinkedListSegment sll
+          && !offset.equals(sll.getNextOffset())
+          && !(currentObject instanceof SMGDoublyLinkedListSegment)) {
+        currentMinLevel = sll.getNestingLevel();
+      }
+
+      if (target.isZero()) {
+        assert specifier.equals(SMGTargetSpecifier.IS_REGION);
+        assert targetNestingLvl == 0;
+        assert valueNestingLvl == 0;
+
+      } else if (specifier.equals(SMGTargetSpecifier.IS_ALL_POINTER)) {
+        // Level of pointer is 1 larger than target
+        assert valueNestingLvl + 1 == targetNestingLvl;
+        currentMinLevel--;
+        assert currentMinLevel <= targetNestingLvl;
+        assert target instanceof SMGSinglyLinkedListSegment;
+        checkNestingLevel(currentState, target, currentMinLevel, alreadyChecked);
+
+      } else {
+        // Level is equal to target
+        assert valueNestingLvl == targetNestingLvl;
+        assert currentMinLevel <= targetNestingLvl;
+
+        if (target instanceof SMGSinglyLinkedListSegment) {
+          assert specifier.equals(SMGTargetSpecifier.IS_FIRST_POINTER)
+              || specifier.equals(SMGTargetSpecifier.IS_LAST_POINTER);
+          if (currentObject instanceof SMGSinglyLinkedListSegment currentSll) {
+            // There is at most 1 parent
+            if (offset.equals(currentSll.getNextOffset())
+                || (target instanceof SMGDoublyLinkedListSegment currDll
+                    && offset.equals(currDll.getPrevOffset()))) {
+              assert currentObject.getNestingLevel() == targetNestingLvl;
+            } else {
+              assert currentObject.getNestingLevel() + 1 == targetNestingLvl;
+            }
+          }
+        } else {
+          assert specifier.equals(SMGTargetSpecifier.IS_REGION);
+        }
+        checkNestingLevel(currentState, target, currentMinLevel, alreadyChecked);
+      }
+    }
+  }
+
+  protected static class SMGCandidateOrRejectedObject {
+
+    private final SMGObject nonListObj;
+
+    @Nullable private final SMGCandidate possibleCandidate;
+
+    private SMGCandidateOrRejectedObject(
+        SMGObject pNonListObj, @Nullable SMGCandidate pPossibleCandidate) {
       nonListObj = pNonListObj;
       possibleCandidate = pPossibleCandidate;
     }
@@ -1531,33 +1755,40 @@ public class SMGCPAAbstractionManager {
 
   @VisibleForTesting
   protected static class SMGCandidate {
-    private SMGObject object;
-    private BigInteger suspectedNfo;
+    // The object might be invalid due to abstraction, but at least 1 pointer will be valid for
+    // nested objects
+    private final SMGValue pointerToObject;
+    private final SMGObject object;
+    private final BigInteger suspectedNfo;
 
     // If not present -> SLL
-    private Optional<BigInteger> suspectedPfo;
+    private final Optional<BigInteger> suspectedPfo;
 
     /*
      * The offset of the nfo pointer in the target.
      */
-    private BigInteger suspectedNfoTargetPointerOffset;
+    private final BigInteger suspectedNfoTargetPointerOffset;
 
-    private Optional<BigInteger> suspectedPfoTargetOffset;
+    private final Optional<BigInteger> suspectedPfoTargetOffset;
 
     /*
      * Other suspected list elements. This is the maximal possible over approximation for the same size/nfo!
      * Equalities are not checked and this might not reflect the final abstracted list.
      * Used to find accurate nesting.
      */
-    private Set<SMGObject> suspectedElements;
+    private final Set<SMGObject> suspectedElements;
 
     // Max size. Not checked for abstractable length!
-    private int maximalSizeOfList;
+    private final int maximalSizeOfList;
 
     private boolean looping = false;
 
     public SMGCandidate(
-        SMGObject pObject, BigInteger pSuspectedNfo, BigInteger pSuspectedNfoTargetPointerOffset) {
+        SMGValue ptrToCandidate,
+        SMGObject pObject,
+        BigInteger pSuspectedNfo,
+        BigInteger pSuspectedNfoTargetPointerOffset) {
+      pointerToObject = ptrToCandidate;
       object = pObject;
       suspectedNfo = pSuspectedNfo;
       suspectedNfoTargetPointerOffset = pSuspectedNfoTargetPointerOffset;
@@ -1568,6 +1799,7 @@ public class SMGCPAAbstractionManager {
     }
 
     private SMGCandidate(
+        SMGValue ptrToCandidate,
         SMGObject pObject,
         BigInteger pSuspectedNfo,
         BigInteger pSuspectedNfoTargetOffset,
@@ -1575,6 +1807,7 @@ public class SMGCPAAbstractionManager {
         Optional<BigInteger> pSuspectedPfoTargetOffset,
         Set<SMGObject> pSuspectedElements,
         int maxSize) {
+      pointerToObject = ptrToCandidate;
       object = pObject;
       suspectedNfo = pSuspectedNfo;
       suspectedNfoTargetPointerOffset = pSuspectedNfoTargetOffset;
@@ -1585,6 +1818,7 @@ public class SMGCPAAbstractionManager {
     }
 
     private SMGCandidate(
+        SMGValue ptrToCandidate,
         SMGObject pObject,
         BigInteger pSuspectedNfo,
         BigInteger pSuspectedNfoTargetOffset,
@@ -1593,6 +1827,7 @@ public class SMGCPAAbstractionManager {
         Set<SMGObject> pSuspectedElements,
         int maxSize,
         boolean pLooping) {
+      pointerToObject = ptrToCandidate;
       object = pObject;
       suspectedNfo = pSuspectedNfo;
       suspectedPfo = pSuspectedPfo;
@@ -1606,6 +1841,23 @@ public class SMGCPAAbstractionManager {
     public static SMGCandidate moveCandidateTo(
         SMGObject newCandidateInSameList, SMGCandidate oldCandidateOnSameList) {
       return new SMGCandidate(
+          null,
+          newCandidateInSameList,
+          oldCandidateOnSameList.suspectedNfo,
+          oldCandidateOnSameList.suspectedNfoTargetPointerOffset,
+          oldCandidateOnSameList.suspectedPfo,
+          oldCandidateOnSameList.suspectedPfoTargetOffset,
+          oldCandidateOnSameList.suspectedElements,
+          oldCandidateOnSameList.maximalSizeOfList,
+          oldCandidateOnSameList.looping);
+    }
+
+    public static SMGCandidate moveCandidateTo(
+        SMGValue ptrToCandidate,
+        SMGObject newCandidateInSameList,
+        SMGCandidate oldCandidateOnSameList) {
+      return new SMGCandidate(
+          ptrToCandidate,
           newCandidateInSameList,
           oldCandidateOnSameList.suspectedNfo,
           oldCandidateOnSameList.suspectedNfoTargetPointerOffset,
@@ -1619,6 +1871,7 @@ public class SMGCPAAbstractionManager {
     public static SMGCandidate withPfo(
         BigInteger pSuspectedPfo, BigInteger pSuspectedPfoTargetOffset, SMGCandidate candidate) {
       return new SMGCandidate(
+          candidate.pointerToObject,
           candidate.object,
           candidate.suspectedNfo,
           candidate.suspectedNfoTargetPointerOffset,
@@ -1631,6 +1884,7 @@ public class SMGCPAAbstractionManager {
 
     public static SMGCandidate setIsLooping(SMGCandidate candidate) {
       return new SMGCandidate(
+          candidate.pointerToObject,
           candidate.object,
           candidate.suspectedNfo,
           candidate.suspectedNfoTargetPointerOffset,
@@ -1644,6 +1898,7 @@ public class SMGCPAAbstractionManager {
     public static SMGCandidate withFoundListElements(
         Set<SMGObject> pSuspectedElements, int lengthOfList, SMGCandidate candidate) {
       return new SMGCandidate(
+          candidate.pointerToObject,
           candidate.object,
           candidate.suspectedNfo,
           candidate.suspectedNfoTargetPointerOffset,
@@ -1652,6 +1907,10 @@ public class SMGCPAAbstractionManager {
           pSuspectedElements,
           lengthOfList,
           candidate.looping);
+    }
+
+    public SMGValue getPointerToObject() {
+      return pointerToObject;
     }
 
     public SMGObject getObject() {

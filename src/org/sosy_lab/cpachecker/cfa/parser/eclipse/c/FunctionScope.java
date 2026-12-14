@@ -14,7 +14,9 @@ import static com.google.common.base.Preconditions.checkState;
 
 import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
+import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import java.util.ArrayDeque;
 import java.util.Collection;
@@ -24,8 +26,11 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.CProgramScope;
+import org.sosy_lab.cpachecker.cfa.ast.AParameterDeclaration;
+import org.sosy_lab.cpachecker.cfa.ast.AVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CComplexTypeDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CEnumerator;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionDeclaration;
@@ -39,6 +44,7 @@ import org.sosy_lab.cpachecker.cfa.types.c.CComplexType;
 import org.sosy_lab.cpachecker.cfa.types.c.CStorageClass;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
 import org.sosy_lab.cpachecker.cfa.types.c.CVoidType;
+import org.sosy_lab.cpachecker.util.smg.datastructures.PersistentSet;
 import org.sosy_lab.cpachecker.util.variableclassification.VariableClassificationBuilder;
 
 /**
@@ -59,6 +65,35 @@ class FunctionScope extends AbstractScope {
   private final Deque<Map<String, CSimpleDeclaration>> varsList = new ArrayDeque<>();
   private final Deque<Map<String, CSimpleDeclaration>> varsListWithNewNames = new ArrayDeque<>();
 
+  // Cache for all local variables in the current scope.
+  private ImmutableSet<AParameterDeclaration> parameterDeclarations = ImmutableSet.of();
+  private final Deque<PersistentSet<AVariableDeclaration>> localVarsStackWitNewNames =
+      new ArrayDeque<>();
+  private boolean modifiedParameters = true;
+
+  // The local variables and parameters in scope as in the input program. Unlike the caches above,
+  // they do not contain hidden declarations: a declaration in an inner block hides (shadows) a
+  // declaration with the same name in an outer block until the inner block ends. The CFA builder
+  // renames the inner declaration, so the caches above contain both. Example:
+  //
+  //   int f(int x) {
+  //     int y = x;
+  //     {
+  //       int x = 1;  // hides parameter x, renamed to x__1
+  //       int y = 2;  // hides variable y, renamed to y__1
+  //       // caches above: parameter x, variables y, x__1, y__1
+  //       // stacks below: variables x__1, y__1
+  //     }
+  //     // both: parameter x, variable y
+  //   }
+  //
+  // The CFA builder records them for each CFA node. While no local variable is hidden, the sets of
+  // local variables below are the same instances as above, so they need no additional memory.
+  private final Deque<PersistentSet<AVariableDeclaration>> visibleLocalVarsStack =
+      new ArrayDeque<>();
+  private final Deque<ImmutableSet<AParameterDeclaration>> visibleParametersStack =
+      new ArrayDeque<>();
+
   private CFunctionDeclaration currentFunction = null;
   private Optional<CVariableDeclaration> returnVariable = null;
 
@@ -67,9 +102,9 @@ class FunctionScope extends AbstractScope {
       ImmutableMap<String, CComplexTypeDeclaration> pTypes,
       ImmutableMap<String, CTypeDefDeclaration> pTypedefs,
       ImmutableMap<String, CSimpleDeclaration> pGlobalVars,
-      String currentFile,
+      String pCurrentFile,
       Scope pArtificialScope) {
-    super(currentFile);
+    super(pCurrentFile);
 
     globalFunctions = pFunctions;
     typedefs = pTypedefs;
@@ -81,6 +116,10 @@ class FunctionScope extends AbstractScope {
     varsListWithNewNames.push(pGlobalVars);
 
     artificialScope = pArtificialScope;
+    PersistentSet<AVariableDeclaration> noLocalVars = PersistentSet.of();
+    localVarsStackWitNewNames.add(noLocalVars);
+    visibleLocalVarsStack.add(noLocalVars);
+    visibleParametersStack.add(ImmutableSet.of());
 
     enterBlock();
   }
@@ -127,7 +166,8 @@ class FunctionScope extends AbstractScope {
                   name,
                   name,
                   createScopedNameOf(name),
-                  null));
+                  null,
+                  /* pHasThreadLocalStorage= */ false));
     }
   }
 
@@ -139,6 +179,10 @@ class FunctionScope extends AbstractScope {
     varsStackWitNewNames.addLast(new HashMap<>());
     varsList.addLast(varsStack.getLast());
     varsListWithNewNames.addLast(varsStackWitNewNames.getLast());
+    // Optimizations to keep track of all variables which are in scope
+    localVarsStackWitNewNames.addLast(localVarsStackWitNewNames.peekLast());
+    visibleLocalVarsStack.addLast(visibleLocalVarsStack.peekLast());
+    visibleParametersStack.addLast(visibleParametersStack.peekLast());
   }
 
   public void leaveBlock() {
@@ -148,6 +192,10 @@ class FunctionScope extends AbstractScope {
     typesStack.removeLast();
     labelsStack.removeLast();
     labelsNodeStack.removeLast();
+    // Optimizations to keep track of all variables which are in scope
+    localVarsStackWitNewNames.removeLast();
+    visibleLocalVarsStack.removeLast();
+    visibleParametersStack.removeLast();
   }
 
   /** returns only the most local scope, i.e., the scope between the nearest curly brackets. */
@@ -177,6 +225,68 @@ class FunctionScope extends AbstractScope {
       }
     }
     return artificialScope.variableNameInUse(name);
+  }
+
+  /** returns all variables in the current scopes and caches them for further reuse. */
+  public Set<AVariableDeclaration> getVariablesInScope() {
+    return localVarsStackWitNewNames.peekLast();
+  }
+
+  /** returns all parameters in the current scopes and caches them for further reuse. */
+  public ImmutableSet<AParameterDeclaration> getParameters() {
+    if (modifiedParameters) {
+      parameterDeclarations =
+          ImmutableSet.copyOf(
+              FluentIterable.concat(getVariablesOfMostLocalScopes())
+                  .filter(CParameterDeclaration.class));
+      modifiedParameters = false;
+    }
+    return parameterDeclarations;
+  }
+
+  /**
+   * Like {@link #getVariablesInScope}, but without the variables hidden (shadowed) by a declaration
+   * with the same name in an inner block, see the example at {@code visibleLocalVarsStack}.
+   */
+  public Set<AVariableDeclaration> getVisibleVariablesInScope() {
+    return visibleLocalVarsStack.peekLast();
+  }
+
+  /**
+   * Like {@link #getParameters}, but without the parameters hidden (shadowed) by a local variable
+   * with the same name in an inner block, see the example at {@code visibleLocalVarsStack}.
+   */
+  public ImmutableSet<AParameterDeclaration> getVisibleParameters() {
+    return visibleParametersStack.peekLast();
+  }
+
+  /** Like {@link #getVisibleVariablesInScope}, but for the block around the current block. */
+  public Set<AVariableDeclaration> getVisibleVariablesOfEnclosingBlock() {
+    return Iterables.get(visibleLocalVarsStack::descendingIterator, 1);
+  }
+
+  /** Like {@link #getVisibleParameters}, but for the block around the current block. */
+  public ImmutableSet<AParameterDeclaration> getVisibleParametersOfEnclosingBlock() {
+    return Iterables.get(visibleParametersStack::descendingIterator, 1);
+  }
+
+  /**
+   * Returns the local variable or parameter that a new declaration with this name in the current
+   * block hides (shadows), i.e., the innermost one with this name in the enclosing blocks. In the
+   * example at {@code visibleLocalVarsStack}, this is parameter x for {@code int x = 1;}. Global
+   * variables and enumerators are not in the caches, so it skips them.
+   */
+  private @Nullable CSimpleDeclaration getHiddenDeclaration(String pName) {
+    Iterator<Map<String, CSimpleDeclaration>> it = varsStack.descendingIterator();
+    while (it.hasNext()) {
+      CSimpleDeclaration declaration = it.next().get(pName);
+      if (declaration instanceof CParameterDeclaration
+          || (declaration instanceof CVariableDeclaration variable
+              && localVarsStackWitNewNames.peekLast().contains(variable))) {
+        return declaration;
+      }
+    }
+    return null;
   }
 
   @Override
@@ -281,8 +391,41 @@ class FunctionScope extends AbstractScope {
           "Variable " + name + " already declared", declaration);
     }
 
+    CSimpleDeclaration hidden = getHiddenDeclaration(name);
     vars.put(name, declaration);
     varsWithNewNames.put(declaration.getName(), declaration);
+
+    // Optimizations to keep track of all variables which are in scope
+    if (declaration instanceof AVariableDeclaration pAVariableDeclaration) {
+      PersistentSet<AVariableDeclaration> localVars = localVarsStackWitNewNames.removeLast();
+      PersistentSet<AVariableDeclaration> newLocalVars =
+          localVars.addAndCopy(pAVariableDeclaration);
+      localVarsStackWitNewNames.addLast(newLocalVars);
+
+      // In the example at visibleLocalVarsStack, x__1 replaces parameter x and y__1 replaces y
+      PersistentSet<AVariableDeclaration> visibleLocalVars = visibleLocalVarsStack.removeLast();
+      if (hidden instanceof AVariableDeclaration hiddenVariable) {
+        visibleLocalVars = visibleLocalVars.removeAndCopy(hiddenVariable);
+      }
+      visibleLocalVarsStack.addLast(
+          visibleLocalVars == localVars
+              ? newLocalVars
+              : visibleLocalVars.addAndCopy(pAVariableDeclaration));
+
+      if (hidden instanceof AParameterDeclaration hiddenParameter) {
+        visibleParametersStack.addLast(
+            FluentIterable.from(visibleParametersStack.removeLast())
+                .filter(parameter -> !parameter.equals(hiddenParameter))
+                .toSet());
+      }
+    } else if (declaration instanceof AParameterDeclaration pAParameterDeclaration) {
+      modifiedParameters = true;
+      visibleParametersStack.addLast(
+          ImmutableSet.<AParameterDeclaration>builder()
+              .addAll(visibleParametersStack.removeLast())
+              .add(pAParameterDeclaration)
+              .build());
+    }
   }
 
   @Override

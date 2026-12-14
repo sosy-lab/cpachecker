@@ -10,10 +10,10 @@ package org.sosy_lab.cpachecker.core.defaults.precision;
 
 import com.google.common.base.MoreObjects;
 import com.google.common.base.Preconditions;
-import com.google.common.collect.Multimap;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.io.IOException;
 import java.io.Writer;
+import java.util.Collection;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -21,7 +21,6 @@ import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
 import org.sosy_lab.common.configuration.Option;
 import org.sosy_lab.common.configuration.Options;
-import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.cfa.types.Type;
 import org.sosy_lab.cpachecker.cfa.types.c.CSimpleType;
 import org.sosy_lab.cpachecker.cfa.types.java.JSimpleType;
@@ -30,7 +29,7 @@ import org.sosy_lab.cpachecker.util.states.MemoryLocation;
 import org.sosy_lab.cpachecker.util.variableclassification.VariableClassification;
 
 @Options(prefix = "precision")
-public class ConfigurablePrecision extends VariableTrackingPrecision {
+public class ConfigurablePrecision extends NonlocalizedVariableTrackingPrecision {
 
   @Option(
       secure = true,
@@ -47,7 +46,7 @@ public class ConfigurablePrecision extends VariableTrackingPrecision {
               + " precision")
   private Pattern variableWhitelist = Pattern.compile("");
 
-  @Option(secure = true, description = "If this option is used, booleans from the cfa are tracked.")
+  @Option(secure = true, description = "If this option is used, booleans from the CFA are tracked.")
   private boolean trackBooleanVariables = true;
 
   @Option(
@@ -114,19 +113,18 @@ public class ConfigurablePrecision extends VariableTrackingPrecision {
   }
 
   @Override
-  public boolean isTracking(MemoryLocation pVariable, Type pType, CFANode location) {
+  public boolean isTracking(MemoryLocation pVariable, Type pType) {
     if (trackFloatVariables) {
       return isTracking(pVariable);
     } else {
-      return !((pType instanceof CSimpleType
-                  && ((CSimpleType) pType).getType().isFloatingPointType())
-              || (pType instanceof JSimpleType
-                  && ((JSimpleType) pType).getType().isFloatingPointType()))
+      return !((pType instanceof CSimpleType cSimpleType
+                  && cSimpleType.getType().isFloatingPointType())
+              || (pType instanceof JSimpleType jSimpleType && jSimpleType.isFloatingPointType()))
           && isTracking(pVariable);
     }
   }
 
-  private boolean isTracking(MemoryLocation pVariable) {
+  public boolean isTracking(MemoryLocation pVariable) {
     if (isOnWhitelist(pVariable.getIdentifier())) {
       return true;
     }
@@ -155,9 +153,10 @@ public class ConfigurablePrecision extends VariableTrackingPrecision {
   private boolean isInTrackedVarClass(final String variableName) {
     // when there is no variable classification we cannot make any assumptions
     // about the tracking of variables and say that all variables are tracked
-    if (!vc.isPresent()) {
+    if (vc.isEmpty()) {
       return true;
     }
+
     VariableClassification varClass = vc.orElseThrow();
 
     final boolean varIsAddressed = varClass.getAddressedVariables().contains(variableName);
@@ -205,7 +204,8 @@ public class ConfigurablePrecision extends VariableTrackingPrecision {
   }
 
   @Override
-  public VariableTrackingPrecision withIncrement(Multimap<CFANode, MemoryLocation> pIncrement) {
+  public NonlocalizedVariableTrackingPrecision withIncrement(
+      Collection<MemoryLocation> pIncrement) {
     return this;
   }
 
@@ -231,11 +231,11 @@ public class ConfigurablePrecision extends VariableTrackingPrecision {
     if (!variableWhitelist.toString().isEmpty()) {
       return false;
     }
-    if (!vc.isPresent()) {
+    if (vc.isEmpty()) {
       return true;
     }
-    VariableClassification varClass = vc.orElseThrow();
 
+    VariableClassification varClass = vc.orElseThrow();
     boolean trackSomeIntBools = trackBooleanVariables && !varClass.getIntBoolVars().isEmpty();
     boolean trackSomeIntEquals = trackIntEqualVariables && !varClass.getIntEqualVars().isEmpty();
     boolean trackSomeIntAdds = trackIntAddVariables && !varClass.getIntAddVars().isEmpty();
@@ -273,9 +273,8 @@ public class ConfigurablePrecision extends VariableTrackingPrecision {
   }
 
   @Override
-  public boolean equals(Object other) {
-    return other instanceof ConfigurablePrecision
-        && tracksTheSameVariablesAs((ConfigurablePrecision) other);
+  public boolean equals(Object pObj) {
+    return pObj instanceof ConfigurablePrecision other && tracksTheSameVariablesAs(other);
   }
 
   @Override

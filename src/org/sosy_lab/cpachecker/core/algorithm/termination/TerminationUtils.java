@@ -36,13 +36,14 @@ public class TerminationUtils {
         pVariableDecl.getName() + PRIMED_VARIABLE_POSTFIX,
         pVariableDecl.getOrigName() + PRIMED_VARIABLE_POSTFIX,
         pVariableDecl.getQualifiedName() + PRIMED_VARIABLE_POSTFIX,
-        null);
+        null,
+        /* pHasThreadLocalStorage= */ false);
   }
 
   public static CVariableDeclaration createDereferencedVariable(CSimpleDeclaration pVariableDecl) {
     CType type = pVariableDecl.getType();
-    if (type instanceof CPointerType) {
-      CType innerType = ((CPointerType) type).getType();
+    if (type instanceof CPointerType cPointerType) {
+      CType innerType = cPointerType.getType();
       checkArgument(!(innerType instanceof CVoidType));
       checkArgument(!(innerType instanceof CFunctionType));
 
@@ -54,7 +55,8 @@ public class TerminationUtils {
           pVariableDecl.getName() + DEREFERENCE_POSTFIX,
           pVariableDecl.getOrigName() + DEREFERENCE_POSTFIX,
           pVariableDecl.getQualifiedName() + DEREFERENCE_POSTFIX,
-          null);
+          null,
+          /* pHasThreadLocalStorage= */ false);
 
     } else {
       throw new IllegalArgumentException(type + " is not a pointer type");

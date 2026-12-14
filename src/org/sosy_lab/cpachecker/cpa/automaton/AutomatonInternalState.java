@@ -8,6 +8,7 @@
 
 package org.sosy_lab.cpachecker.cpa.automaton;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import java.util.Collections;
 import java.util.List;
@@ -72,7 +73,7 @@ public class AutomatonInternalState {
 
   private final boolean isCycleStart;
 
-  public AutomatonInternalState(
+  AutomatonInternalState(
       String pName,
       List<AutomatonTransition> pTransitions,
       boolean pIsTarget,
@@ -85,7 +86,7 @@ public class AutomatonInternalState {
     isCycleStart = pIsCycleStart;
   }
 
-  public AutomatonInternalState(
+  AutomatonInternalState(
       String pName,
       List<AutomatonTransition> pTransitions,
       boolean pIsTarget,
@@ -93,6 +94,7 @@ public class AutomatonInternalState {
     this(pName, pTransitions, pIsTarget, pAllTransitions, false);
   }
 
+  @VisibleForTesting
   public AutomatonInternalState(String pName, List<AutomatonTransition> pTransitions) {
     this(pName, pTransitions, false, false, false);
   }
@@ -106,7 +108,7 @@ public class AutomatonInternalState {
   }
 
   /**
-   * Lets all outgoing transitions of this state resolve their "sink" states.
+   * Let all outgoing transitions of this state resolve their "sink" states.
    *
    * @param pAllStates map of all states of this automaton.
    */
@@ -121,7 +123,7 @@ public class AutomatonInternalState {
     return name;
   }
 
-  /** Returns a integer representation of this state. */
+  /** Returns an integer representation of this state. */
   public int getStateId() {
     return stateId;
   }
@@ -133,7 +135,7 @@ public class AutomatonInternalState {
   /** Returns is it a state in that we will remain the rest of the time?. */
   public boolean isFinalSelfLoopingState() {
     if (transitions.size() == 1) {
-      AutomatonTransition tr = transitions.get(0);
+      AutomatonTransition tr = transitions.getFirst();
       if (tr.getFollowState().equals(this)) {
         return true;
       }

@@ -44,7 +44,7 @@ public class PowerSetState implements AbstractWrapperState, Targetable {
 
   @Override
   public int hashCode() {
-    return Objects.hash(setOfStates);
+    return Objects.hashCode(setOfStates);
   }
 
   @Override
@@ -52,8 +52,8 @@ public class PowerSetState implements AbstractWrapperState, Targetable {
     if (this == obj) {
       return true;
     }
-    return obj instanceof PowerSetState
-        && Objects.equals(setOfStates, ((PowerSetState) obj).setOfStates);
+    return obj instanceof PowerSetState powerSetState
+        && Objects.equals(setOfStates, powerSetState.setOfStates);
   }
 
   @Override

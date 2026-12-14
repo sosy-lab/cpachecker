@@ -12,7 +12,6 @@ import static com.google.common.base.Preconditions.checkState;
 
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Iterables;
-import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.Charset;
@@ -39,6 +38,7 @@ import java.util.logging.Level;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.common.Classes.UnexpectedCheckedException;
 import org.sosy_lab.common.ShutdownNotifier;
+import org.sosy_lab.common.annotations.SuppressForbidden;
 import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.configuration.FileOption;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
@@ -124,10 +124,10 @@ public class ParallelBAMAlgorithm implements Algorithm, StatisticsProvider {
     oneTimeLogger.logfOnce(Level.INFO, "creating pool for %d threads", numberOfCores);
 
     ThreadFactory threadFactory =
-        new ThreadFactoryBuilder()
-            .setDaemon(true) // for killing hanging threads at program exit
-            .setNameFormat("ParallelBAM-thread-%d")
-            .build();
+        Thread.ofPlatform()
+            .daemon() // for killing hanging threads at program exit
+            .name("ParallelBAM-thread-", 0)
+            .factory();
     final ExecutorService pool = Executors.newFixedThreadPool(numberOfCores, threadFactory);
     final List<Throwable> errors = Collections.synchronizedList(new ArrayList<>());
     final AtomicBoolean terminateAnalysis = new AtomicBoolean(false);
@@ -227,6 +227,7 @@ public class ParallelBAMAlgorithm implements Algorithm, StatisticsProvider {
    * We check here whether an error occured in a CompletableFuture. We could also ignore this step,
    * but that might be dangerous and error-prone.
    */
+  @SuppressForbidden("time limit is intended here")
   private void collectExceptions(
       Map<ReachedSet, ReachedSetExecutor> pReachedSetMapping,
       List<Throwable> errors,
@@ -237,52 +238,48 @@ public class ParallelBAMAlgorithm implements Algorithm, StatisticsProvider {
     final AtomicBoolean otherRScontainsTarget = new AtomicBoolean(false);
 
     pReachedSetMapping.entrySet().parallelStream()
-        .forEach(
-            entry -> {
-              ReachedSetExecutor rse = entry.getValue();
-              CompletableFuture<Void> job = rse.getWaitingTasks();
-              try {
-                job.get(5, TimeUnit.SECONDS);
-                stats.executionCounter.insertValue(entry.getValue().execCounter);
-                stats.unfinishedRSEcounter.inc();
+        .forEach(entry -> {
+          ReachedSetExecutor rse = entry.getValue();
+          CompletableFuture<Void> job = rse.getWaitingTasks();
+          try {
+            job.get(5, TimeUnit.SECONDS);
+            stats.executionCounter.insertValue(entry.getValue().execCounter);
+            stats.unfinishedRSEcounter.inc();
 
-                if (rse.isTargetStateFound()) {
-                  if (entry.getKey() == mainReachedSet) {
-                    mainRScontainsTarget.set(true);
-                  } else {
-                    otherRScontainsTarget.set(true);
-                  }
-                }
-
-              } catch (RejectedExecutionException
-                  | ExecutionException
-                  | InterruptedException
-                  | TimeoutException e) {
-                errors.add(e);
+            if (rse.isTargetStateFound()) {
+              if (entry.getKey() == mainReachedSet) {
+                mainRScontainsTarget.set(true);
+              } else {
+                otherRScontainsTarget.set(true);
               }
-              logger.log(Level.ALL, "finishing", rse, job.isCompletedExceptionally());
-            });
+            }
+
+          } catch (RejectedExecutionException
+              | ExecutionException
+              | InterruptedException
+              | TimeoutException e) {
+            errors.add(e);
+          }
+          logger.log(Level.ALL, "finishing", rse, job.isCompletedExceptionally());
+        });
 
     if (!errors.isEmpty()) {
       logger.log(Level.ALL, "The following errors appeared in the analysis:", errors);
       List<CPAException> cpaExceptions = new ArrayList<>();
       for (Throwable toThrow : errors) {
-        if (toThrow instanceof Error) { // something very serious
-          addSuppressedAndThrow((Error) toThrow, errors);
-        } else if (toThrow instanceof RuntimeException) { // something less serious
-          addSuppressedAndThrow((RuntimeException) toThrow, errors);
-        } else if (toThrow instanceof InterruptedException) {
-          addSuppressedAndThrow((InterruptedException) toThrow, errors);
-        } else if (toThrow instanceof CPAException) {
-          cpaExceptions.add((CPAException) toThrow);
-        } else {
-          // here, we add one suppressed too much, but that should be irrelevant
-          addSuppressedAndThrow(new UnexpectedCheckedException("ParallelBAM", toThrow), errors);
+        switch (toThrow) {
+          case Error error -> addSuppressedAndThrow(error, errors);
+          case RuntimeException runtimeException -> addSuppressedAndThrow(runtimeException, errors);
+          case InterruptedException interruptedException ->
+              addSuppressedAndThrow(interruptedException, errors);
+          case CPAException cPAException -> cpaExceptions.add(cPAException);
+          default -> // here, we add one suppressed too much, but that should be irrelevant
+              addSuppressedAndThrow(new UnexpectedCheckedException("ParallelBAM", toThrow), errors);
         }
       }
       // if there was no other type of exception, we can throw the CPAException directly.
       if (cpaExceptions.size() == 1) {
-        throw cpaExceptions.get(0);
+        throw cpaExceptions.getFirst();
       } else {
         throw new CompoundException(cpaExceptions);
       }

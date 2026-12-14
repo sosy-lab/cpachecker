@@ -8,8 +8,7 @@
 
 package org.sosy_lab.cpachecker.cpa.invariants.formula;
 
-public class Exclusion<ConstantType> extends AbstractFormula<ConstantType>
-    implements NumeralFormula<ConstantType> {
+public final class Exclusion<ConstantType> extends AbstractFormula<ConstantType> {
 
   private final NumeralFormula<ConstantType> excluded;
 
@@ -37,7 +36,7 @@ public class Exclusion<ConstantType> extends AbstractFormula<ConstantType>
     if (this == pO) {
       return true;
     }
-    return pO instanceof Exclusion && getExcluded().equals(((Exclusion<?>) pO).getExcluded());
+    return pO instanceof Exclusion<?> exclusion && getExcluded().equals(exclusion.getExcluded());
   }
 
   @Override

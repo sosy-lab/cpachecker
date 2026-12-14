@@ -129,13 +129,14 @@ public class PartialReachedSetParallelStrategy extends PartialReachedSetStrategy
     private final Lock mutex;
     private final Semaphore coordination;
 
-    public PartialChecker(
+    PartialChecker(
         final int pStartIndex,
         final List<AbstractState> pCertificate,
         final Precision pInitPrec,
         final AtomicBoolean pResult,
         final Lock pMutex,
         final Semaphore pCoordinate) {
+      super("PartialReachedSetParallelStrategy.PartialChecker");
       startIndex = pStartIndex;
       certificate = pCertificate;
       initPrec = pInitPrec;
@@ -146,13 +147,14 @@ public class PartialReachedSetParallelStrategy extends PartialReachedSetStrategy
       indexProvider = null;
     }
 
-    public PartialChecker(
+    PartialChecker(
         final AtomicInteger pIndexProvider,
         final List<AbstractState> pCertificate,
         final Precision pInitPrec,
         final AtomicBoolean pResult,
         final Lock pMutex,
         final Semaphore pCoordinate) {
+      super("PartialReachedSetParallelStrategy.PartialChecker");
       assert enableLoadDistribution;
       startIndex = 0;
       certificate = pCertificate;

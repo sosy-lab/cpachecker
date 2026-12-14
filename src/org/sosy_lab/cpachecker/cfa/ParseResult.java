@@ -9,20 +9,21 @@
 package org.sosy_lab.cpachecker.cfa;
 
 import com.google.common.base.Verify;
-import com.google.common.collect.FluentIterable;
-import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.TreeMultimap;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.NavigableMap;
 import java.util.Optional;
+import java.util.Set;
 import org.sosy_lab.cpachecker.cfa.ast.ADeclaration;
+import org.sosy_lab.cpachecker.cfa.ast.AParameterDeclaration;
+import org.sosy_lab.cpachecker.cfa.ast.AVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
 import org.sosy_lab.cpachecker.cfa.ast.acsl.util.SyntacticBlock;
-import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.cfa.model.FunctionEntryNode;
-import org.sosy_lab.cpachecker.util.CFAUtils;
+import org.sosy_lab.cpachecker.cfa.model.svlib.SvLibCfaMetadata;
 import org.sosy_lab.cpachecker.util.Pair;
 import org.sosy_lab.cpachecker.util.ast.AstCfaRelation;
 
@@ -33,8 +34,8 @@ import org.sosy_lab.cpachecker.util.ast.AstCfaRelation;
  * <p>It consists of a map that stores the CFAs for each function and a list of declarations of
  * global variables.
  *
- * <p>This class is immutable, but it does not ensure that it's content also is. It is recommended
- * to use it only as a "transport" data class, not for permanent storage.
+ * <p>This class is immutable, but it does not ensure that its content also is. It is recommended to
+ * use it only as a "transport" data class, not for permanent storage.
  */
 public record ParseResult(
     NavigableMap<String, FunctionEntryNode> functions,
@@ -43,7 +44,16 @@ public record ParseResult(
     List<Path> fileNames,
     Optional<AstCfaRelation> astStructure,
     Optional<List<FileLocation>> commentLocations,
-    Optional<List<SyntacticBlock>> blocks) {
+    Optional<List<SyntacticBlock>> blocks,
+    Optional<ImmutableMap<CFANode, Set<AVariableDeclaration>>> cfaNodeToAstLocalVariablesInScope,
+    Optional<ImmutableMap<CFANode, Set<AParameterDeclaration>>> cfaNodeToAstParametersInScope,
+    // Like the two above, but as in the input program: without the variables and parameters that go
+    // out of scope at the node and without the ones hidden (shadowed) by a declaration with the
+    // same name in an inner block, see FunctionScope.visibleLocalVarsStack
+    Optional<ImmutableMap<CFANode, Set<AVariableDeclaration>>> cfaNodeToVisibleLocalVariables,
+    Optional<ImmutableMap<CFANode, Set<AParameterDeclaration>>> cfaNodeToVisibleParameters,
+    // Only relevant for SV-LIB scripts
+    Optional<SvLibCfaMetadata> svLibCfaMetadata) {
 
   public ParseResult(
       NavigableMap<String, FunctionEntryNode> pFunctions,
@@ -55,6 +65,11 @@ public record ParseResult(
         pCfaNodes,
         pGlobalDeclarations,
         pFileNames,
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
         Optional.empty(),
         Optional.empty(),
         Optional.empty());
@@ -74,17 +89,37 @@ public record ParseResult(
         pFileNames,
         Optional.empty(),
         Optional.of(pCommentLocations),
-        Optional.of(pBlocks));
+        Optional.of(pBlocks),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty());
+  }
+
+  public ParseResult(
+      NavigableMap<String, FunctionEntryNode> pFunctions,
+      TreeMultimap<String, CFANode> pCfaNodes,
+      List<Pair<ADeclaration, String>> pGlobalDeclarations,
+      List<Path> pFileNames,
+      SvLibCfaMetadata pSvLibCfaMetadata) {
+    this(
+        pFunctions,
+        pCfaNodes,
+        pGlobalDeclarations,
+        pFileNames,
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.of(pSvLibCfaMetadata));
   }
 
   public boolean isEmpty() {
     return functions.isEmpty();
-  }
-
-  public ImmutableSet<CFAEdge> getCFAEdges() {
-    return FluentIterable.from(cfaNodes.values())
-        .transformAndConcat(CFAUtils::allLeavingEdges)
-        .toSet();
   }
 
   public ParseResult withASTStructure(AstCfaRelation pAstCfaRelation) {
@@ -96,6 +131,51 @@ public record ParseResult(
         fileNames,
         Optional.of(pAstCfaRelation),
         commentLocations,
-        blocks);
+        blocks,
+        cfaNodeToAstLocalVariablesInScope,
+        cfaNodeToAstParametersInScope,
+        cfaNodeToVisibleLocalVariables,
+        cfaNodeToVisibleParameters,
+        svLibCfaMetadata);
+  }
+
+  public ParseResult withInScopeInformation(
+      ImmutableMap<CFANode, Set<AVariableDeclaration>> pCfaNodeToAstLocalVariablesInScope,
+      ImmutableMap<CFANode, Set<AParameterDeclaration>> pCfaNodeToAstParametersInScope,
+      ImmutableMap<CFANode, Set<AVariableDeclaration>> pCfaNodeToVisibleLocalVariables,
+      ImmutableMap<CFANode, Set<AParameterDeclaration>> pCfaNodeToVisibleParameters) {
+    Verify.verify(cfaNodeToAstLocalVariablesInScope.isEmpty());
+    Verify.verify(cfaNodeToAstParametersInScope.isEmpty());
+    Verify.verify(cfaNodeToVisibleLocalVariables.isEmpty());
+    Verify.verify(cfaNodeToVisibleParameters.isEmpty());
+    return new ParseResult(
+        functions,
+        cfaNodes,
+        globalDeclarations,
+        fileNames,
+        astStructure,
+        commentLocations,
+        blocks,
+        Optional.of(pCfaNodeToAstLocalVariablesInScope),
+        Optional.of(pCfaNodeToAstParametersInScope),
+        Optional.of(pCfaNodeToVisibleLocalVariables),
+        Optional.of(pCfaNodeToVisibleParameters),
+        svLibCfaMetadata);
+  }
+
+  public ParseResult withFileNames(List<Path> pFileNames) {
+    return new ParseResult(
+        functions,
+        cfaNodes,
+        globalDeclarations,
+        pFileNames,
+        astStructure,
+        commentLocations,
+        blocks,
+        cfaNodeToAstLocalVariablesInScope,
+        cfaNodeToAstParametersInScope,
+        cfaNodeToVisibleLocalVariables,
+        cfaNodeToVisibleParameters,
+        svLibCfaMetadata);
   }
 }

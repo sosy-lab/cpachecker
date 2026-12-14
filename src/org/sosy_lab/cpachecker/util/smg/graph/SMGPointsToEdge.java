@@ -9,31 +9,42 @@
 package org.sosy_lab.cpachecker.util.smg.graph;
 
 import com.google.common.base.Preconditions;
-import com.google.common.collect.ComparisonChain;
 import java.math.BigInteger;
+import org.sosy_lab.cpachecker.cpa.value.type.NumericValue;
+import org.sosy_lab.cpachecker.cpa.value.type.Value;
 
 /**
  * SMG edge pointing from an (SMG-)value to an (SMG-)object. Has a target specifier consisting of
- * SMGTargetSpecifier {first, last, all, region} and a offset.
+ * SMGTargetSpecifier {first, last, all, region} and an offset.
  */
-public class SMGPointsToEdge implements SMGEdge, Comparable<SMGPointsToEdge> {
+public class SMGPointsToEdge {
 
   private final SMGObject pointsToObject;
-  private final BigInteger offset;
+  private final Value offset;
   private SMGTargetSpecifier targetSpecifier;
 
   /**
    * Constructs a new edge that points-to an object that may be a region or a DLS.
    *
-   * @param pPointsToObject - The object this edge points to (region or DLS).
+   * @param pPointsToObject - The object this edge points to (region or S/DLL).
    * @param pOffset - The offset wrt. to the base address of object. This may be negative (i.e. in a
    *     linux list).
-   * @param pTargetSpecifier - The target specifier SMGTargetSpecifier {first, last, all, region}.
-   *     The specifier is a region iff the object models a region. If the object is a DLS, this
-   *     specifies wheter it points to the first, last or all concrete regions of the object.
+   * @param pTargetSpecifier - The target specifier {@link SMGTargetSpecifier} {first, last, all,
+   *     region}. The specifier is a region iff the object models a region. If the object is a DLS,
+   *     this specifies whether it points to the first, last or all concrete regions of the object.
    */
   public SMGPointsToEdge(
       SMGObject pPointsToObject, BigInteger pOffset, SMGTargetSpecifier pTargetSpecifier) {
+    Preconditions.checkNotNull(pPointsToObject);
+    Preconditions.checkNotNull(pOffset);
+    Preconditions.checkNotNull(pTargetSpecifier);
+    pointsToObject = pPointsToObject;
+    offset = new NumericValue(pOffset);
+    targetSpecifier = pTargetSpecifier;
+  }
+
+  public SMGPointsToEdge(
+      SMGObject pPointsToObject, Value pOffset, SMGTargetSpecifier pTargetSpecifier) {
     Preconditions.checkNotNull(pPointsToObject);
     Preconditions.checkNotNull(pOffset);
     Preconditions.checkNotNull(pTargetSpecifier);
@@ -47,8 +58,7 @@ public class SMGPointsToEdge implements SMGEdge, Comparable<SMGPointsToEdge> {
     return pointsToObject;
   }
 
-  @Override
-  public BigInteger getOffset() {
+  public Value getOffset() {
     return offset;
   }
 
@@ -56,17 +66,28 @@ public class SMGPointsToEdge implements SMGEdge, Comparable<SMGPointsToEdge> {
     return targetSpecifier;
   }
 
-  @Override
-  public int compareTo(SMGPointsToEdge pOther) {
-    return ComparisonChain.start()
-        .compare(pointsToObject, pOther.pointsToObject)
-        .compare(offset, pOther.offset)
-        .compare(targetSpecifier, pOther.targetSpecifier)
-        .result();
+  public boolean pointsToRegion() {
+    return targetSpecifier.isRegion();
+  }
+
+  public boolean pointsToFirst() {
+    return targetSpecifier.isFirst();
+  }
+
+  public boolean pointsToLast() {
+    return targetSpecifier.isLast();
+  }
+
+  public boolean pointsToAll() {
+    return targetSpecifier.isAll();
   }
 
   @Override
   public boolean equals(Object other) {
+    if (this == other) {
+      return true;
+    }
+
     return other instanceof SMGPointsToEdge otherEdge
         && otherEdge.offset.equals(offset)
         && otherEdge.pointsToObject.equals(pointsToObject)
@@ -75,7 +96,7 @@ public class SMGPointsToEdge implements SMGEdge, Comparable<SMGPointsToEdge> {
 
   @Override
   public int hashCode() {
-    return targetSpecifier.hashCode() + 31 * pointsToObject.hashCode() + 41 * offset.intValue();
+    return targetSpecifier.hashCode() + 31 * pointsToObject.hashCode() + 41 * offset.hashCode();
   }
 
   public void setTargetSpecifier(SMGTargetSpecifier pTargetSpecifier) {
@@ -88,15 +109,11 @@ public class SMGPointsToEdge implements SMGEdge, Comparable<SMGPointsToEdge> {
 
   @Override
   public String toString() {
-    return " -> (" + specToString() + ") [" + offset + "] " + pointsToObject;
-  }
-
-  private String specToString() {
-    return switch (targetSpecifier) {
-      case IS_REGION -> "reg";
-      case IS_LAST_POINTER -> "lst";
-      case IS_FIRST_POINTER -> "fst";
-      case IS_ALL_POINTER -> "all";
-    };
+    return " -> ("
+        + targetSpecifier
+        + ") ["
+        + (offset instanceof NumericValue numOffset ? numOffset.bigIntegerValue() : offset)
+        + "] "
+        + pointsToObject;
   }
 }

@@ -37,7 +37,7 @@ public class CachingExpressionTreeFactory<LeafType> implements ExpressionTreeFac
   @Override
   public ExpressionTree<LeafType> leaf(LeafType pLeafExpression, boolean pAssumeTruth) {
     ExpressionTree<LeafType> potentialResult = LeafExpression.of(pLeafExpression, pAssumeTruth);
-    return leafCache.computeIfAbsent(potentialResult, ignore -> potentialResult);
+    return leafCache.computeIfAbsent(potentialResult, _ -> potentialResult);
   }
 
   @Override
@@ -48,15 +48,14 @@ public class CachingExpressionTreeFactory<LeafType> implements ExpressionTreeFac
 
   @Override
   public ExpressionTree<LeafType> and(Collection<ExpressionTree<LeafType>> pOperands) {
-    switch (pOperands.size()) {
-      case 0:
-        return ExpressionTrees.getTrue();
-      case 1:
-        return Iterables.getOnlyElement(pOperands);
-      default:
+    return switch (pOperands.size()) {
+      case 0 -> ExpressionTrees.getTrue();
+      case 1 -> Iterables.getOnlyElement(pOperands);
+      default -> {
         final ImmutableSet<ExpressionTree<LeafType>> key = ImmutableSet.copyOf(pOperands);
-        return andCache.computeIfAbsent(key, ignore -> And.of(key));
-    }
+        yield andCache.computeIfAbsent(key, _ -> And.of(key));
+      }
+    };
   }
 
   @Override
@@ -66,14 +65,13 @@ public class CachingExpressionTreeFactory<LeafType> implements ExpressionTreeFac
 
   @Override
   public ExpressionTree<LeafType> or(Collection<ExpressionTree<LeafType>> pOperands) {
-    switch (pOperands.size()) {
-      case 0:
-        return ExpressionTrees.getFalse();
-      case 1:
-        return Iterables.getOnlyElement(pOperands);
-      default:
+    return switch (pOperands.size()) {
+      case 0 -> ExpressionTrees.getFalse();
+      case 1 -> Iterables.getOnlyElement(pOperands);
+      default -> {
         final ImmutableSet<ExpressionTree<LeafType>> key = ImmutableSet.copyOf(pOperands);
-        return orCache.computeIfAbsent(key, ignore -> Or.of(key));
-    }
+        yield orCache.computeIfAbsent(key, _ -> Or.of(key));
+      }
+    };
   }
 }

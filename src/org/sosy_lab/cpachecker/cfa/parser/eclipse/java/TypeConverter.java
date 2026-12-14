@@ -36,19 +36,14 @@ abstract class TypeConverter {
     // have to be gotten by resolving their binding.
     // It is unnecessary for Array Types and primitive Types e.g.
 
-    if (t.getNodeType() == ASTNode.PRIMITIVE_TYPE) {
-      return convert((PrimitiveType) t);
-    } else if (t.getNodeType() == ASTNode.ARRAY_TYPE) {
-      return convert((ArrayType) t);
-    } else if (t.getNodeType() == ASTNode.QUALIFIED_TYPE) {
-      return convert((QualifiedType) t);
-    } else if (t.getNodeType() == ASTNode.SIMPLE_TYPE) {
-      return convert((SimpleType) t);
-    } else if (t.getNodeType() == ASTNode.PARAMETERIZED_TYPE) {
-      return convert(((ParameterizedType) t).getType());
-    } else {
-      return JSimpleType.getUnspecified();
-    }
+    return switch (t.getNodeType()) {
+      case ASTNode.PRIMITIVE_TYPE -> convert((PrimitiveType) t);
+      case ASTNode.ARRAY_TYPE -> convert((ArrayType) t);
+      case ASTNode.QUALIFIED_TYPE -> convert((QualifiedType) t);
+      case ASTNode.SIMPLE_TYPE -> convert((SimpleType) t);
+      case ASTNode.PARAMETERIZED_TYPE -> convert(((ParameterizedType) t).getType());
+      default -> JSimpleType.UNSPECIFIED;
+    };
   }
 
   private JType convert(QualifiedType t) {
@@ -59,7 +54,7 @@ abstract class TypeConverter {
     if (canBeResolved) {
       return convert(binding);
     } else {
-      return JSimpleType.getUnspecified();
+      return JSimpleType.UNSPECIFIED;
     }
   }
 
@@ -70,7 +65,7 @@ abstract class TypeConverter {
     if (canBeResolved) {
       return convert(binding);
     } else {
-      return JSimpleType.getUnspecified();
+      return JSimpleType.UNSPECIFIED;
     }
   }
 
@@ -78,7 +73,7 @@ abstract class TypeConverter {
     // TODO Needs to be completed (Wildcard, Parameterized type etc)
 
     if (t == null) {
-      return JSimpleType.getUnspecified();
+      return JSimpleType.UNSPECIFIED;
     } else if (t.isPrimitive()) {
       return convertPrimitiveType(t.getName());
     } else if (t.isArray()) {
@@ -88,7 +83,7 @@ abstract class TypeConverter {
     } else if (t.isInterface()) {
       return convertInterfaceType(t);
     } else {
-      return JSimpleType.getUnspecified();
+      return JSimpleType.UNSPECIFIED;
     }
   }
 
@@ -122,15 +117,15 @@ abstract class TypeConverter {
 
     JSimpleType type =
         switch (primitiveTypeName) {
-          case "boolean" -> JSimpleType.getBoolean();
-          case "char" -> JSimpleType.getChar();
-          case "double" -> JSimpleType.getDouble();
-          case "float" -> JSimpleType.getFloat();
-          case "int" -> JSimpleType.getInt();
-          case "void" -> JSimpleType.getVoid();
-          case "long" -> JSimpleType.getLong();
-          case "short" -> JSimpleType.getShort();
-          case "byte" -> JSimpleType.getByte();
+          case "boolean" -> JSimpleType.BOOLEAN;
+          case "char" -> JSimpleType.CHAR;
+          case "double" -> JSimpleType.DOUBLE;
+          case "float" -> JSimpleType.FLOAT;
+          case "int" -> JSimpleType.INT;
+          case "void" -> JSimpleType.VOID;
+          case "long" -> JSimpleType.LONG;
+          case "short" -> JSimpleType.SHORT;
+          case "byte" -> JSimpleType.BYTE;
           default ->
               throw new CFAGenerationRuntimeException(
                   "Unknown primitive type " + primitiveTypeName);

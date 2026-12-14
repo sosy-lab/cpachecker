@@ -28,6 +28,7 @@ import com.google.common.io.MoreFiles;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.Serial;
 import java.io.Writer;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
@@ -49,6 +50,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.SequencedMap;
+import java.util.SequencedSet;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -95,6 +98,7 @@ import org.sosy_lab.cpachecker.util.CFAUtils;
 import org.sosy_lab.cpachecker.util.CParserUtils;
 import org.sosy_lab.cpachecker.util.CParserUtils.ParserTools;
 import org.sosy_lab.cpachecker.util.NumericIdProvider;
+import org.sosy_lab.cpachecker.util.XMLUtils;
 import org.sosy_lab.cpachecker.util.automaton.AutomatonGraphmlCommon;
 import org.sosy_lab.cpachecker.util.automaton.AutomatonGraphmlCommon.AssumeCase;
 import org.sosy_lab.cpachecker.util.automaton.AutomatonGraphmlCommon.GraphMLTag;
@@ -116,7 +120,7 @@ import org.xml.sax.SAXException;
 import org.xml.sax.helpers.DefaultHandler;
 
 @Options(prefix = "witness")
-public class AutomatonGraphmlParser {
+public final class AutomatonGraphmlParser {
 
   private static final Pattern VALID_HASH_PATTERN =
       Pattern.compile("([\\da-f]{40})|([\\da-f]{64})");
@@ -126,7 +130,7 @@ public class AutomatonGraphmlParser {
   private static final GraphMLTransition.GraphMLThread DEFAULT_THREAD =
       GraphMLTransition.createThread(0, "__CPAchecker_default_thread");
 
-  private static final String THREAD_ID_VAR_NAME = Ascii.toUpperCase(KeyDef.THREADID.toString());
+  public static final String THREAD_ID_VAR_NAME = Ascii.toUpperCase(KeyDef.THREADID.toString());
 
   private static final String TOO_MANY_GRAPHS_ERROR_MESSAGE =
       "The witness file must describe exactly one witness automaton.";
@@ -286,17 +290,7 @@ public class AutomatonGraphmlParser {
   private Automaton parseAutomatonFile(InputStream pInputStream)
       throws InvalidConfigurationException, IOException, InterruptedException {
     final CParser cparser =
-        CParser.Factory.getParser(
-            /*
-             * FIXME: Use normal logger as soon as CParser supports parsing
-             * expression trees natively, such that we can remove the workaround
-             * with the undefined __CPAchecker_ACSL_return dummy function that
-             * causes warnings to be logged.
-             */
-            LogManager.createNullLogManager(),
-            CParser.Factory.getOptions(config),
-            cfa.getMachineModel(),
-            shutdownNotifier);
+        CParserUtils.createWitnessExpressionParser(config, cfa.getMachineModel(), shutdownNotifier);
 
     AutomatonGraphmlParserState graphMLParserState = setupGraphMLParser(pInputStream);
 
@@ -324,7 +318,7 @@ public class AutomatonGraphmlParser {
               graphMLParserState.getAutomatonName(),
               graphMLParserState.getAutomatonVariables(),
               automatonStates,
-              graphMLParserState.getEntryState().getId());
+              graphMLParserState.getEntryState().id());
     } catch (InvalidAutomatonException e) {
       throw new WitnessParseException(INVALID_AUTOMATON_ERROR_MESSAGE, e);
     }
@@ -423,7 +417,7 @@ public class AutomatonGraphmlParser {
     }
 
     AutomatonInternalState automatonState =
-        new AutomatonInternalState(pState.getId(), transitions, false, true, pState.isCycleHead());
+        new AutomatonInternalState(pState.id(), transitions, false, true, pState.isCycleHead());
     return automatonState;
   }
 
@@ -457,7 +451,7 @@ public class AutomatonGraphmlParser {
 
       // Collect all successor transitions that were not parsed yet and add them to the wait list
       Iterable<GraphMLTransition> successorTransitions =
-          pGraphMLParserState.getLeavingTransitions().get(transition.getTarget());
+          pGraphMLParserState.getLeavingTransitions().get(transition.target());
       for (GraphMLTransition successorTransition : successorTransitions) {
         if (visitedTransitions.add(successorTransition)) {
           waitingTransitions.add(successorTransition);
@@ -480,14 +474,14 @@ public class AutomatonGraphmlParser {
       GraphMLTransition pTransition)
       throws WitnessParseException, InterruptedException {
     if (pGraphMLParserState.getWitnessType() == WitnessType.CORRECTNESS_WITNESS
-        && pTransition.getTarget().isSinkState()) {
+        && pTransition.target().isSinkState()) {
       throw new WitnessParseException("Proof witnesses do not allow sink nodes.");
     }
 
     final List<AutomatonAction> actions = getTransitionActions(pGraphMLParserState, pTransition);
 
     List<AutomatonTransition> transitions =
-        pGraphMLParserState.getStateTransitions(pTransition.getSource());
+        pGraphMLParserState.getStateTransitions(pTransition.source());
 
     // Handle call stack
     Deque<String> newStack = handleCallStack(pGraphMLParserState, pTransition);
@@ -502,7 +496,7 @@ public class AutomatonGraphmlParser {
       throw new WitnessParseException("Assumptions are not allowed for correctness witnesses.");
     }
 
-    GraphMLThread thread = pTransition.getThread();
+    GraphMLThread thread = pTransition.thread();
 
     // Parse the invariants of the witness
     ExpressionTree<AExpression> candidateInvariants =
@@ -523,47 +517,45 @@ public class AutomatonGraphmlParser {
     // Add a source-code guard for specified line numbers
     if (matchOriginLine) {
       conditionTransformations.add(
-          condition -> and(condition, getLocationMatcher(pTransition.getLineMatcherPredicate())));
+          condition -> and(condition, getLocationMatcher(pTransition.lineMatcherPredicate())));
     }
 
     // Add a source-code guard for specified character offsets
     if (matchOffset) {
       conditionTransformations.add(
-          condition -> and(condition, getLocationMatcher(pTransition.getOffsetMatcherPredicate())));
+          condition -> and(condition, getLocationMatcher(pTransition.offsetMatcherPredicate())));
     }
 
     // Add a source-code guard for function-call statements if an explicit result function is
     // specified
     if (pGraphMLParserState.getWitnessType() == WitnessType.VIOLATION_WITNESS
-        && pTransition.getExplicitAssumptionResultFunction().isPresent()) {
+        && pTransition.explicitAssumptionResultFunction().isPresent()) {
       String resultFunctionName =
-          getFunction(
-                  pGraphMLParserState, thread, pTransition.getExplicitAssumptionResultFunction())
+          getFunction(pGraphMLParserState, thread, pTransition.explicitAssumptionResultFunction())
               .orElseThrow();
-      conditionTransformations.add(
-          condition ->
-              and(condition, new AutomatonBoolExpr.MatchFunctionCallStatement(resultFunctionName)));
+      conditionTransformations.add(condition ->
+          and(condition, new AutomatonBoolExpr.MatchFunctionCallStatement(resultFunctionName)));
     }
 
     // Add a source-code guard for specified function exits
-    if (pTransition.getFunctionExit().isPresent()) {
+    if (pTransition.functionExit().isPresent()) {
       String function =
-          getFunction(pGraphMLParserState, thread, pTransition.getFunctionExit()).orElseThrow();
+          getFunction(pGraphMLParserState, thread, pTransition.functionExit()).orElseThrow();
       conditionTransformations.add(condition -> and(condition, getFunctionExitMatcher(function)));
     }
 
     // Add a source-code guard for specified function entries
     Function<AutomatonBoolExpr, AutomatonBoolExpr> applyMatchFunctionEntry = Function.identity();
-    if (pTransition.getFunctionEntry().isPresent()) {
+    if (pTransition.functionEntry().isPresent()) {
       String function =
-          getFunction(pGraphMLParserState, thread, pTransition.getFunctionEntry()).orElseThrow();
+          getFunction(pGraphMLParserState, thread, pTransition.functionEntry()).orElseThrow();
       applyMatchFunctionEntry = condition -> and(condition, getFunctionCallMatcher(function));
       conditionTransformations.add(applyMatchFunctionEntry);
     }
 
     // Add a source-code guard for specified branching information
     if (matchAssumeCase) {
-      conditionTransformations.add(condition -> and(condition, pTransition.getAssumeCaseMatcher()));
+      conditionTransformations.add(condition -> and(condition, pTransition.assumeCaseMatcher()));
     }
 
     // Add a source-code guard for a specified loop head
@@ -573,22 +565,21 @@ public class AutomatonGraphmlParser {
       // (b) sometimes the transition needs to match the successor state to the loop head,
       // sometimes the transition even needs to match "both" of the above.
       // Therefore, we do exactly that (match "both");
-      conditionTransformations.add(
-          condition -> {
-            AutomatonBoolExpr conditionA =
-                and(
-                    condition,
-                    AutomatonBoolExpr.EpsilonMatch.forwardEpsilonMatch(
-                        AutomatonBoolExpr.MatchLoopStart.INSTANCE, true));
-            if (pTransition.getTarget().getInvariants().isEmpty()) {
-              return conditionA;
-            }
-            AutomatonBoolExpr conditionB =
-                and(
-                    AutomatonBoolExpr.EpsilonMatch.backwardEpsilonMatch(condition, true),
-                    AutomatonBoolExpr.MatchLoopStart.INSTANCE);
-            return or(conditionA, conditionB);
-          });
+      conditionTransformations.add(condition -> {
+        AutomatonBoolExpr conditionA =
+            and(
+                condition,
+                AutomatonBoolExpr.EpsilonMatch.forwardEpsilonMatch(
+                    AutomatonBoolExpr.MatchLoopStart.INSTANCE, true));
+        if (pTransition.target().invariants().isEmpty()) {
+          return conditionA;
+        }
+        AutomatonBoolExpr conditionB =
+            and(
+                AutomatonBoolExpr.EpsilonMatch.backwardEpsilonMatch(condition, true),
+                AutomatonBoolExpr.MatchLoopStart.INSTANCE);
+        return or(conditionA, conditionB);
+      });
     }
 
     // Never match on the dummy edge directly after the main function entry node
@@ -615,15 +606,15 @@ public class AutomatonGraphmlParser {
     // in case it is a function pointer call,
     // where we can eliminate the other branch
     AutomatonBoolExpr fpElseTrigger = null;
-    if (pTransition.getFunctionEntry().isPresent()
+    if (pTransition.functionEntry().isPresent()
         && pGraphMLParserState.getWitnessType() != WitnessType.CORRECTNESS_WITNESS) {
       fpElseTrigger =
           and(
               transitionConditionWithoutFunctionEntry,
               getFunctionPointerAssumeCaseMatcher(
-                  getFunction(pGraphMLParserState, thread, pTransition.getFunctionEntry())
+                  getFunction(pGraphMLParserState, thread, pTransition.functionEntry())
                       .orElseThrow(),
-                  pTransition.getTarget().isSinkState()));
+                  pTransition.target().isSinkState()));
       transitions.add(
           createAutomatonSinkTransition(
               fpElseTrigger, ImmutableList.of(), actions, false, stopNotBreakAtSinkStates));
@@ -633,7 +624,7 @@ public class AutomatonGraphmlParser {
     // so we need to build the stutter condition
     // as the conjoined negations of the transition conditions.
     AutomatonBoolExpr stutterCondition =
-        pGraphMLParserState.getStutterConditions().get(pTransition.getSource());
+        pGraphMLParserState.getStutterConditions().get(pTransition.source());
     AutomatonBoolExpr additionalStutterCondition = not(transitionCondition);
     if (fpElseTrigger != null) {
       additionalStutterCondition = and(additionalStutterCondition, not(fpElseTrigger));
@@ -643,7 +634,7 @@ public class AutomatonGraphmlParser {
     } else {
       stutterCondition = and(stutterCondition, additionalStutterCondition);
     }
-    pGraphMLParserState.getStutterConditions().put(pTransition.getSource(), stutterCondition);
+    pGraphMLParserState.getStutterConditions().put(pTransition.source(), stutterCondition);
 
     if (invariantsSpecAutomaton == InvariantsSpecificationAutomatonBuilder.WITNESSBASED_ISA
         && pGraphMLParserState.getWitnessType() == WitnessType.CORRECTNESS_WITNESS) {
@@ -658,13 +649,13 @@ public class AutomatonGraphmlParser {
               transitionCondition,
               actions,
               candidateInvariants,
-              pTransition.getSource(),
-              pTransition.getTarget());
+              pTransition.source(),
+              pTransition.target());
           // Use conjunction of the invariants which should hold for the same state
           ExpressionTree<AExpression> stateInvariantsMapEntry = ExpressionTrees.getTrue();
           for (Map.Entry<GraphMLState, ExpressionTree<AExpression>> entry :
               stateInvariantsMap.entrySet()) {
-            if (entry.getKey().equals(pTransition.getTarget())) {
+            if (entry.getKey().equals(pTransition.target())) {
               ExpressionTree<AExpression> invariantAtTargetState =
                   stateInvariantsMap.get(entry.getKey());
               if (invariantAtTargetState != null
@@ -674,7 +665,7 @@ public class AutomatonGraphmlParser {
             }
           }
           stateInvariantsMap.put(
-              pTransition.getTarget(), And.of(stateInvariantsMapEntry, candidateInvariants));
+              pTransition.target(), And.of(stateInvariantsMapEntry, candidateInvariants));
           return;
         } catch (UnrecognizedCodeException e) {
           throw new WitnessParseException("Unable to parse invariants to CExpressions");
@@ -691,8 +682,8 @@ public class AutomatonGraphmlParser {
             assumptions,
             candidateInvariants,
             actions,
-            pTransition.getTarget(),
-            pTransition.getTarget().isViolationState(),
+            pTransition.target(),
+            pTransition.target().isViolationState(),
             stopNotBreakAtSinkStates));
 
     // Multiple CFA edges in a sequence might match the triggers,
@@ -700,8 +691,8 @@ public class AutomatonGraphmlParser {
     if (!assumptions.isEmpty()
         || !actions.isEmpty()
         || !candidateInvariants.equals(ExpressionTrees.getTrue())
-        || pTransition.getTarget().isViolationState()) {
-      boolean sourceIsViolationNode = pTransition.getSource().isViolationState();
+        || pTransition.target().isViolationState()) {
+      boolean sourceIsViolationNode = pTransition.source().isViolationState();
       transitions.add(
           createAutomatonTransition(
               and(
@@ -711,7 +702,7 @@ public class AutomatonGraphmlParser {
               ImmutableList.of(),
               ExpressionTrees.getTrue(),
               ImmutableList.of(),
-              pTransition.getSource(),
+              pTransition.source(),
               sourceIsViolationNode,
               stopNotBreakAtSinkStates));
     }
@@ -733,22 +724,20 @@ public class AutomatonGraphmlParser {
       GraphMLTransition pTransition,
       Deque<String> pCallstack)
       throws WitnessParseException, InterruptedException {
-    if (!pTransition.getTarget().getInvariants().isEmpty()) {
-      GraphMLThread thread = pTransition.getThread();
+    if (!pTransition.target().invariants().isEmpty()) {
+      GraphMLThread thread = pTransition.thread();
       Optional<String> explicitInvariantScope =
-          getFunction(
-              pGraphMLParserState, thread, pTransition.getTarget().getExplicitInvariantScope());
+          getFunction(pGraphMLParserState, thread, pTransition.target().explicitInvariantScope());
       Scope candidateScope =
           determineScope(
               explicitInvariantScope, pCallstack, getLocationMatcherPredicate(pTransition));
       Optional<String> explicitAssumptionResultFunction =
-          getFunction(
-              pGraphMLParserState, thread, pTransition.getExplicitAssumptionResultFunction());
+          getFunction(pGraphMLParserState, thread, pTransition.explicitAssumptionResultFunction());
       Optional<String> resultFunction =
           determineResultFunction(explicitAssumptionResultFunction, scope);
       ExpressionTree<AExpression> invariant =
           CParserUtils.parseStatementsAsExpressionTree(
-              pTransition.getTarget().getInvariants(),
+              pTransition.target().invariants(),
               resultFunction,
               pCParser,
               candidateScope,
@@ -776,22 +765,21 @@ public class AutomatonGraphmlParser {
       Deque<String> pCallstack)
       throws WitnessParseException, InterruptedException {
     if (considerAssumptions) {
-      GraphMLThread thread = pTransition.getThread();
+      GraphMLThread thread = pTransition.thread();
       Optional<String> explicitAssumptionScope =
-          getFunction(pGraphMLParserState, thread, pTransition.getExplicitAssumptionScope());
+          getFunction(pGraphMLParserState, thread, pTransition.explicitAssumptionScope());
       Scope assumptionScope =
           determineScope(
               explicitAssumptionScope, pCallstack, getLocationMatcherPredicate(pTransition));
       Optional<String> explicitAssumptionResultFunction =
-          getFunction(
-              pGraphMLParserState, thread, pTransition.getExplicitAssumptionResultFunction());
+          getFunction(pGraphMLParserState, thread, pTransition.explicitAssumptionResultFunction());
       Optional<String> assumptionResultFunction =
           determineResultFunction(explicitAssumptionResultFunction, assumptionScope);
       try {
         List<AExpression> assumptions =
             CParserUtils.convertStatementsToAssumptions(
                 CParserUtils.parseStatements(
-                    pTransition.getAssumptions(),
+                    pTransition.assumptions(),
                     assumptionResultFunction,
                     pCParser,
                     assumptionScope,
@@ -803,7 +791,7 @@ public class AutomatonGraphmlParser {
         String reason = e.getMessage();
         if (e.getCause() instanceof ParserException) {
           reason =
-              String.format("Cannot parse <%s>", Joiner.on(" ").join(pTransition.getAssumptions()));
+              String.format("Cannot parse <%s>", Joiner.on(" ").join(pTransition.assumptions()));
         }
         throw new WitnessParseException(INVALID_AUTOMATON_ERROR_MESSAGE + " Reason: " + reason, e);
       }
@@ -818,8 +806,7 @@ public class AutomatonGraphmlParser {
       if (unknown.isEmpty()) {
         filteredAssumptions.add(assumption);
       } else {
-        logger.log(
-            Level.WARNING, String.format(UNKNOWN_VARIABLE_WARNING_MESSAGE, assumption, unknown));
+        logger.logf(Level.WARNING, UNKNOWN_VARIABLE_WARNING_MESSAGE, assumption, unknown);
       }
     }
     return filteredAssumptions;
@@ -841,12 +828,11 @@ public class AutomatonGraphmlParser {
     if (!invalid.isEmpty()) {
       for (Map.Entry<AExpression, Collection<AIdExpression>> invalidExpression :
           invalid.asMap().entrySet()) {
-        logger.log(
+        logger.logf(
             Level.WARNING,
-            String.format(
-                UNKNOWN_VARIABLE_WARNING_MESSAGE,
-                invalidExpression.getKey(),
-                invalidExpression.getValue()));
+            UNKNOWN_VARIABLE_WARNING_MESSAGE,
+            invalidExpression.getKey(),
+            invalidExpression.getValue());
       }
       invariant =
           invariant.accept(
@@ -908,15 +894,14 @@ public class AutomatonGraphmlParser {
     Predicate<FileLocation> locationMatcherPredicate = Predicates.alwaysTrue();
     if (matchOffset) {
       Optional<Predicate<FileLocation>> offsetMatcherPredicate =
-          pTransition.getOffsetMatcherPredicate();
+          pTransition.offsetMatcherPredicate();
       if (offsetMatcherPredicate.isPresent()) {
         locationMatcherPredicate =
             locationMatcherPredicate.and(offsetMatcherPredicate.orElseThrow());
       }
     }
     if (matchOriginLine) {
-      Optional<Predicate<FileLocation>> lineMatcherPredicate =
-          pTransition.getLineMatcherPredicate();
+      Optional<Predicate<FileLocation>> lineMatcherPredicate = pTransition.lineMatcherPredicate();
       if (lineMatcherPredicate.isPresent()) {
         locationMatcherPredicate = locationMatcherPredicate.and(lineMatcherPredicate.orElseThrow());
       }
@@ -935,20 +920,19 @@ public class AutomatonGraphmlParser {
   private Deque<String> handleCallStack(
       AutomatonGraphmlParserState pGraphMLParserState, GraphMLTransition pTransition)
       throws WitnessParseException {
-    GraphMLTransition.GraphMLThread thread = pTransition.getThread();
-    Deque<String> currentStack =
-        pGraphMLParserState.getOrCreateStack(thread, pTransition.getSource());
+    GraphMLTransition.GraphMLThread thread = pTransition.thread();
+    Deque<String> currentStack = pGraphMLParserState.getOrCreateStack(thread, pTransition.source());
     Deque<String> newStack = currentStack;
 
     Optional<String> functionEntry =
-        getFunction(pGraphMLParserState, thread, pTransition.getFunctionEntry());
-    if (!functionEntry.isPresent() && pTransition.getSource().isEntryState()) {
+        getFunction(pGraphMLParserState, thread, pTransition.functionEntry());
+    if (!functionEntry.isPresent() && pTransition.source().isEntryState()) {
       functionEntry =
           getFunction(
               pGraphMLParserState, thread, Optional.of(cfa.getMainFunction().getFunctionName()));
     }
     Optional<String> functionExit =
-        getFunction(pGraphMLParserState, thread, pTransition.getFunctionExit());
+        getFunction(pGraphMLParserState, thread, pTransition.functionExit());
 
     // If the same function is entered and exited, the stack remains unchanged.
     // Otherwise, adjust the stack accordingly:
@@ -965,11 +949,11 @@ public class AutomatonGraphmlParser {
           newStack = new ArrayDeque<>(newStack);
           String oldFunction = newStack.pop();
           if (!oldFunction.equals(functionExit.orElseThrow())) {
-            logger.log(
+            logger.logf(
                 Level.WARNING,
-                String.format(
-                    "Trying to return from function %s, but current function on call stack is %s",
-                    functionExit.orElseThrow(), oldFunction));
+                "Trying to return from function %s, but current function on call stack is %s",
+                functionExit.orElseThrow(),
+                oldFunction);
           } else if (newStack.isEmpty()) {
             pGraphMLParserState.releaseFunctions(thread);
           }
@@ -982,7 +966,7 @@ public class AutomatonGraphmlParser {
       }
     }
     // Store the stack in its state after the edge is applied
-    pGraphMLParserState.putStack(thread, pTransition.getTarget(), newStack);
+    pGraphMLParserState.putStack(thread, pTransition.target(), newStack);
 
     // If the edge enters and exits the same function, assume this function for this edge only
     if (functionEntry.isPresent()
@@ -1008,10 +992,10 @@ public class AutomatonGraphmlParser {
           new AutomatonAction.Assignment(
               DISTANCE_TO_VIOLATION,
               new AutomatonIntExpr.Constant(
-                  -pGraphMLParserState.getDistance(pTransition.getTarget()))));
+                  -pGraphMLParserState.getDistance(pTransition.target()))));
     }
 
-    Optional<AutomatonAction> threadAssignment = pTransition.getThreadAssignment();
+    Optional<AutomatonAction> threadAssignment = pTransition.threadAssignment();
     if (threadAssignment.isPresent()) {
       actionBuilder.add(threadAssignment.orElseThrow());
     }
@@ -1048,11 +1032,11 @@ public class AutomatonGraphmlParser {
       automatonName.append("_").append(idGen.getFreshId());
     }
 
-    Map<String, GraphMLState> states = new LinkedHashMap<>();
+    SequencedMap<String, GraphMLState> states = new LinkedHashMap<>();
     Multimap<GraphMLState, GraphMLTransition> enteringTransitions = LinkedHashMultimap.create();
     Multimap<GraphMLState, GraphMLTransition> leavingTransitions = LinkedHashMultimap.create();
     NumericIdProvider numericIdProvider = NumericIdProvider.create();
-    Set<GraphMLState> entryStates = new LinkedHashSet<>();
+    SequencedSet<GraphMLState> entryStates = new LinkedHashSet<>();
     for (Node transition : docDat.getTransitions()) {
       collectEdgeData(
           docDat,
@@ -1084,19 +1068,18 @@ public class AutomatonGraphmlParser {
     // Check if entry state is connected to a violation state
     if (state.getWitnessType() == WitnessType.VIOLATION_WITNESS
         && !state.isEntryConnectedToViolation()) {
-      logger.log(
+      logger.logf(
           Level.WARNING,
-          String.format(
-              "There is no path from the entry state %s"
-                  + " to a state explicitly marked as violation state."
-                  + " Distance-to-violation waitlist order will not work"
-                  + " and witness validation may fail to confirm this witness.",
-              state.getEntryState()));
+          "There is no path from the entry state %s"
+              + " to a state explicitly marked as violation state."
+              + " Distance-to-violation waitlist order will not work"
+              + " and witness validation may fail to confirm this witness.",
+          state.getEntryState());
     }
 
     // Define thread-id variable, if any assignments to it exist
     if (state.getLeavingTransitions().values().stream()
-        .anyMatch(t -> t.getThreadAssignment().isPresent())) {
+        .anyMatch(t -> t.threadAssignment().isPresent())) {
       state
           .getAutomatonVariables()
           .put(
@@ -1111,7 +1094,13 @@ public class AutomatonGraphmlParser {
       throws WitnessParseException, IOException {
 
     // Parse the XML document ----
-    DocumentBuilderFactory docFactory = DocumentBuilderFactory.newInstance();
+    DocumentBuilderFactory docFactory;
+
+    try {
+      docFactory = XMLUtils.getSecureDocumentBuilderFactory(true);
+    } catch (ParserConfigurationException e1) {
+      throw new WitnessParseException(e1);
+    }
 
     Document doc;
     try {
@@ -1386,7 +1375,7 @@ public class AutomatonGraphmlParser {
    *
    * @param pThreadId the thread id to assign.
    */
-  private static AutomatonAction getThreadIdAssignment(int pThreadId) {
+  static AutomatonAction getThreadIdAssignment(int pThreadId) {
     AutomatonIntExpr expr = new AutomatonIntExpr.Constant(pThreadId);
     return new AutomatonAction.Assignment(THREAD_ID_VAR_NAME, expr);
   }
@@ -1450,7 +1439,7 @@ public class AutomatonGraphmlParser {
         getThread(pTransition, pNumericThreadIdProvider);
     Optional<AutomatonAction> threadIdAssignment =
         thread.isPresent()
-            ? Optional.of(getThreadIdAssignment(thread.orElseThrow().getId()))
+            ? Optional.of(getThreadIdAssignment(thread.orElseThrow().id()))
             : Optional.empty();
 
     GraphMLTransition transition =
@@ -1488,19 +1477,19 @@ public class AutomatonGraphmlParser {
     }
 
     if (source.isViolationState()) {
-      logger.log(
+      logger.logf(
           Level.WARNING,
-          String.format(
-              "Source %s of transition %s is a violation state. No outgoing edges expected.",
-              sourceStateId, transitionToString(pTransition)));
+          "Source %s of transition %s is a violation state. No outgoing edges expected.",
+          sourceStateId,
+          transitionToString(pTransition));
     }
 
     if (source.isSinkState()) {
-      logger.log(
+      logger.logf(
           Level.WARNING,
-          String.format(
-              "Source %s of transition %s is a sink state. No outgoing edges expected.",
-              sourceStateId, transitionToString(pTransition)));
+          "Source %s of transition %s is a sink state. No outgoing edges expected.",
+          sourceStateId,
+          transitionToString(pTransition));
     }
 
     if (source.isEntryState()) {
@@ -1544,7 +1533,11 @@ public class AutomatonGraphmlParser {
             "At most one explicit invariant scope must be provided for a state.");
 
     result =
-        new GraphMLState(pStateId, candidates, candidateScope, pDocDat.getNodeFlags(stateNode));
+        new GraphMLState(
+            pStateId,
+            ImmutableSet.copyOf(candidates),
+            candidateScope,
+            pDocDat.getNodeFlags(stateNode));
 
     pStates.put(pStateId, result);
 
@@ -1580,10 +1573,11 @@ public class AutomatonGraphmlParser {
         witnessType = parsedGraphType.orElseThrow();
       } else {
         witnessType = WitnessType.VIOLATION_WITNESS;
-        logger.log(
+        logger.logf(
             Level.WARNING,
-            String.format(
-                "Unknown witness type %s, assuming %s instead.", witnessTypeToParse, witnessType));
+            "Unknown witness type %s, assuming %s instead.",
+            witnessTypeToParse,
+            witnessType);
       }
     }
     return witnessType;
@@ -1700,7 +1694,7 @@ public class AutomatonGraphmlParser {
         StringBuilder messageBuilder = new StringBuilder();
         if (invalidHashes.size() == 1) {
           messageBuilder.append("The value <");
-          messageBuilder.append(invalidHashes.iterator().next());
+          messageBuilder.append(invalidHashes.getFirst());
           messageBuilder.append(
               "> given as hash value of the program source code is not a valid SHA-256 hash value"
                   + " for any program.");
@@ -1719,7 +1713,7 @@ public class AutomatonGraphmlParser {
         if (strictChecking) {
           throw new WitnessParseException(messageBuilder.toString());
         } else {
-          logger.log(Level.WARNING, messageBuilder.toString());
+          logger.log(Level.WARNING, messageBuilder);
         }
       }
 
@@ -1813,7 +1807,7 @@ public class AutomatonGraphmlParser {
           pTriggers, pAssertions, pActions, pLeadsToViolationNode, pSinkAsBottomNotBreak);
     }
     AutomatonTransition.Builder builder =
-        new AutomatonTransition.Builder(pTriggers, pTargetState.getId())
+        new AutomatonTransition.Builder(pTriggers, pTargetState.id())
             .withAssertions(
                 pLeadsToViolationNode
                     ? listAndElement(pAssertions, createViolationAssertion())
@@ -1822,7 +1816,7 @@ public class AutomatonGraphmlParser {
             .withCandidateInvariants(pCandidateInvariants)
             .withActions(pActions);
 
-    if (!pTargetState.getInvariants().isEmpty()) {
+    if (!pTargetState.invariants().isEmpty()) {
       builder.withNonDefaultCandidateInvariants();
     }
     if (pLeadsToViolationNode) {
@@ -1871,9 +1865,9 @@ public class AutomatonGraphmlParser {
       throws UnrecognizedCodeException {
 
     CExpression cExpr = pInvariant.accept(new ToCExpressionVisitor(cfa.getMachineModel(), logger));
-    if (pInvariant instanceof LeafExpression<?>) {
+    if (pInvariant instanceof LeafExpression<?> leafExpression) {
       // we must swap the c expression when assume truth is false
-      if (!((LeafExpression<?>) pInvariant).assumeTruth()) {
+      if (!leafExpression.assumeTruth()) {
         cExpr =
             new CBinaryExpressionBuilder(cfa.getMachineModel(), logger)
                 .negateExpressionAndSimplify(cExpr);
@@ -1908,7 +1902,7 @@ public class AutomatonGraphmlParser {
             createAutomatonInvariantErrorTransition(changingTransition, assumptionWithNegCExpr));
       }
 
-      if (pSourceState.getInvariants().equals(pTargetState.getInvariants())) {
+      if (pSourceState.invariants().equals(pTargetState.invariants())) {
         // if we stay in the invariant state on an edge that could change the data state, we need to
         // assume the invariant again:
         pTransitions.add(
@@ -1940,7 +1934,7 @@ public class AutomatonGraphmlParser {
       pTransitions.add(
           createAutomatonInvariantErrorTransition(pTransitionCondition, assumptionWithNegCExpr));
     }
-    if (!optimizeISA || !pSourceState.getInvariants().equals(pTargetState.getInvariants())) {
+    if (!optimizeISA || !pSourceState.invariants().equals(pTargetState.invariants())) {
       pTransitions.add(
           createAutomatonTransition(
               pTransitionCondition,
@@ -1963,7 +1957,8 @@ public class AutomatonGraphmlParser {
     return result;
   }
 
-  public static class TargetInformationCopyingAutomatonTransition extends AutomatonTransition {
+  public static final class TargetInformationCopyingAutomatonTransition
+      extends AutomatonTransition {
 
     public TargetInformationCopyingAutomatonTransition(Builder pBuilder) {
       super(pBuilder);
@@ -1972,7 +1967,7 @@ public class AutomatonGraphmlParser {
     @Override
     public String getTargetInformation(AutomatonExpressionArguments pArgs) {
       String own = getFollowState().isTarget() ? super.getTargetInformation(pArgs) : null;
-      Set<String> targetInformationDescriptions = new LinkedHashSet<>();
+      SequencedSet<String> targetInformationDescriptions = new LinkedHashSet<>();
 
       if (!Strings.isNullOrEmpty(own)) {
         targetInformationDescriptions.add(own);
@@ -1997,7 +1992,7 @@ public class AutomatonGraphmlParser {
     }
   }
 
-  public static class GraphMLDocumentData {
+  public static final class GraphMLDocumentData {
 
     private final Node graph;
 
@@ -2071,7 +2066,7 @@ public class AutomatonGraphmlParser {
 
       Set<Node> dataNodes = findKeyedDataNode((Element) node, dataKey);
 
-      Set<String> result = new LinkedHashSet<>();
+      SequencedSet<String> result = new LinkedHashSet<>();
       for (Node n : dataNodes) {
         result.add(n.getTextContent());
       }
@@ -2079,7 +2074,7 @@ public class AutomatonGraphmlParser {
     }
 
     private static Set<Node> findKeyedDataNode(Element of, final KeyDef dataKey) {
-      Set<Node> result = new LinkedHashSet<>();
+      SequencedSet<Node> result = new LinkedHashSet<>();
       Set<Node> alternative = null;
       NodeList dataChilds = of.getElementsByTagName(GraphMLTag.DATA.toString());
       for (Node dataChild : asIterable(dataChilds)) {
@@ -2120,10 +2115,12 @@ public class AutomatonGraphmlParser {
   public static boolean isGraphmlAutomaton(Path pPath) throws IOException {
     SAXParser saxParser;
     try {
-      saxParser = SAXParserFactory.newInstance().newSAXParser();
+      SAXParserFactory saxFactory = XMLUtils.getSecureSaxParserFactory();
+
+      saxParser = saxFactory.newSAXParser();
     } catch (ParserConfigurationException | SAXException e) {
       throw new AssertionError(
-          "SAX parser configured incorrectly. Could not determine whether or not the file describes"
+          "SAX parser configured incorrectly. Could not determine whether the file describes"
               + " a witness automaton.",
           e);
     }
@@ -2169,7 +2166,14 @@ public class AutomatonGraphmlParser {
   private static AutomatonGraphmlCommon.WitnessType getWitnessType(InputStream pInputStream)
       throws InvalidConfigurationException, IOException {
     // Parse the XML document ----
-    DocumentBuilderFactory docFactory = DocumentBuilderFactory.newInstance();
+    DocumentBuilderFactory docFactory;
+
+    try {
+      docFactory = XMLUtils.getSecureDocumentBuilderFactory(true);
+    } catch (ParserConfigurationException e1) {
+      throw new WitnessParseException(e1);
+    }
+
     Document doc;
     try {
       DocumentBuilder docBuilder = docFactory.newDocumentBuilder();
@@ -2240,11 +2244,11 @@ public class AutomatonGraphmlParser {
     }
   }
 
-  public static class WitnessParseException extends InvalidConfigurationException {
+  public static final class WitnessParseException extends InvalidConfigurationException {
 
     private static final String PARSE_EXCEPTION_MESSAGE_PREFIX = "Cannot parse witness: ";
 
-    private static final long serialVersionUID = -6357416712866877118L;
+    @Serial private static final long serialVersionUID = -6357416712866877118L;
 
     public WitnessParseException(String pMessage) {
       super(PARSE_EXCEPTION_MESSAGE_PREFIX + pMessage);
@@ -2271,7 +2275,7 @@ public class AutomatonGraphmlParser {
   }
 
   @FunctionalInterface
-  public interface InputHandler<T, E extends Throwable> {
+  interface InputHandler<T, E extends Throwable> {
 
     T handleInput(InputStream pInputStream) throws E, IOException, InterruptedException;
   }

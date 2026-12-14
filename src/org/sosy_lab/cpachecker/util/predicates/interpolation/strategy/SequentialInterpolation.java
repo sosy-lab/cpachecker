@@ -8,10 +8,13 @@
 
 package org.sosy_lab.cpachecker.util.predicates.interpolation.strategy;
 
+import static org.sosy_lab.common.collect.Collections3.transformedImmutableListCopy;
+
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import org.sosy_lab.common.ShutdownNotifier;
 import org.sosy_lab.common.configuration.Configuration;
@@ -84,48 +87,37 @@ public class SequentialInterpolation extends ITPStrategy {
     final List<T> formulas =
         Lists.transform(formulasWithStateAndGroupId, InterpolationGroup::groupId);
 
-    switch (sequentialStrategy) {
-      case FWD_FALLBACK:
+    return switch (sequentialStrategy) {
+      case FWD_FALLBACK -> {
         try {
-          return getFwdInterpolants(interpolator, formulas);
+          yield getFwdInterpolants(interpolator, formulas);
         } catch (SolverException e) {
           logger.logDebugException(e, FALLBACK_BWD_MSG);
-          // Rebuild solver env as it might be tainted after an exception
-          interpolator.destroyAndRebuildSolverEnvironment();
+          yield getBwdInterpolants(interpolator, rebuildSolverEnvironment(interpolator, formulas));
         }
-        // $FALL-THROUGH$
-      case BWD:
-        return getBwdInterpolants(interpolator, formulas);
-
-      case BWD_FALLBACK:
+      }
+      case BWD -> getBwdInterpolants(interpolator, formulas);
+      case BWD_FALLBACK -> {
         try {
-          return getBwdInterpolants(interpolator, formulas);
+          yield getBwdInterpolants(interpolator, formulas);
         } catch (SolverException e) {
           logger.logDebugException(e, FALLBACK_FWD_MSG);
-          // Rebuild solver env as it might be tainted after an exception
-          interpolator.destroyAndRebuildSolverEnvironment();
+          yield getFwdInterpolants(interpolator, rebuildSolverEnvironment(interpolator, formulas));
         }
-        // $FALL-THROUGH$
-      case FWD:
-        return getFwdInterpolants(interpolator, formulas);
-
-      case CONJUNCTION:
-      case DISJUNCTION:
-      case WEIGHTED:
-      case RANDOM:
+      }
+      case FWD -> getFwdInterpolants(interpolator, formulas);
+      case CONJUNCTION, DISJUNCTION, WEIGHTED, RANDOM -> {
         List<BooleanFormula> forward = null;
         try {
           forward = getFwdInterpolants(interpolator, formulas);
         } catch (SolverException e) {
           logger.logDebugException(e, FALLBACK_BWD_MSG);
-          // Rebuild solver env as it might be tainted after an exception
-          interpolator.destroyAndRebuildSolverEnvironment();
-          return getBwdInterpolants(interpolator, formulas);
+          yield getBwdInterpolants(interpolator, rebuildSolverEnvironment(interpolator, formulas));
         }
 
         try {
           List<BooleanFormula> backward = getBwdInterpolants(interpolator, formulas);
-          return combine(forward, backward);
+          yield combine(forward, backward);
         } catch (SolverException e) {
           if (forward == null) {
             throw e;
@@ -133,13 +125,23 @@ public class SequentialInterpolation extends ITPStrategy {
             logger.logDebugException(e, FALLBACK_FWD_MSG);
             // Rebuild solver env as it might be tainted after an exception
             interpolator.destroyAndRebuildSolverEnvironment();
-            return forward;
+            yield forward;
           }
         }
+      }
+    };
+  }
 
-      default:
-        throw new AssertionError(UNEXPECTED_DIRECTION_MSG);
-    }
+  /**
+   * Rebuild the solver environment, as it might be tainted after an exception.
+   *
+   * @return the group ids of the given formulas in the new environment
+   */
+  private <T> List<T> rebuildSolverEnvironment(
+      final InterpolationManager.Interpolator<T> interpolator, final List<T> groupIds)
+      throws InterruptedException, SolverException {
+    Map<T, T> newGroupIds = interpolator.destroyAndRebuildSolverEnvironment();
+    return transformedImmutableListCopy(groupIds, newGroupIds::get);
   }
 
   /**
@@ -193,36 +195,31 @@ public class SequentialInterpolation extends ITPStrategy {
     Preconditions.checkNotNull(forward);
     Preconditions.checkNotNull(backward);
 
-    switch (sequentialStrategy) {
-      case CONJUNCTION:
-        {
-          final ImmutableList.Builder<BooleanFormula> interpolants =
-              ImmutableList.builderWithExpectedSize(forward.size());
-          for (int i = 0; i < forward.size(); i++) {
-            interpolants.add(bfmgr.and(forward.get(i), backward.get(i)));
-          }
-          return interpolants.build();
+    return switch (sequentialStrategy) {
+      case CONJUNCTION -> {
+        final ImmutableList.Builder<BooleanFormula> interpolants =
+            ImmutableList.builderWithExpectedSize(forward.size());
+        for (int i = 0; i < forward.size(); i++) {
+          interpolants.add(bfmgr.and(forward.get(i), backward.get(i)));
         }
-      case DISJUNCTION:
-        {
-          final ImmutableList.Builder<BooleanFormula> interpolants =
-              ImmutableList.builderWithExpectedSize(forward.size());
-          for (int i = 0; i < forward.size(); i++) {
-            interpolants.add(bfmgr.or(forward.get(i), backward.get(i)));
-          }
-          return interpolants.build();
+        yield interpolants.build();
+      }
+      case DISJUNCTION -> {
+        final ImmutableList.Builder<BooleanFormula> interpolants =
+            ImmutableList.builderWithExpectedSize(forward.size());
+        for (int i = 0; i < forward.size(); i++) {
+          interpolants.add(bfmgr.or(forward.get(i), backward.get(i)));
         }
-      case WEIGHTED:
+        yield interpolants.build();
+      }
+      case WEIGHTED -> {
         long weightFwd = getWeight(forward);
         long weightBwd = getWeight(backward);
-        return weightFwd <= weightBwd ? forward : backward;
-
-      case RANDOM:
-        return rnd.nextBoolean() ? forward : backward;
-
-      default:
-        throw new AssertionError(UNEXPECTED_DIRECTION_MSG);
-    }
+        yield weightFwd <= weightBwd ? forward : backward;
+      }
+      case RANDOM -> rnd.nextBoolean() ? forward : backward;
+      default -> throw new AssertionError(UNEXPECTED_DIRECTION_MSG);
+    };
   }
 
   /**

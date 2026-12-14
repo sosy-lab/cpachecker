@@ -31,7 +31,6 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.logging.Level;
-import javax.management.JMException;
 import javax.xml.transform.TransformerException;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.common.ShutdownManager;
@@ -83,8 +82,6 @@ import org.sosy_lab.cpachecker.util.Pair;
 import org.sosy_lab.cpachecker.util.Precisions;
 import org.sosy_lab.cpachecker.util.predicates.AbstractionPredicate;
 import org.sosy_lab.cpachecker.util.predicates.smt.FormulaManagerView;
-import org.sosy_lab.cpachecker.util.resources.ProcessCpuTimeLimit;
-import org.sosy_lab.cpachecker.util.resources.ResourceLimit;
 import org.sosy_lab.cpachecker.util.resources.ResourceLimitChecker;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
 import org.sosy_lab.cpachecker.util.statistics.StatisticsUtils;
@@ -97,7 +94,7 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
     private final Collection<Statistics> currentSubStat;
     private int noOfRuns = 0;
 
-    public CompositionAlgorithmStatistics() {
+    CompositionAlgorithmStatistics() {
       totalTimer = new Timer();
       currentSubStat = new ArrayList<>();
     }
@@ -145,11 +142,11 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
       }
     }
 
-    public Collection<Statistics> getSubStatistics() {
+    Collection<Statistics> getSubStatistics() {
       return currentSubStat;
     }
 
-    public void resetSubStatistics() {
+    void resetSubStatistics() {
       currentSubStat.clear();
     }
   }
@@ -169,7 +166,7 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
   @FileOption(FileOption.Type.OPTIONAL_INPUT_FILE)
   private List<AnnotatedValue<Path>> configFiles;
 
-  public enum INTERMEDIATESTATSOPT {
+  public enum IntermediateStatistics {
     EXECUTE,
     NONE,
     PRINT
@@ -180,7 +177,7 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
       description =
           "print the statistics of each component of the composition algorithm"
               + " directly after the component's computation is finished")
-  private INTERMEDIATESTATSOPT intermediateStatistics = INTERMEDIATESTATSOPT.NONE;
+  private IntermediateStatistics intermediateStatistics = IntermediateStatistics.NONE;
 
   @Option(
       secure = true,
@@ -193,7 +190,7 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
       secure = true,
       name = "initCondition",
       description =
-          "Whether or not to create an initial condition, that excludes no paths, "
+          "Whether to create an initial condition, that excludes no paths, "
               + "before first analysis is run."
               + "Required when first analysis uses condition from conditional model checking")
   private boolean generateInitialFalseCondition = false;
@@ -343,8 +340,8 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
             continue;
           }
 
-          if (fReached instanceof HistoryForwardingReachedSet) {
-            ((HistoryForwardingReachedSet) fReached).saveCPA(currentContext.getCPA());
+          if (fReached instanceof HistoryForwardingReachedSet historyForwardingReachedSet) {
+            historyForwardingReachedSet.saveCPA(currentContext.getCPA());
           }
           fReached.setDelegate(currentContext.getReachedSet());
 
@@ -479,17 +476,18 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
   @SuppressForbidden("System.out is correct for statistics")
   private void printIntermediateStatistics(ReachedSet pReached, AlgorithmContext currentContext) {
     switch (intermediateStatistics) {
-      case PRINT:
-        stats.printIntermediateStatistics(
-            System.out, Result.UNKNOWN, currentContext.getReachedSet());
-        break;
-      case EXECUTE:
+      case PRINT ->
+          stats.printIntermediateStatistics(
+              System.out, Result.UNKNOWN, currentContext.getReachedSet());
+      case EXECUTE -> {
         @SuppressWarnings("checkstyle:IllegalInstantiation") // ok for statistics
         final PrintStream dummyStream = new PrintStream(ByteStreams.nullOutputStream());
         stats.printIntermediateStatistics(
             dummyStream, Result.UNKNOWN, currentContext.getReachedSet());
-        break;
-      default: // do nothing
+      }
+      default -> {
+        // do nothing
+      }
     }
 
     if (writeIntermediateOutputFiles) {
@@ -510,17 +508,9 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
       final AlgorithmContext pPreviousContext) {
 
     ShutdownManager localShutdownManager = ShutdownManager.createWithParent(shutdownNotifier);
-    List<ResourceLimit> limits = new ArrayList<>();
-    try {
-      limits.add(ProcessCpuTimeLimit.fromNowOn(TimeSpan.ofSeconds(pCurrentContext.getTimeLimit())));
-    } catch (JMException e) {
-      logger.log(
-          Level.SEVERE,
-          "Your Java VM does not support measuring the cpu time. Ignore time limit.",
-          e);
-    }
-
-    ResourceLimitChecker singleLimits = new ResourceLimitChecker(localShutdownManager, limits);
+    ResourceLimitChecker singleLimits =
+        ResourceLimitChecker.createCpuTimeLimitChecker(
+            logger, localShutdownManager, TimeSpan.ofSeconds(pCurrentContext.getTimeLimit()));
     singleLimits.start();
     localShutdownManager.getNotifier().register(logShutdownListener);
 
@@ -532,7 +522,8 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
               pCurrentContext.getConfig(),
               logger,
               localShutdownManager.getNotifier(),
-              aggregateReached);
+              aggregateReached,
+              cfa);
 
       boolean newReachedSet = false;
 
@@ -542,8 +533,8 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
           // create cpa only once when not initialized, use global limits (i.e. shutdownNotifier)
           CoreComponentsFactory globalCoreComponents =
               new CoreComponentsFactory(
-                  pCurrentContext.getConfig(), logger, shutdownNotifier, aggregateReached);
-          cpa = globalCoreComponents.createCPA(cfa, specification);
+                  pCurrentContext.getConfig(), logger, shutdownNotifier, aggregateReached, cfa);
+          cpa = globalCoreComponents.createCPA(specification);
           pCurrentContext.setCPA(cpa);
           if (!pCurrentContext.reusePrecision()) {
             // create reached set only once, continue analysis
@@ -554,7 +545,7 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
       } else {
         // do not reuse cpa, and, thus reached set
         try {
-          cpa = localCoreComponents.createCPA(cfa, specification);
+          cpa = localCoreComponents.createCPA(specification);
           pCurrentContext.setCPA(cpa);
           newReachedSet = true;
         } catch (InvalidConfigurationException e) {
@@ -603,7 +594,7 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
       }
 
       // always create algorithm with new "local" shutdown manager
-      Algorithm algorithm = localCoreComponents.createAlgorithm(cpa, cfa, specification);
+      Algorithm algorithm = localCoreComponents.createAlgorithm(cpa, specification);
 
       if (algorithm instanceof CompositionAlgorithm) {
         // To avoid accidental infinitely-recursive nesting.
@@ -615,12 +606,12 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
         return null;
       }
 
-      if (algorithm instanceof StatisticsProvider) {
-        ((StatisticsProvider) algorithm).collectStatistics(stats.getSubStatistics());
+      if (algorithm instanceof StatisticsProvider statisticsProvider) {
+        statisticsProvider.collectStatistics(stats.getSubStatistics());
       }
 
-      if (pCurrentContext.getCPA() instanceof StatisticsProvider) {
-        ((StatisticsProvider) pCurrentContext.getCPA()).collectStatistics(stats.getSubStatistics());
+      if (pCurrentContext.getCPA() instanceof StatisticsProvider statisticsProvider) {
+        statisticsProvider.collectStatistics(stats.getSubStatistics());
       }
 
       return Pair.of(algorithm, localShutdownManager);
@@ -746,7 +737,7 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
 
     LoopBoundPrecision loopPrec =
         Precisions.extractPrecisionByType(resultPrec, LoopBoundPrecision.class);
-    if (loopPrec != null && pPreviousReachedSets.get(0) != null) {
+    if (loopPrec != null && pPreviousReachedSets.getFirst() != null) {
       resultPrec =
           Precisions.replaceByType(
               resultPrec, loopPrec, Predicates.instanceOf(LoopBoundPrecision.class));
@@ -755,9 +746,9 @@ public class CompositionAlgorithm implements Algorithm, StatisticsProvider {
     PredicatePrecision predPrec =
         Precisions.extractPrecisionByType(resultPrec, PredicatePrecision.class);
 
-    if (predPrec != null && pPreviousReachedSets.get(0) != null) {
+    if (predPrec != null && pPreviousReachedSets.getFirst() != null) {
       Iterable<Precision> allPrecisions =
-          FluentIterable.of(resultPrec).append(pPreviousReachedSets.get(0).getPrecisions());
+          FluentIterable.of(resultPrec).append(pPreviousReachedSets.getFirst().getPrecisions());
 
       resultPrec =
           Precisions.replaceByType(

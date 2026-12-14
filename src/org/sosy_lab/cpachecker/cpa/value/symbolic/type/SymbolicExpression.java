@@ -8,8 +8,10 @@
 
 package org.sosy_lab.cpachecker.cpa.value.symbolic.type;
 
+import java.io.Serial;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.sosy_lab.cpachecker.cfa.types.Type;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
@@ -23,7 +25,7 @@ public abstract sealed class SymbolicExpression implements SymbolicValue
         ConstantSymbolicExpression,
         UnarySymbolicExpression {
 
-  private static final long serialVersionUID = 2228733300503173691L;
+  @Serial private static final long serialVersionUID = 2228733300503173691L;
 
   private final Optional<MemoryLocation> representedLocation;
 
@@ -112,8 +114,8 @@ public abstract sealed class SymbolicExpression implements SymbolicValue
   }
 
   @Override
-  public Long asLong(CType type) {
-    return null;
+  public OptionalLong asLong(CType type) {
+    return OptionalLong.empty();
   }
 
   @Override
@@ -126,7 +128,15 @@ public abstract sealed class SymbolicExpression implements SymbolicValue
   public boolean equals(final Object pObj) {
     // This equals should be overridden for state dependant values, as the states might be equal,
     // but the values not. -> Override always!
-    return pObj instanceof SymbolicExpression
-        && Objects.equals(representedLocation, ((SymbolicExpression) pObj).representedLocation);
+    return pObj instanceof SymbolicExpression symbolicExpression
+        && Objects.equals(representedLocation, symbolicExpression.representedLocation);
+  }
+
+  protected static Type getCanonicalType(Type pType) {
+    if (pType instanceof CType cType) {
+      return cType.getCanonicalType();
+    } else {
+      return pType;
+    }
   }
 }

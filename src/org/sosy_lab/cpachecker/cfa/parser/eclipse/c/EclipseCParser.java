@@ -9,15 +9,15 @@
 package org.sosy_lab.cpachecker.cfa.parser.eclipse.c;
 
 import static com.google.common.base.Preconditions.checkArgument;
-import static org.sosy_lab.cpachecker.cfa.parser.eclipse.c.EclipseCdtWrapper.wrapCode;
-import static org.sosy_lab.cpachecker.cfa.parser.eclipse.c.EclipseCdtWrapper.wrapFile;
 
 import com.google.common.base.CharMatcher;
 import com.google.common.base.Function;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
+import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSortedSet;
 import com.google.common.collect.Iterators;
 import com.google.common.collect.Lists;
 import java.io.File;
@@ -26,6 +26,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -46,11 +47,13 @@ import org.sosy_lab.cpachecker.cfa.CParser;
 import org.sosy_lab.cpachecker.cfa.CProgramScope;
 import org.sosy_lab.cpachecker.cfa.CSourceOriginMapping;
 import org.sosy_lab.cpachecker.cfa.ParseResult;
+import org.sosy_lab.cpachecker.cfa.ast.AVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CAstNode;
 import org.sosy_lab.cpachecker.cfa.parser.Parsers.EclipseCParserOptions;
 import org.sosy_lab.cpachecker.cfa.parser.Scope;
 import org.sosy_lab.cpachecker.cfa.types.MachineModel;
 import org.sosy_lab.cpachecker.exceptions.CParserException;
+import org.sosy_lab.cpachecker.util.Pair;
 
 /** Parser based on Eclipse CDT */
 class EclipseCParser implements CParser {
@@ -138,7 +141,7 @@ class EclipseCParser implements CParser {
         Lists.transform(pFilenames, name -> new FileToParse(Path.of(name))),
         new CSourceOriginMapping(),
         CProgramScope.empty(),
-        (pFileName, pContent) -> wrapFile(pFileName));
+        (pFileName, _) -> eclipseCdt.wrapFile(pFileName));
   }
 
   @Override
@@ -152,7 +155,7 @@ class EclipseCParser implements CParser {
         CProgramScope.empty(),
         (pFileName, pContent) -> {
           Preconditions.checkArgument(pContent instanceof FileContentToParse);
-          return wrapCode(pFileName, ((FileContentToParse) pContent).getFileContent());
+          return eclipseCdt.wrapCode(pFileName, ((FileContentToParse) pContent).getFileContent());
         });
   }
 
@@ -165,29 +168,29 @@ class EclipseCParser implements CParser {
     return parseSomething(
         ImmutableList.of(new FileContentToParse(pFileName, pCode)),
         sourceOriginMapping,
-        pScope instanceof CProgramScope ? ((CProgramScope) pScope) : CProgramScope.empty(),
+        pScope instanceof CProgramScope cProgramScope ? cProgramScope : CProgramScope.empty(),
         (fileName, content) -> {
           Preconditions.checkArgument(content instanceof FileContentToParse);
-          return wrapCode(fileName, ((FileContentToParse) content).getFileContent());
+          return eclipseCdt.wrapCode(fileName, ((FileContentToParse) content).getFileContent());
         });
   }
 
   private IASTStatement[] parseCodeFragmentReturnBody(String pCode)
       throws CParserException, InterruptedException {
     // parse
-    IASTTranslationUnit ast = parse(wrapCode(Path.of("fragment"), pCode), ParseContext.dummy());
+    IASTTranslationUnit ast =
+        parse(eclipseCdt.wrapCode(Path.of("fragment"), pCode), ParseContext.dummy());
 
     // strip wrapping function header
     IASTDeclaration[] declarations = ast.getDeclarations();
     if (declarations == null
         || declarations.length != 1
-        || !(declarations[0] instanceof IASTFunctionDefinition)) {
+        || !(declarations[0] instanceof IASTFunctionDefinition func)) {
       throw new CParserException("Not a single function: " + ast.getRawSignature());
     }
 
-    IASTFunctionDefinition func = (IASTFunctionDefinition) declarations[0];
     IASTStatement body = func.getBody();
-    if (!(body instanceof IASTCompoundStatement)) {
+    if (!(body instanceof IASTCompoundStatement iASTCompoundStatement)) {
       throw new CParserException(
           "Function has an unexpected "
               + body.getClass().getSimpleName()
@@ -195,7 +198,7 @@ class EclipseCParser implements CParser {
               + func.getRawSignature());
     }
 
-    return ((IASTCompoundStatement) body).getStatements();
+    return iASTCompoundStatement.getStatements();
   }
 
   private ASTConverter prepareTemporaryConverter(Scope scope) {
@@ -209,7 +212,9 @@ class EclipseCParser implements CParser {
         ParseContext.dummy(),
         machine,
         "",
-        sa);
+        sa,
+        ImmutableSortedSet.of(),
+        new HashSet<>());
   }
 
   @Override
@@ -267,9 +272,9 @@ class EclipseCParser implements CParser {
       for (IASTPreprocessorIncludeStatement include : result.getIncludeDirectives()) {
         if (!include.isResolved()) {
           if (include.isSystemInclude()) {
-            throw new CFAGenerationRuntimeException(
+            throw new CParsingFailureRequiringPreprocessingException(
                 "File includes system headers, either preprocess it manually or specify"
-                    + " -preprocess.");
+                    + " --preprocess.");
           } else {
             throw parseContext.parseError(
                 "Included file " + include.getName() + " is missing", include);
@@ -301,7 +306,7 @@ class EclipseCParser implements CParser {
           .precomputed();
 
   /**
-   * Builds the cfa out of a list of pairs of translation units and their appropriate prefixes for
+   * Builds the CFA out of a list of pairs of translation units and their appropriate prefixes for
    * static variables
    *
    * @param asts a List of Pairs of translation units and the appropriate prefix for static
@@ -322,7 +327,7 @@ class EclipseCParser implements CParser {
 
       // we don't need any file prefix if we only have one file
       if (asts.size() == 1) {
-        builder.analyzeTranslationUnit(asts.get(0), "", pScope);
+        builder.analyzeTranslationUnit(asts.getFirst(), "", pScope);
 
         // in case of several files we need to add a file prefix to global variables
         // as there could be several equally named files in different directories
@@ -343,8 +348,16 @@ class EclipseCParser implements CParser {
       result =
           result.withASTStructure(
               AstCfaRelationBuilder.getASTCFARelation(
-                  pSourceOriginMapping, result.getCFAEdges(), asts));
-
+                  pSourceOriginMapping,
+                  asts,
+                  result.cfaNodeToAstLocalVariablesInScope().orElseThrow(),
+                  result.cfaNodeToAstParametersInScope().orElseThrow(),
+                  result.cfaNodeToVisibleLocalVariables().orElseThrow(),
+                  result.cfaNodeToVisibleParameters().orElseThrow(),
+                  FluentIterable.from(result.globalDeclarations())
+                      .transform(Pair::getFirst)
+                      .filter(AVariableDeclaration.class)
+                      .toSet()));
       return result;
     } catch (CFAGenerationRuntimeException e) {
       throw new CParserException(e);
@@ -433,7 +446,7 @@ class EclipseCParser implements CParser {
       CodePosition result =
           delegate.getOriginLineFromAnalysisCodeLine(analysisFile, pAnalysisCodeLine);
 
-      if (result.getFileName().equals(analysisFile)) {
+      if (result.fileName().equals(analysisFile)) {
         // reverse mapping
         result = result.withFileName(pAnalysisFile);
       }

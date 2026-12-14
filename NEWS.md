@@ -8,6 +8,203 @@ SPDX-FileCopyrightText: 2007-2020 Dirk Beyer <https://www.sosy-lab.org>
 SPDX-License-Identifier: Apache-2.0
 -->
 
+Changes since CPAchecker 4.3
+----------------------------
+* Java 25 or later is required now.
+
+Changes from CPAchecker 4.2.2 to CPAchecker 4.3
+-----------------------------------------------
+* Due to system requirements from common SMT solvers,
+  most configurations of CPAchecker
+  now require Ubuntu 24.04 / Debian 13 or newer.
+* Significantly improved support for concurrent programs:
+  * Two completely new analyses are available:
+    Ordering-consistency analysis (`--orderingConsistency`) and
+    abstraction-aware source-set partial-order-reduction (`--predicateAnalysis-POR`)
+  * Improvements in previously existing concurrency analysis:
+    pthread barriers, `pthread_once`, recursive mutexes, and the result of `pthread_join`
+    are now modeled, data races through pointers are detected,
+    and the concurrency portfolio now also uses predicate analysis.
+  * Improvements to the sequentialization of concurrent programs that was added in CPAchecker 4.2:
+    * Added violation witness export in YAML format 2.2
+      by mapping back to the input program.
+    * Added support for:
+      `pthread_once`, `pthread_barrier_*`, `pthread_join` results via `return ...;`,
+      pthread objects in pointers, arrays and structs.
+    * Correctly model out of scope and dangling pointers by resetting to `(void*)0`.
+  * `__atomic_*` builtin functions are now supported with sequential consistency ordering,
+    the `_Atomic(T)` type specifier is now parsed, and
+    `__thread`/`_Thread_local` storage is now recognized.
+* Improvements for verifying termination of programs:
+  * New interpolation-based termination analysis:
+    TerminationToSafety (`--terminationToSafety`) now computes transition invariants
+    with interpolation and thus can also prove termination.
+    It exports correctness witnesses with transition invariants
+    and non-termination witnesses.
+  * The lasso-based termination analysis (`--lassoRankerAnalysis`) now supports
+    bitwise operations (with a linear approximation) and programs with heap memory.
+* Many improvements and new additions made to predicate analysis:
+  * CPAchecker's predicate analysis now supports
+    the special function `void __VERIFIER_nondet_memory(void *dest, size_t size)`.
+    This function needs to be declared, but not defined,
+    and is interpreted by CPAchecker to havoc the byte region of size 'size'
+    that 'dest' points to.
+    See the C programs in directory `test/programs/simple/verifier-nondet-memory-sanity/`
+    for examples on how to use the method.
+  * Added support for new C math functions:
+    * sqrt functions (`sqrt`, `sqrtf`, `sqrtl`)
+    * abs functions (`abs`, `labs`, `llabs`, `imaxabs`)
+  * Added support for verifying programs with assignments to members of a union or a struct which have one or more array members.
+  * Added support for verifying programs with bitfields in unions and structs. 
+    Bitfields in packed structs remain unsupported, and bitfields are not exported to witnesses. 
+  * More precise handling of strings,
+    e.g., for `strcpy`, `strcmp`, and string-literal initializers.
+* Many improvements in witness export and validation:
+  * Violation witnesses in YAML format 2.2 for concurrent programs,
+    including data races, can now be exported and validated.
+  * Correctness witnesses contain only invariants over variables in scope,
+    and new options select which kinds of invariants they contain.
+  * Termination witnesses now contain the bounds of ranking functions.
+  * Termination contain only proven supporting invariants, and express heap cells in C.
+  * Validation supports transition invariants over heap cells.
+* The internal counterexample check has moved away from using witness 1.0 and instead supports 
+  2 new counterexample representations. Defaults to using the internal `AUTOMATON` 
+  representation. Additionally supports the `WITNESSV2` format, specified using 
+  ``counterexample.checker.counterexampleFormat``.
+* Extended support for SV-LIB:
+  * Scripts can now use bitvectors, floating-point numbers,
+    `define-fun`, `define-procs-rec`, and `goto`.
+  * Besides predicate analysis, SV-LIB scripts can now be analyzed
+    with BMC, k-induction, IMC, and ISMC.
+* New configurations based on k-induction and symbolic execution
+  for the property no-overflow, which are part of the overflow portfolio.
+* Faster unrolling for k-induction.
+* New analyses that solve easy tasks within seconds.  
+  The default portfolio and SV-COMP'27 configuration runs them next to its main analysis.
+  * Simple rules (`--simpleRules`) decide a property by only inspecting the CFA,
+    e.g., a program without loops and recursion terminates,
+    and a program that never allocates memory cannot leak memory.
+  * The new InterpreterCPA (`--interpreter`) executes programs
+    and reports whether their only execution violates the property.
+    It supports all SV-COMP properties except data races.
+  * `--simpleChecks` runs both analyses in parallel.
+* Support for some cases of `setjmp` and `longjmp` with a CFA transformation.
+
+
+Changes from CPAchecker 4.2.1 to CPAchecker 4.2.2
+-------------------------------------------------
+* Fix unintended export of witnesses in v2 format in SV-COMP'26 config
+  for cases where the format is not defined yet.
+
+
+Changes from CPAchecker 4.2 to CPAchecker 4.2.1
+-----------------------------------------------
+* Bug fixes for witness export and import.  
+  Three problems related to witnesses are fixed,
+  which also resolves a regression in version 4.2
+  when using CPAchecker's internal counterexample check.
+
+
+Changes from CPAchecker 4.1 to CPAchecker 4.2
+---------------------------------------------
+* Java 21 or later is required now.
+* When parsing C code, CPAchecker
+  now immediately attempts to parse the code with
+  an external pre-processor to resolve system headers
+  in case the usual parsing failed.
+  To use the previous behavior, which
+  did not use an external pre-processor,
+  set the option `cfa.usePreprocessor` to `false`.
+* There is now support for analyzing [SV-LIB](https://gitlab.com/sosy-lab/benchmarking/sv-lib)
+  programs with predicate analysis in CPAchecker.
+* CPAchecker can now validate violation witnesses for termination 
+  in YAML format version 2.1. Moreover, there is a new validation
+  technique that can also be used for witnesses in version 1.0.
+* There is an export of termination witnesses in YAML format version 2.1
+  that constructs transition invariants from ranking functions.
+* CPAchecker can now validate correctness witnesses for termination in YAML format 2.1.
+* CPAchecker now supports the sequentialization of
+  concurrent programs which it can export and/or
+  verify internally using its sequential analyses.
+
+
+Changes from CPAchecker 4.0 to CPAchecker 4.1
+---------------------------------------------
+* CPAchecker 4.1 is the last release that works on Java 17,
+  future versions of CPAchecker will require Java 21 or newer.
+* Improved float handling.  
+  The internal handling of floats of the analyzed program
+  was improved in several ways in CPAchecker and is now more precise.
+* Better support for systems other than Linux x86_64.  
+  Previously CPAchecker could typically not be used for any float-containing program
+  on non-Linux and non-x86_64 platforms due to a missing binary library.
+  Now we eliminated the need for this library and many configurations of CPAchecker
+  now consist of only Java code, which is platform independent.
+  Configurations that rely on external binary libraries (like most SMT solvers)
+  still have limited platform support.
+* LLVM frontend of CPAchecker disabled.  
+  The LLVM frontend of CPAchecker (used for analyzing programs in LLVM IR
+  or for C programs after compiling with Clang) supported only an old LLVM version
+  and was unmaintained. Now it is disabled completely.
+* The official container image of CPAchecker is now based on Ubuntu 22.04
+  instead of Ubuntu 20.04 and uses Java 21 instead of Java 17.
+
+
+Changes from CPAchecker 3.0 to CPAchecker 4.0
+---------------------------------------------
+* Improved default configuration of CPAchecker.  
+  The default configuration of CPAchecker is now more advanced and effective.
+  For standard reachability properties it now uses strategy selection on
+  program features such as the whether loops exist to choose a particular analysis.
+  In most cases, a parallel portfolio of a diverse range of analyses such as
+  k-induction, IMC, predicate abstraction, and value analysis is used.
+  Parallel portfolios of different analyses are also used for verification of
+  memory-safety and termination properties.
+* Initial support for handling `atexit`.
+* The generated HTML report does no longer contain the witness tab by default.  
+  In some cases, it can take a long time to generated.
+  Set the option `report.addWitness=true` to re-enable it.
+* On 2024-10-18 the CPAchecker repository was migrated from Subversion to git  
+  Please see our [post on the migration](https://groups.google.com/g/cpachecker-users/c/1s6YbhvKq6Y/m/ElnLV4CkAAAJ)
+  for information on how to adjust your local repository if necessary.
+
+
+Changes from CPAchecker 2.4 to CPAchecker 3.0
+---------------------------------------------
+* Default analysis no longer needs to be explicitly requested.  
+  If neither a configuration file nor the argument `--cpas` is given,
+  CPAchecker will automatically use its default configuration,
+  i.e., `--default` no longer needs to be used.
+
+
+Changes from CPAchecker 2.3.1 to CPAchecker 2.4
+-----------------------------------------------
+* Debian/Ubuntu package and APT repository  
+  CPAchecker is now available as an easy-to-install `.deb` package for Debian/Ubuntu
+  via the [SoSy-Lab APT repository](https://apt.sosy-lab.org).
+  Follow the link for usage instructions.
+* Container images on Docker Hub  
+  The official container images of CPAchecker are now also available
+  as [`sosylab/cpachecker` on Docker Hub](https://hub.docker.com/r/sosylab/cpachecker).
+* Executables of CPAchecker renamed  
+  Instead of `scripts/cpa.sh` and `scripts/cpa.bat` we now provide
+  `bin/cpachecker` and `bin/cpachecker.bat` as the main executables of CPAchecker.
+  The new executables are drop-in replacements.
+  The old executables are deprecated but will continue to exist
+  at least until the next major version of CPAchecker.
+  Similarly, we now provide `bin/cpa-witness2test` for CPA-witness2test.
+* Command-line arguments of CPAchecker renamed  
+  All arguments of CPAchecker now follow standard conventions
+  and start with two dashes ("--") for long arguments, e.g., `--default`.
+  Some arguments have also been renamed slightly,
+  or have been removed due to them being rarely used.
+  As before, [`doc/Configuration.md`](https://gitlab.com/sosy-lab/software/cpachecker/-/blob/trunk/doc/Configuration.md)
+  documents the supported arguments.
+  Previous command-line arguments with a single dash are deprecated,
+  but continue to work, and CPAchecker will print warning messages
+  that inform about their recommended replacements.
+
+
 Changes from CPAchecker 2.3 to CPAchecker 2.3.1
 -----------------------------------------------
 * Dual Approximated Reachability (DAR)  
@@ -501,7 +698,7 @@ Further changes:
 * Benchmarking Support  
   CPAchecker provides scripts for benchmarking with large sets of programs.
   These have been extended and now provide more precise time and memory measurement
-  (using Linux cgroups). Also the generated HTML tables have more features now.
+  (using Linux cgroups). Also, the generated HTML tables have more features now.
   (cf. doc/Benchmark.txt)
 
 

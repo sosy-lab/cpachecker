@@ -32,10 +32,12 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
 import org.sosy_lab.cpachecker.cfa.model.AStatementEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
+import org.sosy_lab.cpachecker.cfa.model.FunctionReturnEdge;
 import org.sosy_lab.cpachecker.cfa.types.MachineModel;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonAction.CPAModification;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonExpression.ResultValue;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonExpression.StringExpression;
+import org.sosy_lab.cpachecker.cpa.automaton.AutomatonGraphmlParser.TargetInformationCopyingAutomatonTransition;
 import org.sosy_lab.cpachecker.exceptions.CPATransferException;
 import org.sosy_lab.cpachecker.util.ExpressionSubstitution;
 import org.sosy_lab.cpachecker.util.ExpressionSubstitution.Substitution;
@@ -47,7 +49,7 @@ import org.sosy_lab.cpachecker.util.expressions.ExpressionTrees;
  * A transition in the automaton implements one of the pattern matching methods. This determines if
  * the transition matches on a certain {@link CFAEdge}.
  */
-class AutomatonTransition {
+sealed class AutomatonTransition permits TargetInformationCopyingAutomatonTransition {
 
   // The order of triggers, assertions and (more importantly) actions is preserved by the parser.
 
@@ -77,6 +79,8 @@ class AutomatonTransition {
 
   private final ExpressionTree<AExpression> candidateInvariants;
 
+  private final ExpressionTree<AExpression> candidateTransitionInvariants;
+
   private final boolean areDefaultCandidateInvariants;
 
   /** The actions are applied after the assertion are checked successfully. */
@@ -93,7 +97,7 @@ class AutomatonTransition {
 
   private AutomatonInternalState followState = null;
 
-  static class Builder {
+  static final class Builder {
     private AutomatonBoolExpr trigger;
     private List<AutomatonBoolExpr> assertions;
     private List<AExpression> assumptions;
@@ -101,6 +105,7 @@ class AutomatonTransition {
     private String followStateName;
     private @Nullable AutomatonInternalState followState;
     private ExpressionTree<AExpression> candidateInvariants;
+    private ExpressionTree<AExpression> candidateTransitionInvariants;
     private boolean areDefaultCandidateInvariants;
     private @Nullable StringExpression targetInformation;
 
@@ -111,6 +116,7 @@ class AutomatonTransition {
       actions = ImmutableList.of();
       followStateName = pFollowStateName;
       candidateInvariants = ExpressionTrees.getTrue();
+      candidateTransitionInvariants = ExpressionTrees.getTrue();
       areDefaultCandidateInvariants = true;
     }
 
@@ -150,6 +156,13 @@ class AutomatonTransition {
     }
 
     @CanIgnoreReturnValue
+    Builder withCandidateTransitionInvariants(
+        ExpressionTree<AExpression> pCandidateTransitionInvariants) {
+      candidateTransitionInvariants = pCandidateTransitionInvariants;
+      return this;
+    }
+
+    @CanIgnoreReturnValue
     Builder withNonDefaultCandidateInvariants() {
       areDefaultCandidateInvariants = false;
       return this;
@@ -167,6 +180,7 @@ class AutomatonTransition {
           assertions,
           assumptions,
           candidateInvariants,
+          candidateTransitionInvariants,
           areDefaultCandidateInvariants,
           actions,
           followStateName,
@@ -181,6 +195,7 @@ class AutomatonTransition {
         b.assertions,
         b.assumptions,
         b.candidateInvariants,
+        b.candidateTransitionInvariants,
         b.areDefaultCandidateInvariants,
         b.actions,
         b.followStateName,
@@ -193,6 +208,7 @@ class AutomatonTransition {
       List<AutomatonBoolExpr> pAssertions,
       List<AExpression> pAssumptions,
       ExpressionTree<AExpression> pCandidateInvariants,
+      ExpressionTree<AExpression> pCandidateTransitionInvariants,
       boolean pAreDefaultCandidateInvariants,
       List<AutomatonAction> pActions,
       String pFollowStateName,
@@ -208,6 +224,7 @@ class AutomatonTransition {
     }
 
     candidateInvariants = checkNotNull(pCandidateInvariants);
+    candidateTransitionInvariants = checkNotNull(pCandidateTransitionInvariants);
     areDefaultCandidateInvariants = pAreDefaultCandidateInvariants;
 
     actions = ImmutableList.copyOf(pActions);
@@ -230,6 +247,28 @@ class AutomatonTransition {
       }
       assertion = lAssertion;
     }
+  }
+
+  /**
+   * Returns a transition that takes pFirst and then pSecond on the same edge. It matches if both
+   * match, has the assertions and assumptions of both, executes the actions of both in order, and
+   * goes to the follow state of pSecond.
+   */
+  static AutomatonTransition sequence(AutomatonTransition pFirst, AutomatonTransition pSecond) {
+    return new Builder(
+            new AutomatonBoolExpr.And(pFirst.trigger, pSecond.trigger), pSecond.followStateName)
+        .withAssertions(ImmutableList.of(pFirst.assertion, pSecond.assertion))
+        .withAssumptions(
+            ImmutableList.<AExpression>builder()
+                .addAll(pFirst.assumptions)
+                .addAll(pSecond.assumptions)
+                .build())
+        .withActions(
+            ImmutableList.<AutomatonAction>builder()
+                .addAll(pFirst.actions)
+                .addAll(pSecond.actions)
+                .build())
+        .build();
   }
 
   @Override
@@ -404,32 +443,40 @@ class AutomatonTransition {
 
           @Override
           public CExpression substitute(CExpression pExpression) throws SubstitutionException {
-            if (!(pExpression instanceof CIdExpression)) {
+            if (!(pExpression instanceof CIdExpression idExpression)) {
               return pExpression;
             }
-            CIdExpression idExpression = (CIdExpression) pExpression;
+
             if (!CProgramScope.isArtificialFunctionReturnVariable(idExpression)) {
               return pExpression;
             }
             String functionName = CProgramScope.getFunctionNameOfArtificialReturnVar(idExpression);
-            if (pEdge instanceof AStatementEdge) {
-              AStatement statement = ((AStatementEdge) pEdge).getStatement();
-              if (statement instanceof AFunctionCallAssignmentStatement functionCallAssignment) {
-                AExpression functionNameExpression =
-                    functionCallAssignment.getFunctionCallExpression().getFunctionNameExpression();
-                if (functionNameExpression instanceof AIdExpression
-                    && ((AIdExpression) functionNameExpression).getName().equals(functionName)) {
-                  return (CExpression) functionCallAssignment.getLeftHandSide();
-                }
+            // a call of a defined function returns via a function-return edge
+            AStatement statement =
+                switch (pEdge) {
+                  case AStatementEdge aStatementEdge -> aStatementEdge.getStatement();
+                  case FunctionReturnEdge returnEdge -> returnEdge.getFunctionCall();
+                  default -> null;
+                };
+            if (statement instanceof AFunctionCallAssignmentStatement functionCallAssignment) {
+              AExpression functionNameExpression =
+                  functionCallAssignment.getFunctionCallExpression().getFunctionNameExpression();
+              // a per-thread clone of the CFA renames the called function, but keeps its
+              // original name in the declaration
+              if (functionNameExpression instanceof AIdExpression aIdExpression
+                  && (aIdExpression.getName().equals(functionName)
+                      || (aIdExpression.getDeclaration() != null
+                          && aIdExpression.getDeclaration().getOrigName().equals(functionName)))) {
+                return (CExpression) functionCallAssignment.getLeftHandSide();
               }
             }
             throw new ExpressionSubstitution.SubstitutionException(
                 "Cannot substitute function return variable: Not a call to " + functionName);
           }
         };
-    if (pAssumption instanceof CExpression) {
+    if (pAssumption instanceof CExpression assumption) {
       try {
-        CExpression assumption = (CExpression) pAssumption;
+
         return Optional.of(
             ExpressionSubstitution.applySubstitution(assumption, substitution, binExpBuilder));
       } catch (SubstitutionException e) {
@@ -441,6 +488,10 @@ class AutomatonTransition {
 
   public ExpressionTree<AExpression> getCandidateInvariants() {
     return candidateInvariants;
+  }
+
+  public ExpressionTree<AExpression> getCandidateTransitionInvariants() {
+    return candidateTransitionInvariants;
   }
 
   public boolean hasDefaultCandidateInvariants() {

@@ -38,6 +38,7 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCall;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCallAssignmentStatement;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCallExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCallStatement;
+import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CInitializers;
 import org.sosy_lab.cpachecker.cfa.ast.c.CParameterDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CRightHandSide;
@@ -55,6 +56,7 @@ import org.sosy_lab.cpachecker.cfa.types.c.CType;
 import org.sosy_lab.cpachecker.cfa.types.c.CTypes;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
 import org.sosy_lab.cpachecker.util.Pair;
+import org.sosy_lab.cpachecker.util.StandardFunctions;
 
 /**
  * The class computes global control-flow and context-insensitive over-approximation of sets of
@@ -437,18 +439,8 @@ final class VariableAndFieldRelevancyComputer {
             + fieldOwnerType.getClass().getSimpleName()
             + ".";
     final CCompositeType compositeType = (CCompositeType) fieldOwnerType;
-    // Currently we don't pay attention to possible const and volatile modifiers
-    if (compositeType.isConst() || compositeType.isVolatile()) {
-      return new CCompositeType(
-          false,
-          false,
-          compositeType.getKind(),
-          compositeType.getMembers(),
-          compositeType.getName(),
-          compositeType.getOrigName());
-    } else {
-      return compositeType;
-    }
+    // Currently, we don't pay attention to possible qualifiers (e.g., const/volatile)
+    return compositeType.asUnqualified();
   }
 
   public static VarFieldDependencies handleEdge(CFA pCfa, CFAEdge edge)
@@ -457,137 +449,128 @@ final class VariableAndFieldRelevancyComputer {
     VarFieldDependencies result = VarFieldDependencies.emptyDependencies();
 
     switch (edge.getEdgeType()) {
-      case AssumeEdge:
-        {
-          final CExpression exp = ((CAssumeEdge) edge).getExpression();
+      case AssumeEdge -> {
+        final CExpression exp = ((CAssumeEdge) edge).getExpression();
+        result =
+            result.withDependencies(
+                exp.accept(CollectingRHSVisitor.create(pCfa, VariableOrField.unknown())));
+      }
+      case DeclarationEdge -> {
+        final CDeclaration decl = ((CDeclarationEdge) edge).getDeclaration();
+        if (!(decl instanceof CVariableDeclaration cVariableDeclaration)) {
+          break;
+        }
+        for (CExpression exp : CTypes.getArrayLengthExpressions(decl.getType())) {
           result =
               result.withDependencies(
-                  exp.accept(CollectingRHSVisitor.create(pCfa, VariableOrField.unknown())));
-          break;
+                  exp.accept(
+                      CollectingRHSVisitor.create(
+                          pCfa, VariableOrField.newVariable(decl.getQualifiedName()))));
         }
 
-      case DeclarationEdge:
-        {
-          final CDeclaration decl = ((CDeclarationEdge) edge).getDeclaration();
-          if (!(decl instanceof CVariableDeclaration)) {
-            break;
-          }
-          for (CExpression exp : CTypes.getArrayLengthExpressions(decl.getType())) {
-            result =
-                result.withDependencies(
-                    exp.accept(
-                        CollectingRHSVisitor.create(
-                            pCfa, VariableOrField.newVariable(decl.getQualifiedName()))));
-          }
-
-          CollectingLHSVisitor collectingLHSVisitor = CollectingLHSVisitor.create(pCfa);
-          for (CExpressionAssignmentStatement init :
-              CInitializers.convertToAssignments((CVariableDeclaration) decl, edge)) {
-            Pair<VariableOrField, VarFieldDependencies> r =
-                init.getLeftHandSide().accept(collectingLHSVisitor);
-            result =
-                result.withDependencies(
-                    r.getSecond()
-                        .withDependencies(
-                            init.getRightHandSide()
-                                .accept(CollectingRHSVisitor.create(pCfa, r.getFirst()))));
-          }
-          break;
+        CollectingLHSVisitor collectingLHSVisitor = CollectingLHSVisitor.create(pCfa);
+        for (CExpressionAssignmentStatement init :
+            CInitializers.convertToAssignments(cVariableDeclaration, edge)) {
+          Pair<VariableOrField, VarFieldDependencies> r =
+              init.getLeftHandSide().accept(collectingLHSVisitor);
+          result =
+              result.withDependencies(
+                  r.getSecond()
+                      .withDependencies(
+                          init.getRightHandSide()
+                              .accept(CollectingRHSVisitor.create(pCfa, r.getFirst()))));
         }
-
-      case StatementEdge:
-        {
-          final CStatement statement = ((CStatementEdge) edge).getStatement();
-          // Heuristic: for external function calls
-          // r = f(a); // r depends on f and a, BUT
-          // f(a); // f and a are always relevant
-          if (statement instanceof CAssignment assignment) {
-            final CRightHandSide rhs = assignment.getRightHandSide();
+      }
+      case StatementEdge -> {
+        final CStatement statement = ((CStatementEdge) edge).getStatement();
+        // Heuristic: for external function calls
+        // r = f(a); // r depends on f and a, BUT
+        // f(a); // f and a are always relevant
+        // r = memcpy(a, b, n); // a, b, and n are always relevant (not only a)
+        // The last case applies to all functions that write through pointer arguments
+        // (cf. StandardFunctions#writesThroughPointerArguments). The pointer written through
+        // must be relevant, because the call has a side effect on the memory it points to.
+        // The other arguments are made relevant as well, because an analysis that handles or
+        // overapproximates such a function may need them, e.g., source pointer and length.
+        if (statement instanceof CAssignment assignment) {
+          final CRightHandSide rhs = assignment.getRightHandSide();
+          final Pair<VariableOrField, VarFieldDependencies> r =
+              assignment.getLeftHandSide().accept(CollectingLHSVisitor.create(pCfa));
+          // Normally, everything in the RHS becomes a dependency of the LHS, so it is relevant
+          // only if the LHS is relevant. For functions writing through pointer arguments, we
+          // use unknown() as the dependent instead: the RHS visitor then calls
+          // withDependency(unknown(), x) for every x in the RHS, which marks x as relevant
+          // directly instead of recording a dependency (same as for f(a); below).
+          final VariableOrField dependent =
+              rhs instanceof CFunctionCallExpression call
+                      && call.getFunctionNameExpression() instanceof CIdExpression function
+                      && StandardFunctions.writesThroughPointerArguments(function.getName())
+                  ? VariableOrField.unknown()
+                  : r.getFirst();
+          result =
+              result.withDependencies(
+                  r.getSecond()
+                      .withDependencies(rhs.accept(CollectingRHSVisitor.create(pCfa, dependent))));
+        } else if (statement instanceof CFunctionCallStatement cFunctionCallStatement) {
+          result =
+              result.withDependencies(
+                  cFunctionCallStatement
+                      .getFunctionCallExpression()
+                      .accept(CollectingRHSVisitor.create(pCfa, VariableOrField.unknown())));
+        }
+      }
+      case FunctionCallEdge -> {
+        final CFunctionCallEdge call = (CFunctionCallEdge) edge;
+        final List<CExpression> args = call.getArguments();
+        final List<CParameterDeclaration> params = call.getSuccessor().getFunctionParameters();
+        for (int i = 0; i < params.size(); i++) {
+          result =
+              result.withDependencies(
+                  args.get(i)
+                      .accept(
+                          CollectingRHSVisitor.create(
+                              pCfa,
+                              VariableOrField.newVariable(params.get(i).getQualifiedName()))));
+        }
+        CFunctionCall statement = call.getFunctionCall();
+        Optional<CVariableDeclaration> returnVar = call.getSuccessor().getReturnVariable();
+        if (returnVar.isPresent()) {
+          String scopedRetVal = returnVar.orElseThrow().getQualifiedName();
+          if (statement
+              instanceof CFunctionCallAssignmentStatement cFunctionCallAssignmentStatement) {
             final Pair<VariableOrField, VarFieldDependencies> r =
-                assignment.getLeftHandSide().accept(CollectingLHSVisitor.create(pCfa));
-            if (rhs instanceof CExpression || rhs instanceof CFunctionCallExpression) {
-              result =
-                  result.withDependencies(
-                      r.getSecond()
-                          .withDependencies(
-                              rhs.accept(CollectingRHSVisitor.create(pCfa, r.getFirst()))));
-            } else {
-              throw new UnrecognizedCodeException("Unhandled assignment", edge, assignment);
-            }
-          } else if (statement instanceof CFunctionCallStatement) {
-            result =
-                result.withDependencies(
-                    ((CFunctionCallStatement) statement)
-                        .getFunctionCallExpression()
-                        .accept(CollectingRHSVisitor.create(pCfa, VariableOrField.unknown())));
-          }
-          break;
-        }
-
-      case FunctionCallEdge:
-        {
-          final CFunctionCallEdge call = (CFunctionCallEdge) edge;
-          final List<CExpression> args = call.getArguments();
-          final List<CParameterDeclaration> params = call.getSuccessor().getFunctionParameters();
-          for (int i = 0; i < params.size(); i++) {
-            result =
-                result.withDependencies(
-                    args.get(i)
-                        .accept(
-                            CollectingRHSVisitor.create(
-                                pCfa,
-                                VariableOrField.newVariable(params.get(i).getQualifiedName()))));
-          }
-          CFunctionCall statement = call.getFunctionCall();
-          Optional<CVariableDeclaration> returnVar = call.getSuccessor().getReturnVariable();
-          if (returnVar.isPresent()) {
-            String scopedRetVal = returnVar.orElseThrow().getQualifiedName();
-            if (statement instanceof CFunctionCallAssignmentStatement) {
-              final Pair<VariableOrField, VarFieldDependencies> r =
-                  ((CFunctionCallAssignmentStatement) statement)
-                      .getLeftHandSide()
-                      .accept(CollectingLHSVisitor.create(pCfa));
-              result =
-                  result
-                      .withDependencies(r.getSecond())
-                      .withDependency(r.getFirst(), VariableOrField.newVariable(scopedRetVal));
-            }
-          }
-          break;
-        }
-
-      case FunctionReturnEdge:
-        break;
-
-      case ReturnStatementEdge:
-        {
-          // this is the 'x' from 'return (x);
-          // adding a new temporary FUNCTION_RETURN_VARIABLE, that is not global (-> false)
-          final CReturnStatementEdge ret = (CReturnStatementEdge) edge;
-          if (ret.asAssignment().isPresent()) {
-            final Pair<VariableOrField, VarFieldDependencies> r =
-                ret.asAssignment()
-                    .orElseThrow()
+                cFunctionCallAssignmentStatement
                     .getLeftHandSide()
                     .accept(CollectingLHSVisitor.create(pCfa));
             result =
-                result.withDependencies(
-                    r.getSecond()
-                        .withDependencies(
-                            ret.asAssignment()
-                                .orElseThrow()
-                                .getRightHandSide()
-                                .accept(CollectingRHSVisitor.create(pCfa, r.getFirst()))));
+                result
+                    .withDependencies(r.getSecond())
+                    .withDependency(r.getFirst(), VariableOrField.newVariable(scopedRetVal));
           }
-          break;
         }
-
-      case BlankEdge:
-      case CallToReturnEdge:
-        break;
-
-      default:
-        throw new UnrecognizedCodeException("Unknown edge type: " + edge.getEdgeType(), edge);
+      }
+      case FunctionReturnEdge -> {}
+      case ReturnStatementEdge -> {
+        // this is the 'x' from 'return (x);
+        // adding a new temporary FUNCTION_RETURN_VARIABLE, that is not global (-> false)
+        final CReturnStatementEdge ret = (CReturnStatementEdge) edge;
+        if (ret.asAssignment().isPresent()) {
+          final Pair<VariableOrField, VarFieldDependencies> r =
+              ret.asAssignment()
+                  .orElseThrow()
+                  .getLeftHandSide()
+                  .accept(CollectingLHSVisitor.create(pCfa));
+          result =
+              result.withDependencies(
+                  r.getSecond()
+                      .withDependencies(
+                          ret.asAssignment()
+                              .orElseThrow()
+                              .getRightHandSide()
+                              .accept(CollectingRHSVisitor.create(pCfa, r.getFirst()))));
+        }
+      }
+      case BlankEdge, CallToReturnEdge -> {}
     }
 
     return result;

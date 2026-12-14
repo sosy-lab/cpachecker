@@ -8,42 +8,98 @@
 
 package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.callstack;
 
+import com.google.common.base.Preconditions;
+import com.google.common.collect.BiMap;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
-import org.sosy_lab.cpachecker.core.AnalysisDirection;
-import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.BlockNode;
-import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.DistributedConfigurableProgramAnalysis;
-import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.DeserializeOperator;
-import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.SerializeOperator;
-import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.combine.CombineOperator;
-import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.proceed.AlwaysProceed;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockNode;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.ForwardingDistributedConfigurableProgramAnalysis;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.combine.CombinePrecisionOperator;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.combine.CombinePreconditionsOperator;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.combine.CombineSingletonPrecisionOperator;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.combine.CombineViolationConditionsOperator;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.combine.EqualityCombinePreconditionsOperator;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.coverage.CoverageOperator;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.deserialize.DeserializeOperator;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.deserialize.DeserializePrecisionOperator;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.deserialize.NoPrecisionDeserializeOperator;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.proceed.ProceedOperator;
-import org.sosy_lab.cpachecker.core.interfaces.AbstractDomain;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.serialize.NoPrecisionSerializeOperator;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.serialize.SerializeOperator;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.serialize.SerializePrecisionOperator;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.verification_condition.BackwardTransferViolationConditionOperator;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.verification_condition.ViolationConditionOperator;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
-import org.sosy_lab.cpachecker.core.interfaces.MergeOperator;
+import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
+import org.sosy_lab.cpachecker.core.interfaces.Precision;
 import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
-import org.sosy_lab.cpachecker.core.interfaces.StopOperator;
-import org.sosy_lab.cpachecker.core.interfaces.TransferRelation;
-import org.sosy_lab.cpachecker.cpa.callstack.CallstackCPA;
 import org.sosy_lab.cpachecker.cpa.callstack.CallstackState;
+import org.sosy_lab.cpachecker.cpa.callstack.DssCallstackCPA;
+import org.sosy_lab.cpachecker.cpa.callstack.DssCallstackState;
 
-public class DistributedCallstackCPA implements DistributedConfigurableProgramAnalysis {
+public class DistributedCallstackCPA implements ForwardingDistributedConfigurableProgramAnalysis {
 
   static final String DELIMITER = ",  ";
 
+  /** Key under which the serialized callstack state stores {@code canBeTopState}. */
+  static final String CAN_BE_TOP_STATE_KEY = "canBeTopState";
+
   private final SerializeOperator serialize;
   private final DeserializeOperator deserialize;
-  private final CombineOperator combine;
-  private final ProceedOperator proceed;
+  private final CoverageOperator coverageOperator;
+  private final ViolationConditionOperator verificationConditionOperator;
+  private final CombinePreconditionsOperator combinePreconditionsOperator;
+  private final SerializePrecisionOperator serializePrecisionOperator;
+  private final DeserializePrecisionOperator deserializePrecisionOperator;
+  private final CombinePrecisionOperator combinePrecisionOperator;
+  private final CombineViolationConditionsOperator combineViolationConditionsOperator;
 
-  private final CallstackCPA callstackCPA;
+  private final DssCallstackCPA callstackCPA;
+  private final CFA cfa;
+  private final BlockNode block;
+  private final boolean requiresStateResets;
+
+  private boolean ignoreCallstack;
 
   public DistributedCallstackCPA(
-      CallstackCPA pCallstackCPA, BlockNode pNode, AnalysisDirection pDirection) {
+      DssCallstackCPA pCallstackCPA,
+      BlockNode pBlockNode,
+      CFA pCFA,
+      boolean pRequiresStateResets,
+      BiMap<Integer, CFANode> pIdToNodeMap) {
+    requiresStateResets = pRequiresStateResets;
     callstackCPA = pCallstackCPA;
-    proceed = new AlwaysProceed();
-    combine = new CombineCallstackStateOperator(pDirection, pCallstackCPA, pNode);
-    serialize = new SerializeCallstackStateOperator();
-    deserialize = new DeserializeCallstackStateOperator(pCallstackCPA, pNode);
+    cfa = pCFA;
+    block = pBlockNode;
+    serialize = new SerializeCallstackStateOperator(pIdToNodeMap.inverse());
+    deserialize =
+        new DeserializeCallstackStateOperator(pCallstackCPA, pBlockNode, pIdToNodeMap::get);
+    verificationConditionOperator =
+        new BackwardTransferViolationConditionOperator(
+            callstackCPA.getTransferRelation().copyBackwards(), pCallstackCPA, serialize);
+    coverageOperator = new CallstackStateCoverageOperator();
+    combinePreconditionsOperator =
+        new EqualityCombinePreconditionsOperator(coverageOperator, getAbstractStateClass());
+    serializePrecisionOperator = new NoPrecisionSerializeOperator();
+    deserializePrecisionOperator = new NoPrecisionDeserializeOperator();
+    combinePrecisionOperator = new CombineSingletonPrecisionOperator();
+    combineViolationConditionsOperator = new CallstackStateCombineViolationConditionOperator();
+  }
+
+  @Override
+  public AbstractState getInitialState(CFANode node, StateSpacePartition partition)
+      throws InterruptedException {
+    // if the callstack of this block analysis is unknown,
+    // the callstack must not restrict any transfer
+    return callstackCPA.createState(null, node.getFunctionName(), node, ignoreCallstack);
+  }
+
+  @Override
+  public Precision getInitialPrecision(CFANode node, StateSpacePartition partition)
+      throws InterruptedException {
+    return getCPA()
+        .getInitialPrecision(cfa.getAllFunctions().get(node.getFunctionName()), partition);
   }
 
   @Override
@@ -52,18 +108,33 @@ public class DistributedCallstackCPA implements DistributedConfigurableProgramAn
   }
 
   @Override
-  public CombineOperator getCombineOperator() {
-    return combine;
-  }
-
-  @Override
   public DeserializeOperator getDeserializeOperator() {
     return deserialize;
   }
 
   @Override
+  public SerializePrecisionOperator getSerializePrecisionOperator() {
+    return serializePrecisionOperator;
+  }
+
+  @Override
+  public DeserializePrecisionOperator getDeserializePrecisionOperator() {
+    return deserializePrecisionOperator;
+  }
+
+  @Override
+  public CombineViolationConditionsOperator getCombineViolationConditionsOperator() {
+    return combineViolationConditionsOperator;
+  }
+
+  @Override
+  public CombinePrecisionOperator getCombinePrecisionOperator() {
+    return combinePrecisionOperator;
+  }
+
+  @Override
   public ProceedOperator getProceedOperator() {
-    return proceed;
+    return ProceedOperator.always();
   }
 
   @Override
@@ -72,28 +143,67 @@ public class DistributedCallstackCPA implements DistributedConfigurableProgramAn
   }
 
   @Override
-  public AbstractDomain getAbstractDomain() {
-    return callstackCPA.getAbstractDomain();
+  public ConfigurableProgramAnalysis getCPA() {
+    return callstackCPA;
   }
 
   @Override
-  public TransferRelation getTransferRelation() {
-    return callstackCPA.getTransferRelation();
+  public boolean isMostGeneralBlockEntryState(AbstractState pAbstractState) {
+    return true;
   }
 
   @Override
-  public MergeOperator getMergeOperator() {
-    return callstackCPA.getMergeOperator();
+  public AbstractState reset(AbstractState pAbstractState) {
+    Preconditions.checkArgument(pAbstractState instanceof CallstackState);
+    if (requiresStateResets) {
+      return callstackCPA.createState(
+          null,
+          block.getInitialLocation().getFunctionName(),
+          block.getInitialLocation(),
+          canBeTopState(pAbstractState));
+    }
+    return pAbstractState instanceof DssCallstackState state ? state.reset() : pAbstractState;
+  }
+
+  /** Whether the given state stems from a block analysis that does not know its callstack. */
+  public static boolean canBeTopState(@Nullable AbstractState pState) {
+    return pState instanceof DssCallstackState dssState && dssState.canBeTopState();
   }
 
   @Override
-  public StopOperator getStopOperator() {
-    return callstackCPA.getStopOperator();
+  public ViolationConditionOperator getViolationConditionOperator() {
+    return verificationConditionOperator;
   }
 
   @Override
-  public AbstractState getInitialState(CFANode node, StateSpacePartition partition)
-      throws InterruptedException {
-    return callstackCPA.getInitialState(node, partition);
+  public CoverageOperator getCoverageOperator() {
+    return coverageOperator;
+  }
+
+  @Override
+  public CombinePreconditionsOperator getCombineOperator() {
+    return combinePreconditionsOperator;
+  }
+
+  @Override
+  public Object computeProgramPointId(AbstractState pAbstractState) {
+    return proofCheckingProgramPoint((CallstackState) pAbstractState);
+  }
+
+  private static CallstackProgramPoint proofCheckingProgramPoint(CallstackState pState) {
+    return new CallstackProgramPoint(
+        pState.getCallNode().getNodeNumber(),
+        pState.getDepth(),
+        pState.getCurrentFunction(),
+        pState.getPreviousState() == null
+            ? null
+            : proofCheckingProgramPoint(pState.getPreviousState()));
+  }
+
+  private record CallstackProgramPoint(
+      int callNode, int depth, String currentFunction, @Nullable CallstackProgramPoint previous) {}
+
+  public void setIgnoreTransfer(boolean pIgnoreCallstack) {
+    ignoreCallstack = pIgnoreCallstack;
   }
 }

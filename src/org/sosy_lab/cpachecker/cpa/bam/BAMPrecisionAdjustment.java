@@ -54,7 +54,7 @@ public class BAMPrecisionAdjustment implements PrecisionAdjustment {
       throws CPAException, InterruptedException {
 
     // precision might be outdated, if comes from a block-start and the inner part was refined.
-    // so lets use the (expanded) inner precision.
+    // so let's use the (expanded) inner precision.
     Precision validPrecision = pPrecision;
     if (AbstractStates.isTargetState(pElement)
         || blockPartitioning.isReturnNode(AbstractStates.extractLocation(pElement))) {
@@ -73,10 +73,8 @@ public class BAMPrecisionAdjustment implements PrecisionAdjustment {
 
     if (bamPccManager != null && bamPccManager.isPCCEnabled()) {
       result =
-          result.map(
-              t ->
-                  t.withAbstractState(
-                      bamPccManager.attachAdditionalInfoToCallNode(t.abstractState())));
+          result.map(t ->
+              t.withAbstractState(bamPccManager.attachAdditionalInfoToCallNode(t.abstractState())));
     }
 
     AbstractState newState = result.orElseThrow().abstractState();

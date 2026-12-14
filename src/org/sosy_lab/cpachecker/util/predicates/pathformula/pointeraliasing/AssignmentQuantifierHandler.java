@@ -34,6 +34,7 @@ import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.types.c.CArrayType;
 import org.sosy_lab.cpachecker.cfa.types.c.CBitFieldType;
 import org.sosy_lab.cpachecker.cfa.types.c.CCompositeType;
+import org.sosy_lab.cpachecker.cfa.types.c.CCompositeType.CCompositeTypeMemberDeclaration;
 import org.sosy_lab.cpachecker.cfa.types.c.CNumericTypes;
 import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
 import org.sosy_lab.cpachecker.cfa.types.c.CSimpleType;
@@ -46,14 +47,16 @@ import org.sosy_lab.cpachecker.util.predicates.pathformula.SSAMap.SSAMapBuilder;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.ctoformula.Constraints;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.AssignmentFormulaHandler.PartialSpan;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.AssignmentFormulaHandler.ResolvedPartialAssignmentRhs;
-import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.Location.UnaliasedLocation;
+import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.UnaliasedLocation;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.Value;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.SliceExpression.ResolvedSlice;
+import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.SliceExpression.SliceConstantIndexModifier;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.SliceExpression.SliceFieldAccessModifier;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.SliceExpression.SliceFormulaIndexModifier;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.SliceExpression.SliceIndexModifier;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.SliceExpression.SliceModifier;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.SliceExpression.SliceVariable;
+import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.SliceExpression.SliceVariableIndexModifier;
 import org.sosy_lab.cpachecker.util.predicates.smt.BooleanFormulaManagerView;
 import org.sosy_lab.cpachecker.util.predicates.smt.FormulaManagerView;
 import org.sosy_lab.java_smt.api.BooleanFormula;
@@ -136,7 +139,7 @@ class AssignmentQuantifierHandler {
    */
   private static final UniqueIdGenerator ENCODED_VARIABLE_NUMBER = new UniqueIdGenerator();
 
-  private final FormulaEncodingWithPointerAliasingOptions options;
+  private final CFormulaEncodingWithPointerAliasingOptions options;
   private final FormulaManagerView fmgr;
   private final BooleanFormulaManagerView bfmgr;
 
@@ -341,14 +344,12 @@ class AssignmentQuantifierHandler {
 
         CExpression baseUnderlying = base.getOperand();
 
-        if (!(baseUnderlying instanceof CIntegerLiteralExpression)) {
+        if (!(baseUnderlying instanceof CIntegerLiteralExpression setValueLiteral)) {
           throw new UnrecognizedCodeException(
               "Non-literal byte repeat value not supported for bitfields", edge);
         }
 
         // determine the value of literal
-        final CIntegerLiteralExpression setValueLiteral =
-            (CIntegerLiteralExpression) baseUnderlying;
 
         // make sure it is either all-zeros or all-ones
         int unsignedCharAllOnes =
@@ -393,7 +394,7 @@ class AssignmentQuantifierHandler {
     }
 
     // not all variables have been quantified, get the variable to quantify
-    final SliceVariable variableToQuantify = variablesToQuantify.get(0);
+    final SliceVariable variableToQuantify = variablesToQuantify.getFirst();
 
     // make a sublist without the variable to quantify
     final ImmutableList<SliceVariable> nextVariablesToQuantify =
@@ -452,7 +453,7 @@ class AssignmentQuantifierHandler {
    * calls {@link #quantifyAssignments(PartialAssignment, ImmutableList, BooleanFormula, boolean)}
    * recursively.
    *
-   * @param assignment The the simple partial slice assignment to quantify.
+   * @param assignment the simple partial slice assignment to quantify.
    * @param nextVariablesToQuantify Remaining variables that need to be quantified, without the one
    *     to currently encode. Each variable which still needs to be quantified, except the one to
    *     currently encode, must appear in this list exactly once.
@@ -468,7 +469,7 @@ class AssignmentQuantifierHandler {
       throws UnrecognizedCodeException, InterruptedException {
 
     // the encoded quantified variable should be of pointerAsUnsignedIntType
-    final FormulaType<?> sizeFormulaType = conv.getFormulaTypeFromCType(pointerAsUnsignedIntType);
+    final FormulaType<?> sizeFormulaType = conv.getFormulaTypeFromType(pointerAsUnsignedIntType);
 
     // create encoded quantified variable
     final Formula encodedVariable =
@@ -524,7 +525,7 @@ class AssignmentQuantifierHandler {
       throws UnrecognizedCodeException, InterruptedException {
 
     // the unrolled index should be of pointerAsUnsignedIntType
-    final FormulaType<?> sizeFormulaType = conv.getFormulaTypeFromCType(pointerAsUnsignedIntType);
+    final FormulaType<?> sizeFormulaType = conv.getFormulaTypeFromType(pointerAsUnsignedIntType);
     final long unrollingSize;
     final Optional<Formula> sliceSizeFormula;
 
@@ -726,13 +727,13 @@ class AssignmentQuantifierHandler {
 
     // apply the modifiers now
     for (SliceModifier modifier : slice.modifiers()) {
-      if (modifier instanceof SliceIndexModifier subscriptModifier) {
-        resolved = applySubscriptModifier(resolved, subscriptModifier, resolvedIsFunctionParameter);
-      } else if (modifier instanceof SliceFieldAccessModifier fieldAccessModifier) {
-        resolved = applyFieldAccessModifier(resolved, fieldAccessModifier);
-      } else {
-        throw new IllegalStateException("Cannot apply unresolved modifier to resolved slice");
-      }
+      resolved =
+          switch (modifier) {
+            case SliceIndexModifier subscriptModifier ->
+                applySubscriptModifier(resolved, subscriptModifier, resolvedIsFunctionParameter);
+            case SliceFieldAccessModifier(CCompositeTypeMemberDeclaration field) ->
+                applyFieldAccessModifier(resolved, field);
+          };
       // resolved can no longer be function parameter
       resolvedIsFunctionParameter = false;
     }
@@ -744,21 +745,21 @@ class AssignmentQuantifierHandler {
    * Applies a field access modifier to the resolved base.
    *
    * @param resolved Resolved base.
-   * @param modifier Field access modifier to apply.
+   * @param field Field access to apply.
    * @return Resolved slice with applied field access modifier.
    */
   private ResolvedSlice applyFieldAccessModifier(
-      ResolvedSlice resolved, SliceFieldAccessModifier modifier) {
+      ResolvedSlice resolved, CCompositeTypeMemberDeclaration field) {
 
     // the base type must be a composite type to have fields
     CCompositeType baseType = (CCompositeType) resolved.type();
-    CType fieldType = conv.typeHandler.getSimplifiedType(modifier.field());
+    CType fieldType = conv.typeHandler.getSimplifiedType(field);
 
     // add field to essential fields for use by uninterpreted functions
-    pts.addEssentialFields(ImmutableList.of(CompositeField.of(baseType, modifier.field())));
+    pts.addEssentialFields(ImmutableList.of(CompositeField.of(baseType, field)));
 
     // handle depending on type of base, normally should be either unaliased or aliased
-    // also can be nondet due to bitfields that we do not currently handle
+    // also can be nondet, e.g., for extern functions returning composites
     Expression base = resolved.expression();
 
     if (base.isUnaliasedLocation()) {
@@ -766,18 +767,17 @@ class AssignmentQuantifierHandler {
       UnaliasedLocation resultLocation =
           UnaliasedLocation.ofVariableName(
               getFieldAccessName(
-                  resolved.expression().asUnaliasedLocation().getVariableName(), modifier.field()));
+                  resolved.expression().asUnaliasedLocation().getVariableName(), field));
       return new ResolvedSlice(resultLocation, fieldType);
     } else if (base.isAliasedLocation()) {
       // no dereference needed, base type is composite, not pointer-like
       // adjust via AddressHandler
       Expression adjustedExpression =
           addressHandler.applyFieldOffset(
-              base.asAliasedLocation(), CompositeField.of(baseType, modifier.field()));
+              base.asAliasedLocation(), CompositeField.of(baseType, field));
       return new ResolvedSlice(adjustedExpression, fieldType);
     } else if (base.isNondetValue()) {
-      // should only happen due to bitfields that we do not currently handle
-      // silently pass through with the new type
+      // e.g., for extern functions returning composites, silently pass through with the new type
       return new ResolvedSlice(Value.nondetValue(), fieldType);
     } else {
       // should never happen
@@ -798,8 +798,15 @@ class AssignmentQuantifierHandler {
       ResolvedSlice resolved, SliceIndexModifier modifier, boolean resolvedIsFunctionParameter)
       throws UnrecognizedCodeException {
 
-    // all subscript modifiers must be already resolved here
-    SliceFormulaIndexModifier resolvedModifier = (SliceFormulaIndexModifier) modifier;
+    // all subscript modifiers must be already resolved or constant here
+    final Formula subscript =
+        switch (modifier) {
+          case SliceFormulaIndexModifier(Formula indexFormula) -> indexFormula;
+          case SliceConstantIndexModifier(long index) ->
+              fmgr.makeNumber(conv.getFormulaTypeFromType(pointerAsUnsignedIntType), index);
+          case SliceVariableIndexModifier _ ->
+              throw new IllegalStateException("Cannot apply unresolved modifier to resolved slice");
+        };
 
     // get the array element type
     CType baseType = typeHandler.simplifyType(resolved.type());
@@ -814,8 +821,6 @@ class AssignmentQuantifierHandler {
     // for the direct access reasoning
     final boolean directAccess =
         resolved.type() instanceof CArrayType && !resolvedIsFunctionParameter;
-    // subscript is the encoded modifier variable
-    final Formula subscript = resolvedModifier.encodedVariable();
     // use addressHandler to apply subscript
     // the differentiation based on type of expression will be handled in it
     Expression adjustedExpression =

@@ -31,23 +31,27 @@ public class LoopBoundPrecisionAdjustment implements PrecisionAdjustment {
   @Option(
       secure = true,
       description =
-          "threshold for unrolling loops of the program (0 is infinite)\n"
-              + "works only if assumption storage CPA is enabled, because otherwise it would be"
-              + " unsound")
+          """
+          Bound for the number of complete loop unrollings
+          of the program (0 is used for no bound).
+          Works only if assumption storage CPA is enabled, because otherwise it would
+          be unsound.\
+          """)
   private int maxLoopIterations = 0;
 
   @Option(
       secure = true,
       description =
-          "threshold for adjusting the threshold for unrolling loops of the program (0 is"
-              + " infinite).\n"
-              + "only relevant in combination with a non-static maximum loop iteration adjuster.")
+          "Maximum for adjusting the bound for the number of complete loop unrollings of the\n"
+              + " program (0 is used for no maximum).\n"
+              + "Only relevant in combination with a non-static adjuster for the bound for"
+              + " loop-head visits.")
   private int maxLoopIterationsUpperBound = 0;
 
   @Option(
       secure = true,
       description =
-          "this option controls how the maxLoopIterations condition is adjusted when a condition"
+          "This option controls how the maxLoopIterations condition is adjusted when a condition"
               + " adjustment is invoked.")
   private MaxLoopIterationAdjusters maxLoopIterationAdjusterFactory =
       MaxLoopIterationAdjusters.STATIC;
@@ -170,6 +174,15 @@ public class LoopBoundPrecisionAdjustment implements PrecisionAdjustment {
           LoopBoundPrecisionAdjustment pPrecisionAdjustment) {
         return new DoublingLoopIterationAdjuster(pPrecisionAdjustment);
       }
+    },
+
+    FIBONACCI {
+
+      @Override
+      public MaxLoopIterationAdjuster getMaxLoopIterationAdjuster(
+          LoopBoundPrecisionAdjustment pPrecisionAdjustment) {
+        return new FibonacciLoopIterationAdjuster(pPrecisionAdjustment);
+      }
     }
   }
 
@@ -191,7 +204,7 @@ public class LoopBoundPrecisionAdjustment implements PrecisionAdjustment {
 
     private final LoopBoundPrecisionAdjustment precisionAdjustment;
 
-    public IncrementalLoopIterationAdjuster(LoopBoundPrecisionAdjustment pPrecisionAdjustment) {
+    IncrementalLoopIterationAdjuster(LoopBoundPrecisionAdjustment pPrecisionAdjustment) {
       precisionAdjustment = pPrecisionAdjustment;
     }
 
@@ -211,7 +224,7 @@ public class LoopBoundPrecisionAdjustment implements PrecisionAdjustment {
 
     private final LoopBoundPrecisionAdjustment precisionAdjustment;
 
-    public DoublingLoopIterationAdjuster(LoopBoundPrecisionAdjustment pPrecisionAdjustment) {
+    DoublingLoopIterationAdjuster(LoopBoundPrecisionAdjustment pPrecisionAdjustment) {
       precisionAdjustment = pPrecisionAdjustment;
     }
 
@@ -224,6 +237,41 @@ public class LoopBoundPrecisionAdjustment implements PrecisionAdjustment {
     public boolean canAdjust(int pCurrentValue) {
       return precisionAdjustment.maxLoopIterationsUpperBound <= 0
           || pCurrentValue * 2 <= precisionAdjustment.maxLoopIterationsUpperBound;
+    }
+  }
+
+  /**
+   * Adjusts the bound along the Fibonacci sequence (1, 2, 3, 5, 8, 13, ...), i.e., it grows slower
+   * than {@link DoublingLoopIterationAdjuster} but faster than {@link
+   * IncrementalLoopIterationAdjuster}.
+   */
+  private static final class FibonacciLoopIterationAdjuster implements MaxLoopIterationAdjuster {
+
+    private final LoopBoundPrecisionAdjustment precisionAdjustment;
+
+    FibonacciLoopIterationAdjuster(LoopBoundPrecisionAdjustment pPrecisionAdjustment) {
+      precisionAdjustment = pPrecisionAdjustment;
+    }
+
+    @Override
+    public int adjust(int pCurrentValue) {
+      // The smallest Fibonacci number greater than the current bound. Adjusters are stateless, so
+      // the sequence is recomputed instead of being carried along.
+      int previous = 1;
+      int current = 2;
+      while (current <= pCurrentValue && current > 0) {
+        int next = previous + current;
+        previous = current;
+        current = next;
+      }
+      // Guard against the overflow that the addition above would cause for absurdly large bounds.
+      return current > 0 ? current : Integer.MAX_VALUE;
+    }
+
+    @Override
+    public boolean canAdjust(int pCurrentValue) {
+      return precisionAdjustment.maxLoopIterationsUpperBound <= 0
+          || adjust(pCurrentValue) <= precisionAdjustment.maxLoopIterationsUpperBound;
     }
   }
 

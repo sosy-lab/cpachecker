@@ -45,7 +45,6 @@ import org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState;
 import org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractionManager;
 import org.sosy_lab.cpachecker.cpa.predicate.PredicatePrecision;
 import org.sosy_lab.cpachecker.cpa.predicate.PredicatePrecision.LocationInstance;
-import org.sosy_lab.cpachecker.cpa.predicate.PredicatePrecisionAdjustment;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
 import org.sosy_lab.cpachecker.exceptions.CPATransferException;
 import org.sosy_lab.cpachecker.util.AbstractStates;
@@ -61,9 +60,9 @@ import org.sosy_lab.java_smt.api.BooleanFormula;
 import org.sosy_lab.java_smt.api.SolverException;
 
 /**
- * PrecisionAdjustment of the {@link TraceAbstractionCPA}. It delegates the wrapped {@link
- * PredicateAbstractState} to the {@link PredicatePrecisionAdjustment} and uses the result to
- * compute the actual successor of the TraceAbstractionState afterwards.
+ * PrecisionAdjustment of the {@link TraceAbstractionCPA}. It uses the result of the abstraction
+ * computation of {@link PredicateAbstractionManager} to compute the actual successor of the
+ * TraceAbstractionState afterward.
  */
 class TraceAbstractionPrecisionAdjustment implements PrecisionAdjustment {
 
@@ -306,13 +305,11 @@ class TraceAbstractionPrecisionAdjustment implements PrecisionAdjustment {
             .anyMatch(edge -> edge.getEdgeType() == CFAEdgeType.StatementEdge)) {
           boolean assignmentMadeForRelevantPred =
               precondition.stream()
-                  .anyMatch(
-                      pred ->
-                          anyVariableModified(
-                              abstractionFormula.getBlockFormula().getSsa(),
-                              computedPostCondition.getBlockFormula().getSsa(),
-                              fMgrView.extractVariableNames(
-                                  pred.getPredicate().getSymbolicAtom())));
+                  .anyMatch(pred ->
+                      anyVariableModified(
+                          abstractionFormula.getBlockFormula().getSsa(),
+                          computedPostCondition.getBlockFormula().getSsa(),
+                          fMgrView.extractVariableNames(pred.getPredicate().getSymbolicAtom())));
           if (assignmentMadeForRelevantPred) {
             continue;
           }
@@ -356,7 +353,6 @@ class TraceAbstractionPrecisionAdjustment implements PrecisionAdjustment {
               Level.FINEST,
               "Abstraction is contradictory to current input predicates. The node is not"
                   + " reachable");
-          continue;
         }
 
       } else if (nextPreds.isPresent()
@@ -493,21 +489,19 @@ class TraceAbstractionPrecisionAdjustment implements PrecisionAdjustment {
     Region regionPost = abstractionResult.asRegion();
     logger.log(
         Level.FINE,
-        MoreStrings.lazyString(
-            () ->
-                String.format(
-                    "Region Post: %s -- BF: %s%n",
-                    regionPost, abstractionManager.convertRegionToFormula(regionPost))));
+        MoreStrings.lazyString(() ->
+            String.format(
+                "Region Post: %s -- BF: %s%n",
+                regionPost, abstractionManager.convertRegionToFormula(regionPost))));
 
     for (AbstractionPredicate abstractionPredicate : relevantPreds) {
       Region regionPre = abstractionPredicate.getAbstractVariable();
       logger.log(
           Level.FINE,
-          MoreStrings.lazyString(
-              () ->
-                  String.format(
-                      "Region Pre: %s -- BF: %s%n",
-                      regionPre, abstractionManager.convertRegionToFormula(regionPre))));
+          MoreStrings.lazyString(() ->
+              String.format(
+                  "Region Pre: %s -- BF: %s%n",
+                  regionPre, abstractionManager.convertRegionToFormula(regionPre))));
 
       logger.logf(
           Level.FINE,
@@ -524,11 +518,10 @@ class TraceAbstractionPrecisionAdjustment implements PrecisionAdjustment {
   private void printHoareTriple(
       Collection<AbstractionPredicate> pPredicates, AbstractionFormula resultFormula) {
     Object prettyPrintPredicateList =
-        MoreStrings.lazyString(
-            () ->
-                FluentIterable.from(pPredicates)
-                    .transform(AbstractionPredicate::getSymbolicAtom)
-                    .join(Joiner.on(", ")));
+        MoreStrings.lazyString(() ->
+            FluentIterable.from(pPredicates)
+                .transform(AbstractionPredicate::getSymbolicAtom)
+                .join(Joiner.on(", ")));
     logger.logf(
         Level.FINER,
         "[%s] --- %s --- %s",

@@ -55,7 +55,7 @@ import org.sosy_lab.java_smt.api.SolverException;
  * have only one error path in the reached set but multiple, and they all need to be refined.
  */
 @Options(prefix = "cpa.predicate")
-class PredicateAbstractionGlobalRefinementStrategy extends GlobalRefinementStrategy {
+final class PredicateAbstractionGlobalRefinementStrategy extends GlobalRefinementStrategy {
 
   @Option(
       secure = true,
@@ -73,20 +73,20 @@ class PredicateAbstractionGlobalRefinementStrategy extends GlobalRefinementStrat
 
   private boolean atomicPredicates = false;
 
-  protected final LogManager logger;
+  private final LogManager logger;
   private final FormulaManagerView fmgr;
   private final BooleanFormulaManagerView bfmgr;
   private final PredicateAbstractionManager predAbsMgr;
 
-  private StatTimer predicateCreation = new StatTimer(StatKind.SUM, "Predicate creation");
-  private StatTimer precisionUpdate = new StatTimer(StatKind.SUM, "Precision update");
-  private StatTimer argUpdate = new StatTimer(StatKind.SUM, "ARG update");
+  private final StatTimer predicateCreation = new StatTimer(StatKind.SUM, "Predicate creation");
+  private final StatTimer precisionUpdate = new StatTimer(StatKind.SUM, "Precision update");
+  private final StatTimer argUpdate = new StatTimer(StatKind.SUM, "ARG update");
 
   private ListMultimap<CFANode, AbstractionPredicate> newPredicates;
   private ARGReachedSet reached;
   private ARGState refinementRoot;
 
-  protected PredicateAbstractionGlobalRefinementStrategy(
+  PredicateAbstractionGlobalRefinementStrategy(
       final Configuration config,
       final LogManager pLogger,
       final PredicateAbstractionManager pPredAbsMgr,
@@ -157,7 +157,7 @@ class PredicateAbstractionGlobalRefinementStrategy extends GlobalRefinementStrat
     newPredicates = null;
   }
 
-  protected void updateARG(PredicatePrecision pNewPrecision, ARGState pRefinementRoot)
+  private void updateARG(PredicatePrecision pNewPrecision, ARGState pRefinementRoot)
       throws InterruptedException {
 
     argUpdate.start();
@@ -175,7 +175,13 @@ class PredicateAbstractionGlobalRefinementStrategy extends GlobalRefinementStrat
       precisionTypes.add(VariableTrackingPrecision.isMatchingCPAClass(ValueAnalysisCPA.class));
     }
 
-    reached.removeSubtree(pRefinementRoot, precisions, precisionTypes);
+    if (pRefinementRoot.getParents().isEmpty()) {
+      // the refinement root is the root of the ARG, which cannot be removed,
+      // so we restart the exploration from it (this is the case if restartAfterRefinement is set)
+      reached.removeAllExceptFirstStateWithPrecision(precisions, precisionTypes);
+    } else {
+      reached.removeSubtree(pRefinementRoot, precisions, precisionTypes);
+    }
 
     if (sharePredicates) {
       reached.updatePrecisionGlobally(
@@ -312,13 +318,13 @@ class PredicateAbstractionGlobalRefinementStrategy extends GlobalRefinementStrat
       refinementRoot = (ARGState) reached.asReachedSet().getFirstState();
 
     } else if (refinementRoot == null) {
-      refinementRoot = changedElements.get(0);
+      refinementRoot = changedElements.getFirst();
 
       // search parent of both refinement roots and use this as the new
       // refinement root
     } else {
       PathIterator firstPath = ARGUtils.getOnePathTo(refinementRoot).pathIterator();
-      PathIterator secondPath = ARGUtils.getOnePathTo(changedElements.get(0)).pathIterator();
+      PathIterator secondPath = ARGUtils.getOnePathTo(changedElements.getFirst()).pathIterator();
 
       // TODO should they be equal or identical?
       while (firstPath.getAbstractState().equals(secondPath.getAbstractState())) {

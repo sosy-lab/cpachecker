@@ -21,40 +21,12 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.CFACreationUtils;
 import org.sosy_lab.cpachecker.cfa.ast.AAstNode;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
-import org.sosy_lab.cpachecker.cfa.ast.c.CArrayDesignator;
-import org.sosy_lab.cpachecker.cfa.ast.c.CArrayRangeDesignator;
-import org.sosy_lab.cpachecker.cfa.ast.c.CArraySubscriptExpression;
-import org.sosy_lab.cpachecker.cfa.ast.c.CAssignment;
-import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpression;
-import org.sosy_lab.cpachecker.cfa.ast.c.CCastExpression;
-import org.sosy_lab.cpachecker.cfa.ast.c.CComplexCastExpression;
-import org.sosy_lab.cpachecker.cfa.ast.c.CComplexTypeDeclaration;
-import org.sosy_lab.cpachecker.cfa.ast.c.CDesignatedInitializer;
-import org.sosy_lab.cpachecker.cfa.ast.c.CDesignator;
+import org.sosy_lab.cpachecker.cfa.ast.c.CAstCloner;
 import org.sosy_lab.cpachecker.cfa.ast.c.CEnumerator;
-import org.sosy_lab.cpachecker.cfa.ast.c.CExpression;
-import org.sosy_lab.cpachecker.cfa.ast.c.CExpressionAssignmentStatement;
-import org.sosy_lab.cpachecker.cfa.ast.c.CExpressionStatement;
-import org.sosy_lab.cpachecker.cfa.ast.c.CFieldDesignator;
-import org.sosy_lab.cpachecker.cfa.ast.c.CFieldReference;
-import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCallAssignmentStatement;
-import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCallExpression;
-import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCallStatement;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionDeclaration;
-import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
-import org.sosy_lab.cpachecker.cfa.ast.c.CInitializer;
-import org.sosy_lab.cpachecker.cfa.ast.c.CInitializerExpression;
-import org.sosy_lab.cpachecker.cfa.ast.c.CInitializerList;
 import org.sosy_lab.cpachecker.cfa.ast.c.CParameterDeclaration;
-import org.sosy_lab.cpachecker.cfa.ast.c.CPointerExpression;
-import org.sosy_lab.cpachecker.cfa.ast.c.CReturnStatement;
-import org.sosy_lab.cpachecker.cfa.ast.c.CRightHandSide;
 import org.sosy_lab.cpachecker.cfa.ast.c.CSimpleDeclaration;
-import org.sosy_lab.cpachecker.cfa.ast.c.CStatement;
-import org.sosy_lab.cpachecker.cfa.ast.c.CTypeDefDeclaration;
-import org.sosy_lab.cpachecker.cfa.ast.c.CUnaryExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
-import org.sosy_lab.cpachecker.cfa.ast.c.DefaultCExpressionVisitor;
 import org.sosy_lab.cpachecker.cfa.model.BlankEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFALabelNode;
@@ -97,7 +69,7 @@ import org.sosy_lab.cpachecker.util.Pair;
  * <p>There should not be any functioncall- or return-edges. Currently only the language C is
  * supported.
  */
-class FunctionCloner implements CFAVisitor {
+class FunctionCloner extends CAstCloner implements CFAVisitor {
 
   private static final String ONLY_C_SUPPORTED = "only C supported";
   private static final String SUPERGRAPH_BUILD_TOO_EARLY =
@@ -108,7 +80,6 @@ class FunctionCloner implements CFAVisitor {
   private final Map<CFANode, CFANode> nodeCache = new HashMap<>();
   private final IdentityHashMap<AAstNode, AAstNode> astCache = new IdentityHashMap<>();
   private final IdentityHashMap<Type, Type> typeCache = new IdentityHashMap<>();
-  private final CExpressionCloner expCloner = new CExpressionCloner();
   private final CTypeCloner typeCloner = new CTypeCloner();
 
   private final String oldFunctionName;
@@ -116,14 +87,14 @@ class FunctionCloner implements CFAVisitor {
   // needed to replace functioncalls, where args stay equal, but functionname changes
   private final boolean replaceFunctionOnly;
 
-  /** FunctionCloner clones a function of the cfa and uses a new functionName. */
+  /** FunctionCloner clones a function of the CFA and uses a new functionName. */
   public FunctionCloner(
-      final String oldFunctionName,
-      final String newFunctionName,
-      final boolean replaceFunctionOnly) {
-    this.oldFunctionName = oldFunctionName;
-    this.newFunctionName = newFunctionName;
-    this.replaceFunctionOnly = replaceFunctionOnly;
+      final String pOldFunctionName,
+      final String pNewFunctionName,
+      final boolean pReplaceFunctionOnly) {
+    this.oldFunctionName = pOldFunctionName;
+    this.newFunctionName = pNewFunctionName;
+    this.replaceFunctionOnly = pReplaceFunctionOnly;
   }
 
   /**
@@ -177,127 +148,63 @@ class FunctionCloner implements CFAVisitor {
     // clone correct type of edge
     final CFAEdge newEdge;
     switch (edge.getEdgeType()) {
-      case BlankEdge:
-        {
+      case BlankEdge ->
           newEdge = new BlankEdge(rawStatement, loc, start, end, edge.getDescription());
-          break;
+      case AssumeEdge -> {
+        if (edge instanceof CAssumeEdge e) {
+          newEdge =
+              new CAssumeEdge(
+                  rawStatement,
+                  loc,
+                  start,
+                  end,
+                  cloneAst(e.getExpression()),
+                  e.getTruthAssumption(),
+                  e.isSwapped(),
+                  e.isArtificialIntermediate());
+        } else {
+          throw new AssertionError(ONLY_C_SUPPORTED);
         }
-
-      case AssumeEdge:
-        {
-          if (edge instanceof CAssumeEdge e) {
-            newEdge =
-                new CAssumeEdge(
-                    rawStatement,
-                    loc,
-                    start,
-                    end,
-                    cloneAst(e.getExpression()),
-                    e.getTruthAssumption(),
-                    e.isSwapped(),
-                    e.isArtificialIntermediate());
-          } else {
-            throw new AssertionError(ONLY_C_SUPPORTED);
-          }
-          break;
-        }
-
-      case StatementEdge:
-        {
-          if (edge instanceof CFunctionSummaryStatementEdge) {
-            throw new AssertionError(SUPERGRAPH_BUILD_TOO_EARLY);
-          } else if (edge instanceof CStatementEdge) {
-            newEdge =
-                new CStatementEdge(
-                    rawStatement,
-                    cloneAst(((CStatementEdge) edge).getStatement()),
-                    loc,
-                    start,
-                    end);
-          } else {
-            throw new AssertionError(ONLY_C_SUPPORTED);
-          }
-          break;
-        }
-
-      case DeclarationEdge:
-        {
-          if (edge instanceof CDeclarationEdge) {
-            newEdge =
-                new CDeclarationEdge(
-                    rawStatement,
-                    loc,
-                    start,
-                    end,
-                    cloneAst(((CDeclarationEdge) edge).getDeclaration()));
-          } else {
-            throw new AssertionError(ONLY_C_SUPPORTED);
-          }
-          break;
-        }
-
-      case ReturnStatementEdge:
-        {
-          assert end instanceof FunctionExitNode
-              : "Expected FunctionExitNode: " + end + ", " + end.getClass();
-          if (edge instanceof CReturnStatementEdge) {
-            newEdge =
-                new CReturnStatementEdge(
-                    rawStatement,
-                    cloneAst(((CReturnStatementEdge) edge).getReturnStatement()),
-                    loc,
-                    start,
-                    (FunctionExitNode) end);
-          } else {
-            throw new AssertionError(ONLY_C_SUPPORTED);
-          }
-          break;
-        }
-
-      case FunctionCallEdge:
-        {
+      }
+      case StatementEdge -> {
+        if (edge instanceof CFunctionSummaryStatementEdge) {
           throw new AssertionError(SUPERGRAPH_BUILD_TOO_EARLY);
-
-          // if (edge instanceof CFunctionCallEdge) {
-          //   CFunctionCallEdge e = (CFunctionCallEdge) edge;
-          //   newEdge = new CFunctionCallEdge(rawStatement, line, start, (CFunctionEntryNode) end,
-          //       cloneAst((CFunctionCall) e.getRawAST().get()), e.getSummaryEdge());
-          // } else {
-          //   throw new AssertionError();
-          // }
-          // break;
+        } else if (edge instanceof CStatementEdge cStatementEdge) {
+          newEdge =
+              new CStatementEdge(
+                  rawStatement, cloneAst(cStatementEdge.getStatement()), loc, start, end);
+        } else {
+          throw new AssertionError(ONLY_C_SUPPORTED);
         }
-
-      case FunctionReturnEdge:
-        {
-          throw new AssertionError(SUPERGRAPH_BUILD_TOO_EARLY);
-
-          // if (edge instanceof CFunctionReturnEdge) {
-          //   CFunctionReturnEdge e = (CFunctionReturnEdge) edge;
-          //   newEdge = new CFunctionReturnEdge(loc, (FunctionExitNode) start, end,
-          // cloneEdge(e.getSummaryEdge()));
-          // } else {
-          //   throw new AssertionError(ONLY_C_SUPPORTED);
-          // }
-          // break;
+      }
+      case DeclarationEdge -> {
+        if (edge instanceof CDeclarationEdge cDeclarationEdge) {
+          newEdge =
+              new CDeclarationEdge(
+                  rawStatement, loc, start, end, cloneAst(cDeclarationEdge.getDeclaration()));
+        } else {
+          throw new AssertionError(ONLY_C_SUPPORTED);
         }
-
-      case CallToReturnEdge:
-        {
-          throw new AssertionError(SUPERGRAPH_BUILD_TOO_EARLY);
-
-          // if (edge instanceof CFunctionSummaryEdge) {
-          //   CFunctionSummaryEdge e = (CFunctionSummaryEdge) edge;
-          //   newEdge = new CFunctionSummaryEdge(rawStatement, loc, start, end,
-          // cloneAst(e.getExpression()));
-          // } else {
-          //   throw new AssertionError();
-          // }
-          // break;
+      }
+      case ReturnStatementEdge -> {
+        assert end instanceof FunctionExitNode
+            : "Expected FunctionExitNode: " + end + ", " + end.getClass();
+        if (edge instanceof CReturnStatementEdge cReturnStatementEdge) {
+          newEdge =
+              new CReturnStatementEdge(
+                  rawStatement,
+                  cloneAst(cReturnStatementEdge.getReturnStatement()),
+                  loc,
+                  start,
+                  (FunctionExitNode) end);
+        } else {
+          throw new AssertionError(ONLY_C_SUPPORTED);
         }
-
-      default:
-        throw new AssertionError("unhandled type of edge: " + edge.getEdgeType());
+      }
+      case FunctionCallEdge -> throw new AssertionError(SUPERGRAPH_BUILD_TOO_EARLY);
+      case FunctionReturnEdge -> throw new AssertionError(SUPERGRAPH_BUILD_TOO_EARLY);
+      case CallToReturnEdge -> throw new AssertionError(SUPERGRAPH_BUILD_TOO_EARLY);
+      default -> throw new AssertionError("unhandled type of edge: " + edge.getEdgeType());
     }
 
     return (T) newEdge;
@@ -314,37 +221,42 @@ class FunctionCloner implements CFAVisitor {
 
     // clone correct type of node
     final CFANode newNode;
-    if (node instanceof CFALabelNode) {
-      newNode = new CFALabelNode(cloneAst(node.getFunction()), ((CFALabelNode) node).getLabel());
+    switch (node) {
+      case CFALabelNode cFALabelNode ->
+          newNode =
+              new CFALabelNode(
+                  cloneAst((CFunctionDeclaration) cFALabelNode.getFunction()),
+                  cFALabelNode.getLabel());
+      case CFATerminationNode terminationNode ->
+          newNode =
+              new CFATerminationNode(
+                  cloneAst((CFunctionDeclaration) terminationNode.getFunction()));
+      case FunctionExitNode exitNode ->
+          newNode = new FunctionExitNode(cloneAst((CFunctionDeclaration) exitNode.getFunction()));
+      case CFunctionEntryNode n -> {
+        @Nullable FunctionExitNode newExitNode = n.getExitNode().map(this::cloneNode).orElse(null);
 
-    } else if (node instanceof CFATerminationNode) {
-      newNode = new CFATerminationNode(cloneAst(node.getFunction()));
-
-    } else if (node instanceof FunctionExitNode) {
-      newNode = new FunctionExitNode(cloneAst(node.getFunction()));
-
-    } else if (node instanceof CFunctionEntryNode n) {
-      @Nullable FunctionExitNode newExitNode = n.getExitNode().map(this::cloneNode).orElse(null);
-
-      Optional<CVariableDeclaration> returnVariable = n.getReturnVariable();
-      if (returnVariable.isPresent()) {
-        returnVariable = Optional.of(cloneAst(returnVariable.orElseThrow()));
+        Optional<CVariableDeclaration> returnVariable = n.getReturnVariable();
+        if (returnVariable.isPresent()) {
+          returnVariable = Optional.of(cloneAst(returnVariable.orElseThrow()));
+        }
+        final CFunctionEntryNode entryNode =
+            new CFunctionEntryNode(
+                n.getFileLocation(),
+                cloneAst(n.getFunctionDefinition()),
+                newExitNode,
+                returnVariable);
+        n.getKnownBehavior().ifPresent(entryNode::setKnownBehavior);
+        if (newExitNode != null) {
+          newExitNode.setEntryNode(entryNode); // this must not change hashvalue!
+        }
+        newNode = entryNode;
       }
-      final CFunctionEntryNode entryNode =
-          new CFunctionEntryNode(
-              n.getFileLocation(),
-              cloneAst(n.getFunctionDefinition()),
-              newExitNode,
-              returnVariable);
-      if (newExitNode != null) {
-        newExitNode.setEntryNode(entryNode); // this must not change hashvalue!
+      default -> {
+        assert node.getClass() == CFANode.class
+            : "unhandled subclass for CFANode: " + node.getClass();
+        newNode = new CFANode(cloneAst((CFunctionDeclaration) node.getFunction()));
       }
-      newNode = entryNode;
-
-    } else {
-      assert node.getClass() == CFANode.class
-          : "unhandled subclass for CFANode: " + node.getClass();
-      newNode = new CFANode(cloneAst(node.getFunction()));
     }
 
     // copy information from original node
@@ -358,175 +270,20 @@ class FunctionCloner implements CFAVisitor {
     return (T) newNode;
   }
 
-  @SuppressWarnings("unchecked")
-  private @Nullable <T extends AAstNode> T cloneAst(final T ast) {
+  @Override
+  protected @Nullable AAstNode lookupCache(final AAstNode ast) {
+    return astCache.get(ast);
+  }
 
-    if (ast == null) {
-      return null;
-    }
-
-    if (astCache.containsKey(ast)) {
-      return (T) astCache.get(ast);
-    }
-
-    final AAstNode newAst = cloneAstDirect(ast);
-
+  @Override
+  protected void storeInCache(final AAstNode ast, final AAstNode newAst) {
     astCache.put(ast, newAst);
-
-    return (T) newAst;
   }
 
-  /** returns a new list with cloned elements */
-  private <T extends AAstNode> List<T> cloneAstList(final List<T> astList) {
-    final List<T> list = new ArrayList<>(astList.size());
-    for (T ast : astList) {
-      list.add(cloneAst(ast));
-    }
-    return list;
-  }
-
-  /** returns a deep copy of the ast-node, and changes old functionname to new one, if needed. */
-  private AAstNode cloneAstDirect(AAstNode ast) {
-
-    final FileLocation loc = ast.getFileLocation();
-
-    if (ast instanceof CRightHandSide) {
-
-      if (ast instanceof CExpression) {
-        return ((CExpression) ast).accept(expCloner);
-
-      } else if (ast instanceof CFunctionCallExpression func) {
-        return new CFunctionCallExpression(
-            loc,
-            cloneType(func.getExpressionType()),
-            cloneAst(func.getFunctionNameExpression()),
-            cloneAstList(func.getParameterExpressions()),
-            cloneAst(func.getDeclaration()));
-      }
-
-    } else if (ast instanceof CInitializer) {
-
-      if (ast instanceof CInitializerExpression) {
-        return new CInitializerExpression(
-            loc, cloneAst(((CInitializerExpression) ast).getExpression()));
-
-      } else if (ast instanceof CInitializerList) {
-        return new CInitializerList(loc, cloneAstList(((CInitializerList) ast).getInitializers()));
-
-      } else if (ast instanceof CDesignatedInitializer di) {
-        return new CDesignatedInitializer(
-            loc, cloneAstList(di.getDesignators()), cloneAst(di.getRightHandSide()));
-      }
-
-    } else if (ast instanceof CSimpleDeclaration) {
-
-      if (ast instanceof CVariableDeclaration decl) {
-        CVariableDeclaration newDecl =
-            new CVariableDeclaration(
-                loc,
-                decl.isGlobal(),
-                decl.getCStorageClass(),
-                cloneType(decl.getType()),
-                decl.getName(),
-                decl.getOrigName(),
-                changeQualifiedName(decl.getQualifiedName()),
-                null);
-        // cache the declaration, then clone the initializer and add it.
-        // this is needed for the following code: int x = x;
-        astCache.put(ast, newDecl);
-        newDecl.addInitializer(cloneAst(decl.getInitializer()));
-        return newDecl;
-
-      } else if (ast instanceof CFunctionDeclaration decl) {
-        List<CParameterDeclaration> l = new ArrayList<>(decl.getParameters().size());
-        for (CParameterDeclaration param : decl.getParameters()) {
-          l.add(cloneAst(param));
-        }
-        return new CFunctionDeclaration(
-            loc,
-            cloneType(decl.getType()),
-            changeName(decl.getName()),
-            decl.getOrigName(),
-            l,
-            decl.getAttributes());
-
-      } else if (ast instanceof CComplexTypeDeclaration decl) {
-        return new CComplexTypeDeclaration(loc, decl.isGlobal(), cloneType(decl.getType()));
-
-      } else if (ast instanceof CTypeDefDeclaration decl) {
-        return new CTypeDefDeclaration(
-            loc,
-            decl.isGlobal(),
-            cloneType(decl.getType()),
-            decl.getName(),
-            changeQualifiedName(decl.getQualifiedName()));
-
-      } else if (ast instanceof CParameterDeclaration decl) {
-        // we do not cache CParameterDeclaration, but clone it directly,
-        // because its equals- and hashcode-Method are insufficient for caching
-        // TODO do we need to cache it?
-        CParameterDeclaration newDecl =
-            new CParameterDeclaration(loc, cloneType(decl.getType()), decl.getName());
-        newDecl.setQualifiedName(changeQualifiedName(decl.getQualifiedName()));
-        return newDecl;
-
-      } else if (ast instanceof CEnumerator decl) {
-        return new CEnumerator(
-            loc, decl.getName(), changeQualifiedName(decl.getQualifiedName()), decl.getValue());
-      }
-
-    } else if (ast instanceof CStatement) {
-
-      if (ast instanceof CFunctionCallAssignmentStatement stat) {
-        return new CFunctionCallAssignmentStatement(
-            loc, cloneAst(stat.getLeftHandSide()), cloneAst(stat.getRightHandSide()));
-
-      } else if (ast instanceof CExpressionAssignmentStatement stat) {
-        return new CExpressionAssignmentStatement(
-            loc, cloneAst(stat.getLeftHandSide()), cloneAst(stat.getRightHandSide()));
-
-      } else if (ast instanceof CFunctionCallStatement) {
-        return new CFunctionCallStatement(
-            loc, cloneAst(((CFunctionCallStatement) ast).getFunctionCallExpression()));
-
-      } else if (ast instanceof CExpressionStatement) {
-        return new CExpressionStatement(
-            loc, cloneAst(((CExpressionStatement) ast).getExpression()));
-      }
-
-    } else if (ast instanceof CReturnStatement) {
-      Optional<CExpression> returnExp = ((CReturnStatement) ast).getReturnValue();
-      if (returnExp.isPresent()) {
-        returnExp = Optional.of(cloneAst(returnExp.orElseThrow()));
-      }
-      Optional<CAssignment> returnAssignment = ((CReturnStatement) ast).asAssignment();
-      if (returnAssignment.isPresent()) {
-        returnAssignment = Optional.of(cloneAst(returnAssignment.orElseThrow()));
-      }
-      return new CReturnStatement(loc, returnExp, returnAssignment);
-
-    } else if (ast instanceof CDesignator) {
-
-      if (ast instanceof CArrayDesignator) {
-        return new CArrayDesignator(
-            loc, cloneAst(((CArrayDesignator) ast).getSubscriptExpression()));
-
-      } else if (ast instanceof CArrayRangeDesignator) {
-        return new CArrayRangeDesignator(
-            loc,
-            cloneAst(((CArrayRangeDesignator) ast).getFloorExpression()),
-            cloneAst(((CArrayRangeDesignator) ast).getCeilExpression()));
-
-      } else if (ast instanceof CFieldDesignator) {
-        return new CFieldDesignator(loc, ((CFieldDesignator) ast).getFieldName());
-      }
-    }
-
-    throw new AssertionError("unhandled ASTNode " + ast + " of " + ast.getClass());
-  }
-
+  /** every type is cloned, because the functionname can be part of it. */
+  @Override
   @SuppressWarnings("unchecked")
-  private @Nullable <T extends Type> T cloneType(T type) {
+  protected @Nullable <T extends Type> T cloneType(final @Nullable T type) {
 
     if (type == null) {
       return null;
@@ -544,103 +301,26 @@ class FunctionCloner implements CFAVisitor {
   }
 
   private Type cloneTypeDirect(Type type) {
-    if (type instanceof CType) {
-      return ((CType) type).accept(typeCloner);
+    if (type instanceof CType cType) {
+      return cType.accept(typeCloner);
     }
 
     throw new AssertionError("unhandled Type " + type + " of " + type.getClass());
   }
 
-  /**
-   * clones CExpressions and calls cloneAst on non-expression-content. Note: caching sub-expressions
-   * is useless because of the location, that is different for each expression.
-   */
-  private class CExpressionCloner extends DefaultCExpressionVisitor<CExpression, NoException> {
+  @Override
+  protected String changeFunctionName(final String name) {
+    return changeName(name);
+  }
 
-    @Override
-    protected CExpression visitDefault(CExpression exp) {
-      return exp;
-    }
+  @Override
+  protected String changeQualifiedName(final CSimpleDeclaration decl) {
+    return changeQualifiedName(decl.getQualifiedName());
+  }
 
-    @Override
-    public CExpression visit(CBinaryExpression exp) {
-      return new CBinaryExpression(
-          exp.getFileLocation(),
-          exp.getExpressionType(),
-          exp.getCalculationType(),
-          exp.getOperand1().accept(this),
-          exp.getOperand2().accept(this),
-          exp.getOperator());
-    }
-
-    @Override
-    public CExpression visit(CCastExpression exp) {
-      return new CCastExpression(
-          exp.getFileLocation(), cloneType(exp.getExpressionType()), exp.getOperand().accept(this));
-    }
-
-    @Override
-    public CExpression visit(CUnaryExpression exp) {
-      return new CUnaryExpression(
-          exp.getFileLocation(),
-          cloneType(exp.getExpressionType()),
-          exp.getOperand().accept(this),
-          exp.getOperator());
-    }
-
-    @Override
-    public CExpression visit(CArraySubscriptExpression exp) {
-      return new CArraySubscriptExpression(
-          exp.getFileLocation(),
-          cloneType(exp.getExpressionType()),
-          exp.getArrayExpression().accept(this),
-          exp.getSubscriptExpression().accept(this));
-    }
-
-    @Override
-    public CExpression visit(CFieldReference exp) {
-      return new CFieldReference(
-          exp.getFileLocation(),
-          cloneType(exp.getExpressionType()),
-          exp.getFieldName(),
-          exp.getFieldOwner().accept(this),
-          exp.isPointerDereference());
-    }
-
-    @Override
-    public CExpression visit(CIdExpression exp) {
-      // check for self-recursion --> replace self-calling functioncalls with new self-calling
-      // functioncalls
-      if (exp.getExpressionType() instanceof CFunctionType) {
-        return new CIdExpression(
-            exp.getFileLocation(),
-            cloneType(exp.getExpressionType()),
-            changeName(exp.getName()),
-            cloneAst(exp.getDeclaration()));
-      } else {
-        return new CIdExpression(
-            exp.getFileLocation(),
-            cloneType(exp.getExpressionType()),
-            exp.getName(),
-            cloneAst(exp.getDeclaration()));
-      }
-    }
-
-    @Override
-    public CExpression visit(CPointerExpression exp) {
-      return new CPointerExpression(
-          exp.getFileLocation(), cloneType(exp.getExpressionType()), exp.getOperand().accept(this));
-    }
-
-    @Override
-    public CExpression visit(CComplexCastExpression exp) {
-      return new CComplexCastExpression(
-          exp.getFileLocation(),
-          cloneType(exp.getExpressionType()),
-          exp.getOperand().accept(this),
-          exp.getType(),
-          exp.isRealCast());
-    }
+  @Override
+  protected String changeTypeQualifiedName(final CSimpleDeclaration decl) {
+    return changeQualifiedName(decl.getQualifiedName());
   }
 
   private class CTypeCloner extends DefaultCTypeVisitor<CType, NoException> {
@@ -652,8 +332,7 @@ class FunctionCloner implements CFAVisitor {
 
     @Override
     public CType visit(CArrayType type) {
-      return new CArrayType(
-          type.isConst(), type.isVolatile(), type.getType().accept(this), type.getLength());
+      return new CArrayType(type.getQualifiers(), type.getType().accept(this), type.getLength());
     }
 
     @Override
@@ -662,17 +341,13 @@ class FunctionCloner implements CFAVisitor {
       // solution: cache the empty compositeType and fill it later.
       CCompositeType comp =
           new CCompositeType(
-              type.isConst(),
-              type.isVolatile(),
-              type.getKind(),
-              type.getName(),
-              type.getOrigName());
+              type.getQualifiers(), type.getKind(), type.getName(), type.getOrigName());
       typeCache.put(type, comp);
 
       // convert members and set them
       List<CCompositeTypeMemberDeclaration> l = new ArrayList<>(type.getMembers().size());
       for (CCompositeTypeMemberDeclaration decl : type.getMembers()) {
-        l.add(new CCompositeTypeMemberDeclaration(decl.getType().accept(this), decl.getName()));
+        l.add(decl.withType(decl.getType().accept(this)));
       }
       comp.setMembers(l);
 
@@ -682,8 +357,7 @@ class FunctionCloner implements CFAVisitor {
     @Override
     public CType visit(CElaboratedType type) {
       return new CElaboratedType(
-          type.isConst(),
-          type.isVolatile(),
+          type.getQualifiers(),
           type.getKind(),
           type.getName(),
           type.getOrigName(),
@@ -703,8 +377,7 @@ class FunctionCloner implements CFAVisitor {
       }
       CEnumType enumType =
           new CEnumType(
-              type.isConst(),
-              type.isVolatile(),
+              type.getQualifiers(),
               type.getCompatibleType(),
               l,
               type.getName(),
@@ -716,10 +389,9 @@ class FunctionCloner implements CFAVisitor {
     @Override
     public CType visit(CFunctionType type) {
       final CFunctionType funcType;
-      if (type instanceof CFunctionTypeWithNames) {
+      if (type instanceof CFunctionTypeWithNames cFunctionTypeWithNames) {
         List<CParameterDeclaration> l = new ArrayList<>(type.getParameters().size());
-        for (CParameterDeclaration param :
-            ((CFunctionTypeWithNames) type).getParameterDeclarations()) {
+        for (CParameterDeclaration param : cFunctionTypeWithNames.getParameterDeclarations()) {
           l.add(cloneAst(param));
         }
         funcType = new CFunctionTypeWithNames(type.getReturnType(), l, type.takesVarArgs());
@@ -739,13 +411,13 @@ class FunctionCloner implements CFAVisitor {
 
     @Override
     public CType visit(CPointerType type) {
-      return new CPointerType(type.isConst(), type.isVolatile(), type.getType().accept(this));
+      return new CPointerType(type.getQualifiers(), type.getType().accept(this));
     }
 
     @Override
     public CType visit(CTypedefType type) {
       return new CTypedefType(
-          type.isConst(), type.isVolatile(), type.getName(), type.getRealType().accept(this));
+          type.getQualifiers(), type.getName(), type.getRealType().accept(this));
     }
 
     @Override

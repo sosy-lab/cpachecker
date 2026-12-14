@@ -8,9 +8,11 @@
 
 package org.sosy_lab.cpachecker.cpa.automaton;
 
-public class InvalidAutomatonException extends Exception {
+import java.io.Serial;
 
-  private static final long serialVersionUID = 4881083051895812266L;
+public final class InvalidAutomatonException extends Exception {
+
+  @Serial private static final long serialVersionUID = 4881083051895812266L;
 
   public InvalidAutomatonException(String pMsg, Throwable pCause) {
     super(pMsg, pCause);

@@ -111,7 +111,7 @@ public class CFAPath implements Comparable<CFAPath> {
       return true;
     }
 
-    return other instanceof CFAPath && nodes.equals(((CFAPath) other).nodes);
+    return other instanceof CFAPath cfaPath && nodes.equals(cfaPath.nodes);
   }
 
   @Override

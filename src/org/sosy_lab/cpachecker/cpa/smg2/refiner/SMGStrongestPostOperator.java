@@ -49,9 +49,10 @@ public class SMGStrongestPostOperator implements StrongestPostOperator<SMGState>
       final CFA pCfa)
       throws InvalidConfigurationException {
 
-    SMGOptions options = new SMGOptions(pConfig);
+    SMGOptions options = new SMGOptions(pConfig, pCfa);
     SMGCPAExportOptions exportOptions =
         new SMGCPAExportOptions(options.getExportSMGFilePattern(), options.getExportSMGLevel());
+    // TODO: get global PrecAdjustmentOptions
     transfer =
         new SMGTransferRelation(
             pLogger,
@@ -111,7 +112,7 @@ public class SMGStrongestPostOperator implements StrongestPostOperator<SMGState>
 
     if (performAbstraction) {
       for (MemoryLocation memoryLocation :
-          nextState.getMemoryModel().getMemoryLocationsAndValuesForSPCWithoutHeap().keySet()) {
+          nextState.getVariablesWithConcreteValues(nextState.getModel()).keySet()) {
         CType trackedType = nextState.getMemoryModel().getTypeOfVariable(memoryLocation);
         if (!precision.isTracking(memoryLocation, trackedType, pCurrNode)) {
           nextState = nextState.copyAndForget(memoryLocation).getState();

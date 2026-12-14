@@ -11,6 +11,9 @@ package org.sosy_lab.cpachecker.cpa.threading;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Predicate;
+import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.ast.AAstNode;
 import org.sosy_lab.cpachecker.cfa.ast.AbstractDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CArrayDesignator;
@@ -22,7 +25,6 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CCastExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CComplexCastExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CComplexTypeDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CDesignatedInitializer;
-import org.sosy_lab.cpachecker.cfa.ast.c.CDesignator;
 import org.sosy_lab.cpachecker.cfa.ast.c.CEnumerator;
 import org.sosy_lab.cpachecker.cfa.ast.c.CExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CExpressionAssignmentStatement;
@@ -34,16 +36,13 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCallExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionCallStatement;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
-import org.sosy_lab.cpachecker.cfa.ast.c.CInitializer;
 import org.sosy_lab.cpachecker.cfa.ast.c.CInitializerExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CInitializerList;
 import org.sosy_lab.cpachecker.cfa.ast.c.CParameterDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CPointerExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CReturnStatement;
-import org.sosy_lab.cpachecker.cfa.ast.c.CRightHandSide;
 import org.sosy_lab.cpachecker.cfa.ast.c.CRightHandSideVisitor;
 import org.sosy_lab.cpachecker.cfa.ast.c.CSimpleDeclaration;
-import org.sosy_lab.cpachecker.cfa.ast.c.CStatement;
 import org.sosy_lab.cpachecker.cfa.ast.c.CTypeDefDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CUnaryExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
@@ -55,7 +54,9 @@ import org.sosy_lab.cpachecker.cfa.model.c.CDeclarationEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CFunctionCallEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CReturnStatementEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CStatementEdge;
+import org.sosy_lab.cpachecker.cfa.types.c.CArrayType;
 import org.sosy_lab.cpachecker.exceptions.NoException;
+import org.sosy_lab.cpachecker.util.variableclassification.VariableClassification;
 
 /**
  * This static analyzer for edges checks whether there exists read- or write-access to global
@@ -65,6 +66,20 @@ public class GlobalAccessChecker {
 
   /** cache elements, edges and their content never change. */
   private final IdentityHashMap<AAstNode, Boolean> astCache = new IdentityHashMap<>();
+
+  private final GlobalAccessVisitor globalAccessVisitor;
+
+  /**
+   * @param pCfa the CFA, whose variable classification tells which local variables have their
+   *     address taken and may thus be accessed by other threads
+   */
+  GlobalAccessChecker(CFA pCfa) {
+    Optional<Set<String>> addressedVariables =
+        pCfa.getVarClassification().map(VariableClassification::getAddressedVariables);
+    globalAccessVisitor =
+        new GlobalAccessVisitor(variable ->
+            addressedVariables.isEmpty() || addressedVariables.orElseThrow().contains(variable));
+  }
 
   /**
    * check, whether the edge might have a write- or read-access to global variables or shared
@@ -114,103 +129,92 @@ public class GlobalAccessChecker {
 
   // TODO check each line, code is just written, but not tested.
   private Boolean hasGlobalAccessDirect(AAstNode ast) {
+    return switch (ast) {
+      // CRightHandSide
+      case CExpression cExpression -> cExpression.accept(globalAccessVisitor);
+      case CFunctionCallExpression func -> anyHasGlobalAccess(func.getParameterExpressions());
 
-    if (ast instanceof CRightHandSide) {
+      // CInitializer
+      case CInitializerExpression cInitializerExpression ->
+          hasGlobalAccess(cInitializerExpression.getExpression());
+      case CInitializerList cInitializerList ->
+          anyHasGlobalAccess(cInitializerList.getInitializers());
+      case CDesignatedInitializer di ->
+          anyHasGlobalAccess(di.getDesignators()) || hasGlobalAccess(di.getRightHandSide());
 
-      if (ast instanceof CExpression) {
-        return ((CExpression) ast).accept(GlobalAccessVisitor.INSTANCE);
+      // CSimpleDeclaration
+      case CVariableDeclaration decl ->
+          decl.isGlobal()
+              || globalAccessVisitor.mayBeShared(decl)
+              || hasGlobalAccess(decl.getInitializer());
+      case CFunctionDeclaration decl -> anyHasGlobalAccess(decl.getParameters());
+      case CComplexTypeDeclaration decl -> decl.isGlobal();
+      case CTypeDefDeclaration decl -> decl.isGlobal();
+      case CParameterDeclaration _ -> false;
+      case CEnumerator _ -> false;
 
-      } else if (ast instanceof CFunctionCallExpression func) {
-        return anyHasGlobalAccess(func.getParameterExpressions());
+      // CStatement
+      case CFunctionCallAssignmentStatement stat ->
+          hasGlobalAccess(stat.getLeftHandSide()) || hasGlobalAccess(stat.getRightHandSide());
+      case CExpressionAssignmentStatement stat ->
+          hasGlobalAccess(stat.getLeftHandSide()) || hasGlobalAccess(stat.getRightHandSide());
+      case CFunctionCallStatement cFunctionCallStatement ->
+          hasGlobalAccess(cFunctionCallStatement.getFunctionCallExpression());
+      case CExpressionStatement cExpressionStatement ->
+          hasGlobalAccess(cExpressionStatement.getExpression());
+
+      case CReturnStatement cReturnStatement -> {
+        Optional<CExpression> returnExp = cReturnStatement.getReturnValue();
+        Optional<CAssignment> returnAssignment = cReturnStatement.asAssignment();
+        yield (returnExp.isPresent() && hasGlobalAccess(returnExp.orElseThrow()))
+            || (returnAssignment.isPresent() && hasGlobalAccess(returnAssignment.orElseThrow()));
       }
 
-    } else if (ast instanceof CInitializer) {
+      // CDesignator
+      case CArrayDesignator cArrayDesignator ->
+          hasGlobalAccess(cArrayDesignator.getSubscriptExpression());
+      case CArrayRangeDesignator cArrayRangeDesignator ->
+          hasGlobalAccess(cArrayRangeDesignator.getFloorExpression())
+              || hasGlobalAccess(cArrayRangeDesignator.getCeilExpression());
+      case CFieldDesignator _ -> false;
 
-      if (ast instanceof CInitializerExpression) {
-        return hasGlobalAccess(((CInitializerExpression) ast).getExpression());
-
-      } else if (ast instanceof CInitializerList) {
-        return anyHasGlobalAccess(((CInitializerList) ast).getInitializers());
-
-      } else if (ast instanceof CDesignatedInitializer di) {
-        return anyHasGlobalAccess(di.getDesignators()) || hasGlobalAccess(di.getRightHandSide());
-      }
-
-    } else if (ast instanceof CSimpleDeclaration) {
-
-      if (ast instanceof CVariableDeclaration decl) {
-        return decl.isGlobal() || hasGlobalAccess(decl.getInitializer());
-
-      } else if (ast instanceof CFunctionDeclaration decl) {
-        return anyHasGlobalAccess(decl.getParameters());
-
-      } else if (ast instanceof CComplexTypeDeclaration decl) {
-        return decl.isGlobal();
-
-      } else if (ast instanceof CTypeDefDeclaration decl) {
-        return decl.isGlobal();
-
-      } else if (ast instanceof CParameterDeclaration) {
-        return false;
-
-      } else if (ast instanceof CEnumerator) {
-        return false;
-      }
-
-    } else if (ast instanceof CStatement) {
-
-      if (ast instanceof CFunctionCallAssignmentStatement stat) {
-        return hasGlobalAccess(stat.getLeftHandSide()) || hasGlobalAccess(stat.getRightHandSide());
-
-      } else if (ast instanceof CExpressionAssignmentStatement stat) {
-        return hasGlobalAccess(stat.getLeftHandSide()) || hasGlobalAccess(stat.getRightHandSide());
-
-      } else if (ast instanceof CFunctionCallStatement) {
-        return hasGlobalAccess(((CFunctionCallStatement) ast).getFunctionCallExpression());
-
-      } else if (ast instanceof CExpressionStatement) {
-        return hasGlobalAccess(((CExpressionStatement) ast).getExpression());
-      }
-
-    } else if (ast instanceof CReturnStatement) {
-      Optional<CExpression> returnExp = ((CReturnStatement) ast).getReturnValue();
-      Optional<CAssignment> returnAssignment = ((CReturnStatement) ast).asAssignment();
-      return (returnExp.isPresent() && hasGlobalAccess(returnExp.orElseThrow()))
-          || (returnAssignment.isPresent() && hasGlobalAccess(returnAssignment.orElseThrow()));
-
-    } else if (ast instanceof CDesignator) {
-
-      if (ast instanceof CArrayDesignator) {
-        return hasGlobalAccess(((CArrayDesignator) ast).getSubscriptExpression());
-
-      } else if (ast instanceof CArrayRangeDesignator) {
-        return hasGlobalAccess(((CArrayRangeDesignator) ast).getFloorExpression())
-            || hasGlobalAccess(((CArrayRangeDesignator) ast).getCeilExpression());
-
-      } else if (ast instanceof CFieldDesignator) {
-        return false;
-      }
-    }
-
-    throw new AssertionError("unhandled ASTNode " + ast + " of " + ast.getClass());
+      default -> throw new AssertionError("unhandled ASTNode " + ast + " of " + ast.getClass());
+    };
   }
 
-  /** returns whether there might be a read- or write-access to global variables. */
+  /**
+   * returns whether there might be a read- or write-access to global variables or shared memory.
+   * Memory accessed through a pointer may be shared, and so may a local variable whose address is
+   * taken or that is an array (which is converted to a pointer without taking its address).
+   */
   private static class GlobalAccessVisitor extends DefaultCExpressionVisitor<Boolean, NoException>
       implements CRightHandSideVisitor<Boolean, NoException> {
 
-    // we can use singleton, because there is no internal storage or state.
-    static final GlobalAccessVisitor INSTANCE = new GlobalAccessVisitor();
+    private final Predicate<String> isAddressed;
+
+    GlobalAccessVisitor(Predicate<String> pIsAddressed) {
+      isAddressed = pIsAddressed;
+    }
+
+    private boolean mayBeShared(CSimpleDeclaration pDeclaration) {
+      return pDeclaration.getType().getCanonicalType() instanceof CArrayType
+          || isAddressed.test(pDeclaration.getQualifiedName());
+    }
 
     @Override
     public Boolean visit(CIdExpression pE) {
       CSimpleDeclaration decl = pE.getDeclaration();
-      return decl instanceof AbstractDeclaration && ((AbstractDeclaration) decl).isGlobal();
+      return (decl instanceof AbstractDeclaration abstractDeclaration
+              && abstractDeclaration.isGlobal())
+          || ((decl instanceof CVariableDeclaration || decl instanceof CParameterDeclaration)
+              && mayBeShared(decl));
     }
 
     @Override
     public Boolean visit(CArraySubscriptExpression pE) {
-      return pE.getArrayExpression().accept(this) || pE.getSubscriptExpression().accept(this);
+      return !(pE.getArrayExpression().getExpressionType().getCanonicalType() instanceof CArrayType)
+          || pE.getArrayExpression().accept(this)
+          || pE.getSubscriptExpression().accept(this);
     }
 
     @Override
@@ -230,7 +234,7 @@ public class GlobalAccessChecker {
 
     @Override
     public Boolean visit(CFieldReference pE) {
-      return pE.getFieldOwner().accept(this);
+      return pE.isPointerDereference() || pE.getFieldOwner().accept(this);
     }
 
     @Override
@@ -253,7 +257,7 @@ public class GlobalAccessChecker {
 
     @Override
     public Boolean visit(CPointerExpression pE) {
-      return pE.getOperand().accept(this);
+      return true;
     }
 
     @Override

@@ -11,7 +11,9 @@ package org.sosy_lab.cpachecker.cfa.ast.c;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkNotNull;
 
+import java.io.Serial;
 import java.util.Objects;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.ast.AVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
 import org.sosy_lab.cpachecker.cfa.types.c.CStorageClass;
@@ -25,8 +27,10 @@ import org.sosy_lab.cpachecker.cfa.types.c.CVoidType;
  */
 public final class CVariableDeclaration extends AVariableDeclaration implements CDeclaration {
 
-  private static final long serialVersionUID = 8303959164064236061L;
+  @Serial private static final long serialVersionUID = 8303959164064236061L;
   private final CStorageClass cStorageClass;
+
+  private final boolean hasThreadLocalStorage;
 
   public CVariableDeclaration(
       FileLocation pFileLocation,
@@ -36,7 +40,8 @@ public final class CVariableDeclaration extends AVariableDeclaration implements 
       String pName,
       String pOrigName,
       String pQualifiedName,
-      CInitializer pInitializer) {
+      @Nullable CInitializer pInitializer,
+      boolean pHasThreadLocalStorage) {
 
     super(
         pFileLocation,
@@ -47,6 +52,7 @@ public final class CVariableDeclaration extends AVariableDeclaration implements 
         pQualifiedName,
         pInitializer);
     cStorageClass = pCStorageClass;
+    hasThreadLocalStorage = pHasThreadLocalStorage;
 
     checkArgument(
         !(cStorageClass == CStorageClass.EXTERN && getInitializer() != null),
@@ -72,6 +78,10 @@ public final class CVariableDeclaration extends AVariableDeclaration implements 
     return cStorageClass;
   }
 
+  public boolean hasThreadLocalStorage() {
+    return hasThreadLocalStorage;
+  }
+
   @Override
   public CInitializer getInitializer() {
     return (CInitializer) super.getInitializer();
@@ -88,21 +98,23 @@ public final class CVariableDeclaration extends AVariableDeclaration implements 
   }
 
   @Override
-  public String toASTString(boolean pQualified, boolean pOriginalVariableNames) {
+  public String toASTString(AAstNodeRepresentation pAAstNodeRepresentation) {
     StringBuilder lASTString = new StringBuilder();
 
     lASTString.append(cStorageClass.toASTString());
-    if (pQualified) {
-      lASTString.append(getType().toASTString(getQualifiedName().replace("::", "__")));
-    } else if (pOriginalVariableNames) {
-      lASTString.append(getType().toASTString(getOrigName()));
-    } else {
-      lASTString.append(getType().toASTString(getName()));
+    if (hasThreadLocalStorage) {
+      lASTString.append("_Thread_local ");
     }
+    lASTString.append(
+        switch (pAAstNodeRepresentation) {
+          case DEFAULT -> getType().toASTString(getName());
+          case QUALIFIED -> getType().toASTString(getQualifiedName().replace("::", "__"));
+          case ORIGINAL_NAMES -> getType().toASTString(getOrigName());
+        });
 
     if (getInitializer() != null) {
       lASTString.append(" = ");
-      lASTString.append(getInitializer().toASTString(pQualified, false));
+      lASTString.append(getInitializer().toASTString(pAAstNodeRepresentation));
     }
 
     lASTString.append(";");
@@ -115,6 +127,7 @@ public final class CVariableDeclaration extends AVariableDeclaration implements 
     final int prime = 31;
     int result = 7;
     result = prime * result + Objects.hashCode(cStorageClass);
+    result = prime * result + Boolean.hashCode(hasThreadLocalStorage);
     result = prime * result + super.hashCode();
     return result;
   }
@@ -127,6 +140,7 @@ public final class CVariableDeclaration extends AVariableDeclaration implements 
 
     return obj instanceof CVariableDeclaration other
         && super.equals(obj)
+        && other.hasThreadLocalStorage == hasThreadLocalStorage
         && Objects.equals(other.cStorageClass, cStorageClass);
   }
 

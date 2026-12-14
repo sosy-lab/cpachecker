@@ -48,6 +48,7 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CComplexTypeDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CParameterDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CSimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CTypeDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CTypeDefDeclaration;
@@ -78,7 +79,7 @@ import org.sosy_lab.cpachecker.util.CFAUtils;
 import org.sosy_lab.cpachecker.util.Pair;
 
 /**
- * Used to store the types of the cfa that are lost when only a single or a block of statements of
+ * Used to store the types of the CFA that are lost when only a single or a block of statements of
  * the original program is parsed.
  */
 public class CProgramScope implements Scope {
@@ -86,20 +87,20 @@ public class CProgramScope implements Scope {
   public static final String ARTIFICIAL_RETVAL_NAME = "__artificial_result__";
 
   private static Iterable<CSimpleDeclaration> toCSimpleDeclarations(CFANode pNode) {
-    return CFAUtils.leavingEdges(pNode)
-        .transformAndConcat(
-            pEdge -> {
-              if (pEdge.getEdgeType() == CFAEdgeType.DeclarationEdge) {
-                CDeclaration dcl = ((CDeclarationEdge) pEdge).getDeclaration();
-                return Collections.singleton(dcl);
-              }
+    return pNode
+        .getLeavingEdges()
+        .transformAndConcat(pEdge -> {
+          if (pEdge.getEdgeType() == CFAEdgeType.DeclarationEdge) {
+            CDeclaration dcl = ((CDeclarationEdge) pEdge).getDeclaration();
+            return Collections.singleton(dcl);
+          }
 
-              if (pNode instanceof FunctionEntryNode entryNode) {
-                return from(entryNode.getFunctionParameters()).filter(CSimpleDeclaration.class);
-              }
+          if (pNode instanceof FunctionEntryNode entryNode) {
+            return from(entryNode.getFunctionParameters()).filter(CSimpleDeclaration.class);
+          }
 
-              return ImmutableSet.of();
-            });
+          return ImmutableSet.of();
+        });
   }
 
   private static boolean hasName(CSimpleDeclaration pDeclaration) {
@@ -148,8 +149,8 @@ public class CProgramScope implements Scope {
   }
 
   private static String getComplexDeclarationName(CSimpleDeclaration pDeclaration) {
-    if (pDeclaration instanceof CComplexTypeDeclaration) {
-      CComplexType complexType = ((CComplexTypeDeclaration) pDeclaration).getType();
+    if (pDeclaration instanceof CComplexTypeDeclaration cComplexTypeDeclaration) {
+      CComplexType complexType = cComplexTypeDeclaration.getType();
       if (complexType != null) {
         String name = complexType.getName();
         String originalName = complexType.getOrigName();
@@ -226,13 +227,70 @@ public class CProgramScope implements Scope {
   }
 
   /**
+   * Copies the given program scope and adds the given declarations to it.
+   *
+   * @param pScope the old scope.
+   * @param pAdditionalDeclarations the declarations that are added to the scope.
+   */
+  private CProgramScope(
+      CProgramScope pScope, Collection<? extends CSimpleDeclaration> pAdditionalDeclarations) {
+    variableNames =
+        ImmutableSet.<String>builder()
+            .addAll(pScope.variableNames)
+            .addAll(from(pAdditionalDeclarations).transform(CProgramScope::getName))
+            .build();
+    simpleDeclarations =
+        ImmutableListMultimap.<String, CSimpleDeclaration>builder()
+            .putAll(pScope.simpleDeclarations)
+            .putAll(Multimaps.index(pAdditionalDeclarations, CProgramScope::getName))
+            .build();
+    qualifiedDeclarations =
+        ImmutableListMultimap.<String, CSimpleDeclaration>builder()
+            .putAll(pScope.qualifiedDeclarations)
+            .putAll(
+                Multimaps.index(pAdditionalDeclarations, CProgramScope::getOriginalQualifiedName))
+            .build();
+    functionDeclarations = pScope.functionDeclarations;
+    qualifiedTypes = pScope.qualifiedTypes;
+    qualifiedTypeDefs = pScope.qualifiedTypeDefs;
+    retValDeclarations = pScope.retValDeclarations;
+    uses = pScope.uses;
+    functionName = pScope.functionName;
+    locationDescriptor = pScope.locationDescriptor;
+  }
+
+  /**
+   * Copies the given program scope but keeps only the declarations that satisfy the given
+   * predicate.
+   *
+   * @param pScope the old scope.
+   * @param pKeptDeclarations the declarations that are kept.
+   */
+  private CProgramScope(CProgramScope pScope, Predicate<CSimpleDeclaration> pKeptDeclarations) {
+    variableNames = pScope.variableNames;
+    simpleDeclarations =
+        ImmutableListMultimap.copyOf(
+            Multimaps.filterValues(pScope.simpleDeclarations, pKeptDeclarations::test));
+    qualifiedDeclarations =
+        ImmutableListMultimap.copyOf(
+            Multimaps.filterValues(pScope.qualifiedDeclarations, pKeptDeclarations::test));
+    functionDeclarations = pScope.functionDeclarations;
+    qualifiedTypes = pScope.qualifiedTypes;
+    qualifiedTypeDefs = pScope.qualifiedTypeDefs;
+    retValDeclarations = pScope.retValDeclarations;
+    uses = pScope.uses;
+    functionName = pScope.functionName;
+    locationDescriptor = pScope.locationDescriptor;
+  }
+
+  /**
    * Creates an object of this class.
    *
-   * <p>When a single or a block of statements is supposed to be parsed, first a cfa for the whole
+   * <p>When a single or a block of statements is supposed to be parsed, first a CFA for the whole
    * program has to be parsed to generate complex types for the variables. These types and
    * declarations are stored in this scope.
    *
-   * @param pCFA the cfa of the program, where single or block of statements are supposed to be
+   * @param pCFA the CFA of the program, where single or block of statements are supposed to be
    *     parsed
    */
   public CProgramScope(CFA pCFA, LogManager pLogger) {
@@ -374,8 +432,8 @@ public class CProgramScope implements Scope {
       return result;
     }
     CType typdefResult = lookupTypedef(pName);
-    if (typdefResult instanceof CComplexType) {
-      return (CComplexType) typdefResult;
+    if (typdefResult instanceof CComplexType cComplexType) {
+      return cComplexType;
     }
     return null;
   }
@@ -454,6 +512,38 @@ public class CProgramScope implements Scope {
   }
 
   /**
+   * Create a CProgramScope that additionally contains the given declarations, e.g., of variables
+   * that are not declared in the program.
+   *
+   * @param pDeclarations the declarations that are added to the scope.
+   */
+  public CProgramScope withAdditionalDeclarations(
+      Collection<? extends CSimpleDeclaration> pDeclarations) {
+    if (pDeclarations.isEmpty()) {
+      return this;
+    }
+    return new CProgramScope(this, pDeclarations);
+  }
+
+  /**
+   * Create a CProgramScope whose variables and parameters are only the given ones, e.g., the ones
+   * in scope at a location of the program, so that a name of the input program refers to the only
+   * one of them with this name.
+   *
+   * @param pVariablesInScope the variables and parameters of the new scope.
+   */
+  public CProgramScope withVariablesInScope(
+      Collection<? extends CSimpleDeclaration> pVariablesInScope) {
+    return new CProgramScope(
+            this,
+            declaration ->
+                !(declaration instanceof CVariableDeclaration
+                        || declaration instanceof CParameterDeclaration)
+                    || retValDeclarations.containsValue(declaration))
+        .withAdditionalDeclarations(pVariablesInScope);
+  }
+
+  /**
    * Create a CProgramScope with the given location descriptor.
    *
    * @param pLocationDescriptor the new location descriptor.
@@ -499,12 +589,11 @@ public class CProgramScope implements Scope {
     }
 
     // If the types are not composite types, we are done
-    if (!(pA instanceof CCompositeType)) {
+    if (!(pA instanceof CCompositeType aComp)) {
       pResolved.add(ab);
       return true;
     }
 
-    CCompositeType aComp = (CCompositeType) pA;
     CCompositeType bComp = (CCompositeType) pB;
 
     // Check member count
@@ -544,7 +633,8 @@ public class CProgramScope implements Scope {
                 original.getName(),
                 original.getOrigName(),
                 original.getQualifiedName(),
-                null);
+                null,
+                original.hasThreadLocalStorage());
           }
           return v;
         });
@@ -610,8 +700,8 @@ public class CProgramScope implements Scope {
             .transformAndConcat(CFAUtils::traverseRecursively);
     if (pEdge instanceof ADeclarationEdge declarationEdge) {
       ADeclaration declaration = declarationEdge.getDeclaration();
-      if (declaration instanceof AFunctionDeclaration) {
-        nodes = Iterables.concat(nodes, ((AFunctionDeclaration) declaration).getParameters());
+      if (declaration instanceof AFunctionDeclaration aFunctionDeclaration) {
+        nodes = Iterables.concat(nodes, aFunctionDeclaration.getParameters());
       }
     }
     return nodes;
@@ -621,19 +711,17 @@ public class CProgramScope implements Scope {
       Collection<CFANode> pNodes) {
     FluentIterable<CAstNode> varUses =
         FluentIterable.from(pNodes)
-            .transformAndConcat(CFAUtils::leavingEdges)
+            .transformAndConcat(CFANode::getLeavingEdges)
             .transformAndConcat(CProgramScope::getAstNodesFromCfaEdge)
             .filter(CAstNode.class)
-            .filter(
-                astNode ->
-                    astNode instanceof CIdExpression || astNode instanceof CSimpleDeclaration)
-            .filter(
-                astNode -> {
-                  if (astNode instanceof CIdExpression) {
-                    return ((CIdExpression) astNode).getDeclaration() != null;
-                  }
-                  return true;
-                });
+            .filter(astNode ->
+                astNode instanceof CIdExpression || astNode instanceof CSimpleDeclaration)
+            .filter(astNode -> {
+              if (astNode instanceof CIdExpression cIdExpression) {
+                return cIdExpression.getDeclaration() != null;
+              }
+              return true;
+            });
 
     return varUses.stream()
         .collect(
@@ -650,7 +738,8 @@ public class CProgramScope implements Scope {
                           original.getName(),
                           original.getOrigName(),
                           original.getQualifiedName(),
-                          null);
+                          null,
+                          original.hasThreadLocalStorage());
                     }
                     return decl;
                   }
@@ -721,15 +810,15 @@ public class CProgramScope implements Scope {
 
     private final Set<CType> collectedTypes;
 
-    public TypeCollector() {
+    TypeCollector() {
       this(new HashSet<>());
     }
 
-    public TypeCollector(Set<CType> pCollectedTypes) {
+    TypeCollector(Set<CType> pCollectedTypes) {
       collectedTypes = pCollectedTypes;
     }
 
-    public Set<CType> getCollectedTypes() {
+    Set<CType> getCollectedTypes() {
       return Collections.unmodifiableSet(collectedTypes);
     }
 
@@ -827,7 +916,8 @@ public class CProgramScope implements Scope {
         name,
         name,
         createScopedNameOf(pFunctionDeclaration.getName(), name),
-        null);
+        null,
+        /* pHasThreadLocalStorage= */ false);
   }
 
   public static boolean isArtificialFunctionReturnVariable(CIdExpression pCIdExpression) {
@@ -843,7 +933,7 @@ public class CProgramScope implements Scope {
     if (parts.size() < 2) {
       return false;
     }
-    return parts.get(1).equals(ARTIFICIAL_RETVAL_NAME + parts.get(0) + "__");
+    return parts.get(1).equals(ARTIFICIAL_RETVAL_NAME + parts.getFirst() + "__");
   }
 
   public static String getFunctionNameOfArtificialReturnVar(CIdExpression pCIdExpression) {

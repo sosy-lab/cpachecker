@@ -65,7 +65,7 @@ public class Trace extends ForwardingList<TraceAtom> {
       latestSSAMap = SSAMap.emptySSAMap();
       initialSSAMap = SSAMap.emptySSAMap();
     } else {
-      latestSSAMap = pEntries.get(pEntries.size() - 1).ssaMap;
+      latestSSAMap = pEntries.getLast().ssaMap;
       initialSSAMap = calculateInitialSsaMap(pEntries);
     }
     entries =
@@ -89,17 +89,16 @@ public class Trace extends ForwardingList<TraceAtom> {
           .getSolver()
           .getFormulaManager()
           .extractVariables(traceAtom.formula)
-          .forEach(
-              (name, variable) -> {
-                Pair<String, OptionalInt> pair = FormulaManagerView.parseName(name);
-                if (Objects.requireNonNull(pair.getSecond()).isPresent()
-                    && traceAtom.ssaMap.getType(Objects.requireNonNull(pair.getFirst())) != null) {
-                  minIndexMap.merge(pair.getFirst(), pair.getSecond().orElseThrow(), Integer::min);
-                  typeMap.put(
-                      pair.getFirst(),
-                      traceAtom.ssaMap.getType(Objects.requireNonNull(pair.getFirst())));
-                }
-              });
+          .forEach((name, _) -> {
+            Pair<String, OptionalInt> pair = FormulaManagerView.parseName(name);
+            if (Objects.requireNonNull(pair.getSecond()).isPresent()
+                && traceAtom.ssaMap.getType(Objects.requireNonNull(pair.getFirst())) != null) {
+              minIndexMap.merge(pair.getFirst(), pair.getSecond().orElseThrow(), Integer::min);
+              typeMap.put(
+                  pair.getFirst(),
+                  (CType) traceAtom.ssaMap.getType(Objects.requireNonNull(pair.getFirst())));
+            }
+          });
     }
     SSAMapBuilder builder = SSAMap.emptySSAMap().builder();
     for (Entry<String, Integer> variableIndexEntry : minIndexMap.entrySet()) {
@@ -127,7 +126,7 @@ public class Trace extends ForwardingList<TraceAtom> {
     Map<CFANode, Integer> mergeNodes = new HashMap<>();
     MergePoint<CFANode> mergePoint =
         new MergePoint<>(
-            entries.get(0).correspondingEdge().getPredecessor(),
+            entries.getFirst().correspondingEdge().getPredecessor(),
             CFAUtils::allSuccessorsOf,
             CFAUtils::allPredecessorsOf);
     List<List<FormulaLabel>> labels = new ArrayList<>(entries.size());
@@ -141,7 +140,7 @@ public class Trace extends ForwardingList<TraceAtom> {
       for (int i = 0;
           i < mergeNodes.getOrDefault(entry.correspondingEdge().getSuccessor(), 0);
           i++) {
-        labelsForEntry.add(0, FormulaLabel.ENDIF);
+        labelsForEntry.addFirst(FormulaLabel.ENDIF);
       }
       labels.add(labelsForEntry);
     }

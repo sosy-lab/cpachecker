@@ -16,7 +16,7 @@ import org.sosy_lab.java_smt.api.FormulaType;
 import org.sosy_lab.java_smt.api.FormulaType.ArrayFormulaType;
 
 /** Implements some methods for easier interaction with the formula manager for array formulas. */
-public class ArrayFormulaManagerView extends BaseManagerView implements ArrayFormulaManager {
+public final class ArrayFormulaManagerView extends BaseManagerView implements ArrayFormulaManager {
 
   private final ArrayFormulaManager manager;
 
@@ -112,6 +112,29 @@ public class ArrayFormulaManagerView extends BaseManagerView implements ArrayFor
         type, manager.makeArray(pName, (ArrayFormulaType<Formula, Formula>) unwrapType(type)));
   }
 
+  @Override
+  public <
+          TI extends Formula,
+          TE extends Formula,
+          FTI extends FormulaType<TI>,
+          FTE extends FormulaType<TE>>
+      ArrayFormula<TI, TE> makeArray(FTI pIndexType, FTE pElementType, TE defaultElement) {
+    final ArrayFormulaType<TI, TE> inputArrayType =
+        FormulaType.getArrayType(pIndexType, pElementType);
+
+    @SuppressWarnings("unchecked")
+    final FTI unwrappedIndexType = (FTI) unwrapType(pIndexType);
+    @SuppressWarnings("unchecked")
+    final FTE unwrappedElementType = (FTE) unwrapType(pElementType);
+    @SuppressWarnings("unchecked")
+    final TE unwrappedElse = (TE) unwrap(defaultElement);
+
+    final ArrayFormula<TI, TE> result =
+        manager.makeArray(unwrappedIndexType, unwrappedElementType, unwrappedElse);
+
+    return wrap(inputArrayType, result);
+  }
+
   public <TI extends Formula, TE extends Formula> ArrayFormula<TI, TE> makeArray(
       final String pName, final int pSsaIndex, final ArrayFormulaType<TI, TE> pType) {
     return makeArray(FormulaManagerView.makeName(pName, pSsaIndex), pType);
@@ -120,10 +143,9 @@ public class ArrayFormulaManagerView extends BaseManagerView implements ArrayFor
   /** {@inheritDoc} */
   @Override
   public <TI extends Formula> FormulaType<TI> getIndexType(final ArrayFormula<TI, ?> pArray) {
-    if (pArray instanceof WrappingFormula<?, ?>) {
+    if (pArray instanceof WrappingFormula<?, ?> wrappingFormula) {
       @SuppressWarnings("unchecked")
-      ArrayFormulaType<TI, ?> t =
-          (ArrayFormulaType<TI, ?>) ((WrappingFormula<?, ?>) pArray).getType();
+      ArrayFormulaType<TI, ?> t = (ArrayFormulaType<TI, ?>) wrappingFormula.getType();
       return t.getIndexType();
     }
     return manager.getIndexType(pArray);
@@ -132,10 +154,9 @@ public class ArrayFormulaManagerView extends BaseManagerView implements ArrayFor
   /** {@inheritDoc} */
   @Override
   public <TE extends Formula> FormulaType<TE> getElementType(final ArrayFormula<?, TE> pArray) {
-    if (pArray instanceof WrappingFormula<?, ?>) {
+    if (pArray instanceof WrappingFormula<?, ?> wrappingFormula) {
       @SuppressWarnings("unchecked")
-      ArrayFormulaType<?, TE> t =
-          (ArrayFormulaType<?, TE>) ((WrappingFormula<?, ?>) pArray).getType();
+      ArrayFormulaType<?, TE> t = (ArrayFormulaType<?, TE>) wrappingFormula.getType();
       return t.getElementType();
     }
     return manager.getElementType(pArray);

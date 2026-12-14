@@ -73,6 +73,7 @@ import org.sosy_lab.cpachecker.exceptions.CPATransferException;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCFAEdgeException;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
 import org.sosy_lab.cpachecker.exceptions.UnsupportedCodeException;
+import org.sosy_lab.cpachecker.util.BuiltinIoFunctions;
 import org.sosy_lab.cpachecker.util.CFAEdgeUtils;
 import org.sosy_lab.cpachecker.util.Pair;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
@@ -176,28 +177,16 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
       throws UnrecognizedCFAEdgeException, UnrecognizedCodeException {
     InvariantsState state = pState.setTypes(edgeAnalyzer.getInvolvedVariableTypes(pEdge));
     switch (pEdge.getEdgeType()) {
-      case BlankEdge:
-        break;
-      case FunctionReturnEdge:
-        state = handleFunctionReturn(state, (CFunctionReturnEdge) pEdge, pPrecision);
-        break;
-      case ReturnStatementEdge:
-        state = handleReturnStatement(state, (CReturnStatementEdge) pEdge);
-        break;
-      case AssumeEdge:
-        state = handleAssume(state, (CAssumeEdge) pEdge);
-        break;
-      case DeclarationEdge:
-        state = handleDeclaration(state, (CDeclarationEdge) pEdge);
-        break;
-      case FunctionCallEdge:
-        state = handleFunctionCall(state, (CFunctionCallEdge) pEdge);
-        break;
-      case StatementEdge:
-        state = handleStatement(state, (CStatementEdge) pEdge, pPrecision);
-        break;
-      default:
-        throw new UnrecognizedCFAEdgeException(pEdge);
+      case BlankEdge -> {}
+      case FunctionReturnEdge ->
+          state = handleFunctionReturn(state, (CFunctionReturnEdge) pEdge, pPrecision);
+      case ReturnStatementEdge ->
+          state = handleReturnStatement(state, (CReturnStatementEdge) pEdge);
+      case AssumeEdge -> state = handleAssume(state, (CAssumeEdge) pEdge);
+      case DeclarationEdge -> state = handleDeclaration(state, (CDeclarationEdge) pEdge);
+      case FunctionCallEdge -> state = handleFunctionCall(state, (CFunctionCallEdge) pEdge);
+      case StatementEdge -> state = handleStatement(state, (CStatementEdge) pEdge, pPrecision);
+      default -> throw new UnrecognizedCFAEdgeException(pEdge);
     }
     if (state != null && pPrecision != null && !pPrecision.isRelevant(pEdge)) {
       state = state.clear();
@@ -220,13 +209,13 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
     // Create a formula representing the edge expression
 
     BooleanFormula<CompoundInterval> assumption = null;
-    if (expression instanceof CExpression) {
+    if (expression instanceof CExpression cExpression) {
       NumeralFormula<CompoundInterval> expressionFormula =
-          ((CExpression) expression).accept(pExpressionToFormulaVisitor);
+          cExpression.accept(pExpressionToFormulaVisitor);
       assumption = compoundIntervalFormulaManager.fromNumeral(expressionFormula);
-    } else if (expression instanceof JExpression) {
+    } else if (expression instanceof JExpression jExpression) {
       NumeralFormula<CompoundInterval> expressionFormula =
-          ((JExpression) expression).accept(pExpressionToFormulaVisitor);
+          jExpression.accept(pExpressionToFormulaVisitor);
       assumption = compoundIntervalFormulaManager.fromNumeral(expressionFormula);
     } else {
       return pState;
@@ -250,11 +239,10 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
 
   private InvariantsState handleDeclaration(InvariantsState pElement, CDeclarationEdge pEdge)
       throws UnrecognizedCodeException {
-    if (!(pEdge.getDeclaration() instanceof CVariableDeclaration)) {
+    if (!(pEdge.getDeclaration() instanceof CVariableDeclaration decl)) {
       return pElement;
     }
 
-    CVariableDeclaration decl = (CVariableDeclaration) pEdge.getDeclaration();
     if (decl.getType().isIncomplete()) {
       // Variables of such types cannot store values, only their address can be taken.
       // We can ignore them.
@@ -269,8 +257,8 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
     MemoryLocation varName = MemoryLocation.forDeclaration(decl);
 
     NumeralFormula<CompoundInterval> value;
-    if (decl.getInitializer() instanceof CInitializerExpression) {
-      CExpression init = ((CInitializerExpression) decl.getInitializer()).getExpression();
+    if (decl.getInitializer() instanceof CInitializerExpression cInitializerExpression) {
+      CExpression init = cInitializerExpression.getExpression();
       value = init.accept(getExpressionToFormulaVisitor(pEdge, pElement));
       if (containsArrayWildcard(value)) {
         value = toConstant(value, pElement.getEnvironment());
@@ -304,7 +292,7 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
 
     if (limit == 1 && "__VERIFIER_assume".equals(pEdge.getSuccessor().getFunctionName())) {
       NumeralFormula<CompoundInterval> assumptionExpression =
-          actualParams.get(0).accept(actualParamExpressionToFormulaVisitor);
+          actualParams.getFirst().accept(actualParamExpressionToFormulaVisitor);
       BooleanFormula<CompoundInterval> assumption =
           compoundIntervalFormulaManager.fromNumeral(assumptionExpression);
       return handleAssumption(pElement, assumption);
@@ -356,21 +344,33 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
       InvariantsState pElement, CStatementEdge pEdge, InvariantsPrecision pPrecision)
       throws UnrecognizedCodeException {
 
-    if (pEdge.getStatement() instanceof CFunctionCall) {
-      CExpression fn =
-          ((CFunctionCall) pEdge.getStatement())
-              .getFunctionCallExpression()
-              .getFunctionNameExpression();
-      if (fn instanceof CIdExpression) {
-        String func = ((CIdExpression) fn).getName();
+    InvariantsState state = pElement;
+    if (pEdge.getStatement() instanceof CFunctionCall cFunctionCall) {
+      CFunctionCallExpression functionCallExpression = cFunctionCall.getFunctionCallExpression();
+      CExpression fn = functionCallExpression.getFunctionNameExpression();
+      if (fn instanceof CIdExpression cIdExpression) {
+        String func = cIdExpression.getName();
         if (UNSUPPORTED_FUNCTIONS.containsKey(func)) {
           throw new UnsupportedCodeException(UNSUPPORTED_FUNCTIONS.get(func), pEdge, fn);
+        }
+        if (BuiltinIoFunctions.matchesFscanf(func)) {
+          // fscanf writes an unknown value through its receiving parameter
+          CExpression receiver =
+              BuiltinIoFunctions.createNondetCallModellingFscanf(functionCallExpression, pEdge)
+                  .getLeftHandSide();
+          state =
+              handleAssignment(
+                  state,
+                  pEdge,
+                  receiver,
+                  allPossibleValues(receiver.getExpressionType()),
+                  pPrecision);
         }
       }
     }
 
     if (pEdge.getStatement() instanceof CAssignment assignment) {
-      ExpressionToFormulaVisitor etfv = getExpressionToFormulaVisitor(pEdge, pElement);
+      ExpressionToFormulaVisitor etfv = getExpressionToFormulaVisitor(pEdge, state);
       CExpression leftHandSide = assignment.getLeftHandSide();
       CRightHandSide rightHandSide = assignment.getRightHandSide();
       NumeralFormula<CompoundInterval> value =
@@ -388,11 +388,11 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
                   typeInfo, getCompoundIntervalManager(typeInfo).singleton(0).extendToMaxValue());
         }
       }
-      value = handlePotentialOverflow(pElement, value, leftHandSide.getExpressionType());
-      return handleAssignment(pElement, pEdge, leftHandSide, value, pPrecision);
+      value = handlePotentialOverflow(state, value, leftHandSide.getExpressionType());
+      return handleAssignment(state, pEdge, leftHandSide, value, pPrecision);
     }
 
-    return pElement;
+    return state;
   }
 
   private InvariantsState handleAssignment(
@@ -513,8 +513,8 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
         CExpression actualParam = actualParamIterator.next();
         NumeralFormula<CompoundInterval> actualParamFormula =
             actualParam.accept(getExpressionToFormulaVisitor(summaryEdge, pElement));
-        if (actualParamFormula instanceof Variable) {
-          MemoryLocation actualParamName = ((Variable<?>) actualParamFormula).getMemoryLocation();
+        if (actualParamFormula instanceof Variable<?> variable) {
+          MemoryLocation actualParamName = variable.getMemoryLocation();
           String formalParamPrefixDeref = calledFunctionName + "::" + formalParamName + "->";
           String formalParamPrefixAccess = calledFunctionName + "::" + formalParamName + ".";
           for (Entry<? extends MemoryLocation, ? extends NumeralFormula<CompoundInterval>> entry :
@@ -542,10 +542,9 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
 
     // Remove all variables that are in the scope of the returning function
     result =
-        result.clearAll(
-            pMemoryLocation ->
-                pMemoryLocation.isOnFunctionStack()
-                    && pMemoryLocation.getFunctionName().equals(calledFunctionName));
+        result.clearAll(pMemoryLocation ->
+            pMemoryLocation.isOnFunctionStack()
+                && pMemoryLocation.getFunctionName().equals(calledFunctionName));
 
     return result;
   }
@@ -565,23 +564,23 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
       AFunctionDeclaration function = pCfaEdge.getSuccessor().getFunction();
       for (AExpression assumption : assumptionState.getAssumptions()) {
         AssumeEdge fakeEdge;
-        if (assumption instanceof CExpression) {
+        if (assumption instanceof CExpression cExpression) {
           fakeEdge =
               new CAssumeEdge(
                   assumption.toASTString(),
                   FileLocation.DUMMY,
                   new CFANode(function),
                   new CFANode(function),
-                  (CExpression) assumption,
+                  cExpression,
                   true);
-        } else if (assumption instanceof JExpression) {
+        } else if (assumption instanceof JExpression jExpression) {
           fakeEdge =
               new JAssumeEdge(
                   assumption.toASTString(),
                   FileLocation.DUMMY,
                   new CFANode(function),
                   new CFANode(function),
-                  (JExpression) assumption,
+                  jExpression,
                   true);
         } else {
           throw new AssertionError("unexpected expression type " + assumption);
@@ -594,22 +593,19 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
     }
 
     if (usePointerAliasStrengthening) {
-      return pointerAliasStrengthening(pElement, pOtherElements, pCfaEdge, state);
+      return pointerAliasStrengthening(pOtherElements, pCfaEdge, state);
     }
-    return Collections.singleton(pElement);
+    return Collections.singleton(state);
   }
 
   private Collection<? extends AbstractState> pointerAliasStrengthening(
-      AbstractState pElement,
-      Iterable<AbstractState> pOtherElements,
-      CFAEdge pCfaEdge,
-      InvariantsState state)
+      Iterable<AbstractState> pOtherElements, CFAEdge pCfaEdge, InvariantsState state)
       throws UnrecognizedCodeException {
     CFAEdge edge = pCfaEdge;
     ALeftHandSide leftHandSide = CFAEdgeUtils.getLeftHandSide(edge);
     if (leftHandSide instanceof CPointerExpression
-        || (leftHandSide instanceof CFieldReference
-            && ((CFieldReference) leftHandSide).isPointerDereference())) {
+        || (leftHandSide instanceof CFieldReference cFieldReference
+            && cFieldReference.isPointerDereference())) {
       FluentIterable<PointerState> pointerStates =
           FluentIterable.from(pOtherElements).filter(PointerState.class);
       if (pointerStates.isEmpty()) {
@@ -642,10 +638,9 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
             final String end = location.getExtendedQualifiedName().substring(lastIndexOfSep + 1);
             Iterable<? extends MemoryLocation> targets =
                 FluentIterable.from(result.getEnvironment().keySet())
-                    .filter(
-                        pVar ->
-                            pVar.getIdentifier().endsWith("." + end)
-                                || pVar.getIdentifier().endsWith("->" + end));
+                    .filter(pVar ->
+                        pVar.getIdentifier().endsWith("." + end)
+                            || pVar.getIdentifier().endsWith("->" + end));
             if (moreThanOneLocation || hasMoreThanNElements(targets, 1)) {
               for (MemoryLocation variableName : targets) {
                 Type type = result.getType(variableName);
@@ -670,7 +665,7 @@ class InvariantsTransferRelation extends SingleEdgeTransferRelation {
       }
       return Collections.singleton(result);
     }
-    return Collections.singleton(pElement);
+    return Collections.singleton(state);
   }
 
   private InvariantsState clearAddressedVariables(InvariantsState pState) {

@@ -262,7 +262,8 @@ class AutomatonASTComparator {
         parameterPatterns.add(parameter.accept(this));
       }
 
-      if ((parameterPatterns.size() == 1) && (parameterPatterns.get(0) == JokerMatcher.INSTANCE)) {
+      if ((parameterPatterns.size() == 1)
+          && (parameterPatterns.getFirst() == JokerMatcher.INSTANCE)) {
         // pattern is something like foo($?), this should match all calls of foo(),
         // regardless of the number of parameters
         return createMatcher(
@@ -356,7 +357,7 @@ class AutomatonASTComparator {
         T pPattern, Function<T, ?> fieldAccess) {
       Object field = fieldAccess.apply(pPattern);
 
-      return (pSource, pArgs) -> Objects.equals(field, fieldAccess.apply(pSource));
+      return (pSource, _) -> Objects.equals(field, fieldAccess.apply(pSource));
     }
 
     private <T extends CAstNode> CheckedASTMatcher<T> compareOperand(
@@ -407,11 +408,11 @@ class AutomatonASTComparator {
     }
   }
 
-  private static class NumberedJokerMatcher implements ASTMatcher {
+  private static final class NumberedJokerMatcher implements ASTMatcher {
 
     private final int number;
 
-    public NumberedJokerMatcher(int pNumber) {
+    NumberedJokerMatcher(int pNumber) {
       number = pNumber;
     }
 

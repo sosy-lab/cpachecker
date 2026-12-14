@@ -10,16 +10,21 @@ package org.sosy_lab.cpachecker.cfa.model;
 
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
+import static com.google.common.collect.FluentIterable.from;
 
+import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
-import java.io.Serializable;
+import com.google.common.collect.UnmodifiableIterator;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.common.UniqueIdGenerator;
 import org.sosy_lab.cpachecker.cfa.ast.AFunctionDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
@@ -28,25 +33,25 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CSimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.types.c.CFunctionType;
 
-public sealed class CFANode implements Comparable<CFANode>, Serializable
+public sealed class CFANode implements Comparable<CFANode>
     permits CFALabelNode, CFATerminationNode, FunctionEntryNode, FunctionExitNode {
-
-  private static final long serialVersionUID = 5168350921309486536L;
 
   private static final UniqueIdGenerator idGenerator = new UniqueIdGenerator();
 
   private final int nodeNumber;
 
-  // do not serialize edges, recursive traversal of the CFA causes a stack-overflow.
-  // edge-list is final, except for serialization
-  private transient List<CFAEdge> leavingEdges = new ArrayList<>(1);
-  private transient List<CFAEdge> enteringEdges = new ArrayList<>(1);
+  private final List<CFAEdge> leavingEdges = new ArrayList<>(1);
+  private final List<CFAEdge> enteringEdges = new ArrayList<>(1);
 
   // is start node of a loop?
   private boolean isLoopStart = false;
 
   // in which function is that node?
   private final AFunctionDeclaration function;
+
+  // the node this node is a per-thread clone of, and the ID of that thread (see getOriginal())
+  private @Nullable CFANode original = null;
+  private Optional<ThreadId> cloneThreadId = Optional.empty();
 
   // set of variables out of scope after this node.
   // lazy initialization: first null, then final set
@@ -78,6 +83,34 @@ public sealed class CFANode implements Comparable<CFANode>, Serializable
   public CFANode(AFunctionDeclaration pFunction) {
     function = pFunction;
     nodeNumber = idGenerator.getFreshId();
+  }
+
+  /**
+   * Returns the node of the original CFA that this node is a per-thread clone of, and this node
+   * otherwise. See {@link CFAEdge#getOriginal()} for what "clone" means here.
+   */
+  public CFANode getOriginal() {
+    return original == null ? this : original;
+  }
+
+  /**
+   * Returns the ID of the thread whose per-thread CFA copy contains this node, or empty if this
+   * node is not a clone. See {@link CFAEdge#getOriginal()} for what "clone" means here.
+   */
+  public Optional<ThreadId> getCloneThreadId() {
+    return cloneThreadId;
+  }
+
+  /**
+   * Marks this node as the clone of {@code pOriginal} for the thread with the given ID. Only for
+   * the cloner that created this node, directly after creating it (see {@link
+   * CFAEdge#getOriginal()}).
+   */
+  public void setOriginal(CFANode pOriginal, ThreadId pThreadId) {
+    checkState(original == null, "Original already set for node %s", this);
+    checkArgument(pOriginal != this && pOriginal.getOriginal() == pOriginal);
+    original = pOriginal;
+    cloneThreadId = Optional.of(pThreadId);
   }
 
   public int getNodeNumber() {
@@ -158,6 +191,100 @@ public sealed class CFANode implements Comparable<CFANode>, Serializable
     }
 
     return hasEdge;
+  }
+
+  /**
+   * Return an {@link FluentIterable} that contains the entering edges of this node, excluding the
+   * summary edge.
+   */
+  public FluentIterable<CFAEdge> getEnteringEdges() {
+    return from(Collections.unmodifiableList(enteringEdges));
+  }
+
+  /**
+   * Return an {@link FluentIterable} that contains the leaving edges of this node, excluding the
+   * summary edge.
+   */
+  public FluentIterable<CFAEdge> getLeavingEdges() {
+    return from(Collections.unmodifiableList(leavingEdges));
+  }
+
+  /**
+   * Return an {@link FluentIterable} that contains all entering edges of this node, including the
+   * summary edge if the node has one.
+   *
+   * <p>WARNING: Summary edges are included, so the returned {@link FluentIterable} may contain
+   * parallel edges (i.e., multiple directed edges from some node {@code u} to some node {@code v}).
+   * These edges are equal, so a set would only contain one of the parallel edges.
+   */
+  public FluentIterable<CFAEdge> getAllEnteringEdges() {
+    if (enteringSummaryEdge == null) {
+      return getEnteringEdges();
+    }
+    return new FluentIterable<>() {
+
+      @Override
+      public Iterator<CFAEdge> iterator() {
+        return new UnmodifiableIterator<>() {
+
+          // the index of the next edge (-1 means the summary edge)
+          private int i = -1;
+
+          @Override
+          public boolean hasNext() {
+            return i < enteringEdges.size();
+          }
+
+          @Override
+          public CFAEdge next() {
+            if (i == -1) {
+              i = 0;
+              return enteringSummaryEdge;
+            }
+            return enteringEdges.get(i++);
+          }
+        };
+      }
+    };
+  }
+
+  /**
+   * Return an {@link FluentIterable} that contains all leaving edges of this node, including the
+   * summary edge if the node as one.
+   *
+   * <p>WARNING: Summary edges are included, so the returned {@link FluentIterable} may contain
+   * parallel edges (i.e., multiple directed edges from some node {@code u} to some node {@code v}).
+   * These edges are equal, so a set would only contain one of the parallel edges.
+   */
+  public FluentIterable<CFAEdge> getAllLeavingEdges() {
+    if (leavingSummaryEdge == null) {
+      return getLeavingEdges();
+    }
+    return new FluentIterable<>() {
+
+      @Override
+      public Iterator<CFAEdge> iterator() {
+        return new UnmodifiableIterator<>() {
+
+          // the index of the next edge (-1 means the summary edge)
+          private int i = -1;
+
+          @Override
+          public boolean hasNext() {
+            return i < leavingEdges.size();
+          }
+
+          @Override
+          public CFAEdge next() {
+            if (i == -1) {
+              i = 0;
+              return leavingSummaryEdge;
+            }
+            return leavingEdges.get(i++);
+          }
+        };
+      }
+    };
   }
 
   public void setLoopStart() {
@@ -253,19 +380,19 @@ public sealed class CFANode implements Comparable<CFANode>, Serializable
    * locations of edges instead.
    */
   public String describeFileLocation() {
-    if (this instanceof FunctionEntryNode) {
+    if (this instanceof FunctionEntryNode functionEntryNode) {
       return "entry of function "
           + getFunctionName()
           + " in "
-          + ((FunctionEntryNode) this).getFileLocation();
+          + functionEntryNode.getFileLocation();
     }
 
-    if (this instanceof FunctionExitNode) {
+    if (this instanceof FunctionExitNode functionExitNode) {
       // these nodes do not belong to a location
       return "exit of function "
           + getFunctionName()
           + " in "
-          + ((FunctionExitNode) this).getEntryNode().getFileLocation();
+          + functionExitNode.getEntryNode().getFileLocation();
     }
 
     if (getNumLeavingEdges() > 0) {
@@ -287,25 +414,15 @@ public sealed class CFANode implements Comparable<CFANode>, Serializable
     return "";
   }
 
-  private void readObject(java.io.ObjectInputStream s)
-      throws java.io.IOException, ClassNotFoundException {
-    s.defaultReadObject();
-
-    // leaving and entering edges have to be updated explicitly after reading a node
-    leavingEdges = new ArrayList<>(1);
-    enteringEdges = new ArrayList<>(1);
-  }
-
   public void addOutOfScopeVariables(Collection<CSimpleDeclaration> pOutOfScopeVariables) {
     if (outOfScopeVariables == null) { // lazy
       outOfScopeVariables = new LinkedHashSet<>();
     }
     outOfScopeVariables.addAll(
         pOutOfScopeVariables.stream()
-            .filter(
-                decl ->
-                    !(decl instanceof CVariableDeclaration)
-                        || !((CVariableDeclaration) decl).isGlobal())
+            .filter(decl ->
+                !(decl instanceof CVariableDeclaration cVariableDeclaration)
+                    || !cVariableDeclaration.isGlobal())
             .collect(ImmutableSet.toImmutableSet()));
   }
 
@@ -318,7 +435,7 @@ public sealed class CFANode implements Comparable<CFANode>, Serializable
    * Variables can come into scope again, e.g. when iterating through a loop or calling a function
    * twice.
    *
-   * <p>We currently do not return function parameters for function exit nodes. Additionally we do
+   * <p>We currently do not return function parameters for function exit nodes. Additionally, we do
    * not report any analysis-specific variables for encoding the return value of a function. Those
    * variables can be retrieved separately via {@link FunctionExitNode#getEntryNode()} or directly
    * in the analysis.

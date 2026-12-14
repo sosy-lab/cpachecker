@@ -14,6 +14,7 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.math.BigInteger;
 import java.nio.ByteOrder;
 import java.util.Map;
+import java.util.Optional;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.ast.ABinaryExpression;
 import org.sosy_lab.cpachecker.cfa.ast.ACastExpression;
@@ -53,8 +54,8 @@ public final class ConcreteState {
    * @param pVariables a map that assigns variables a concrete value, without the need to assign a
    *     concrete address to a variable.
    * @param pAllocatedMemory a map that assigns the allocated memory to its name.
-   * @param pVariableAddressMap a map that assigns variables along the error path an unique address.
-   * @param pMemoryName a class that, given a cfa expression {@link CRightHandSide}, calculate the
+   * @param pVariableAddressMap a map that assigns variables along the error path a unique address.
+   * @param pMemoryName a class that, given a CFA expression {@link CRightHandSide}, calculate the
    *     memory that contains the value.
    */
   public ConcreteState(
@@ -77,8 +78,8 @@ public final class ConcreteState {
    * @param pVariables a map that assigns variables a concrete value, without the need to assign a
    *     concrete address to a variable.
    * @param pAllocatedMemory a map that assigns the allocated memory to its name.
-   * @param pVariableAddressMap a map that assigns variables along the error path an unique address.
-   * @param pMemoryName a class that, given a cfa expression {@link CRightHandSide}, calculate the
+   * @param pVariableAddressMap a map that assigns variables along the error path a unique address.
+   * @param pMemoryName a class that, given a CFA expression {@link CRightHandSide}, calculate the
    *     memory that contains the value.
    */
   public ConcreteState(
@@ -100,7 +101,7 @@ public final class ConcreteState {
     variableAddressMap = ImmutableMap.of();
     allocatedMemory = ImmutableMap.of();
     variables = ImmutableMap.of();
-    memoryNameAllocator = pExp -> "";
+    memoryNameAllocator = _ -> "";
     analysisConcreteExpressionEvaluation = new DefaultConcreteExpressionEvaluator();
     machineModel = null;
   }
@@ -111,8 +112,8 @@ public final class ConcreteState {
    * @param pVariables a map that assigns variables a concrete value, without the need to assign a
    *     concrete address to a variable.
    * @param pAllocatedMemory a map that assigns the allocated memory to its name.
-   * @param pVariableAddressMap a map that assigns variables along the error path an unique address.
-   * @param pMemoryName a class that, given a cfa expression {@link CRightHandSide}, calculate the
+   * @param pVariableAddressMap a map that assigns variables along the error path a unique address.
+   * @param pMemoryName a class that, given a CFA expression {@link CRightHandSide}, calculate the
    *     memory that contains the value.
    */
   public ConcreteState(
@@ -202,7 +203,7 @@ public final class ConcreteState {
    * that no concrete value can be calculated for this variable.
    *
    * @param variable Checks, whether this variable has a value assigned directly.
-   * @return true, if a concrete value is directly assigned to this variable, false otherwise.
+   * @return whether a concrete value is directly assigned to this variable.
    */
   public boolean hasValueForLeftHandSide(LeftHandSide variable) {
     return variables.containsKey(variable);
@@ -223,6 +224,11 @@ public final class ConcreteState {
     return variables.get(variable);
   }
 
+  /** The memory with the given name, if it holds a value along the path. */
+  public Optional<Memory> getMemory(String pName) {
+    return Optional.ofNullable(allocatedMemory.get(pName));
+  }
+
   /**
    * Get the concrete expression evaluation of the analysis. Used to evaluate expressions while
    * calculating the counterexample of the analysis. Necessary, because different analysis calculate
@@ -239,7 +245,7 @@ public final class ConcreteState {
    * address may have a value directly assigned to the variable.
    *
    * @param variable check the concrete address of this variable.
-   * @return true, if the given variable has a concrete address, false otherwise.
+   * @return whether the given variable has a concrete address.
    */
   public boolean hasAddressOfVariable(LeftHandSide variable) {
     return variableAddressMap.containsKey(variable);

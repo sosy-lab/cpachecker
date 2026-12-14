@@ -39,10 +39,14 @@ import org.sosy_lab.common.io.PathTemplate;
 import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.Language;
+import org.sosy_lab.cpachecker.cfa.ProgramTransformation;
+import org.sosy_lab.cpachecker.cfa.model.svlib.SvLibCfaMetadata;
+import org.sosy_lab.cpachecker.cfa.parser.svlib.ast.commands.SvLibCommand;
 import org.sosy_lab.cpachecker.core.counterexample.CFAEdgeWithAssumptions;
 import org.sosy_lab.cpachecker.core.counterexample.CFAPathWithAssumptions;
 import org.sosy_lab.cpachecker.core.counterexample.CounterexampleInfo;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
+import org.sosy_lab.cpachecker.core.specification.Property.CommonVerificationProperty;
 import org.sosy_lab.cpachecker.core.specification.Specification;
 import org.sosy_lab.cpachecker.cpa.arg.ARGState;
 import org.sosy_lab.cpachecker.cpa.arg.ARGToDotWriter;
@@ -53,7 +57,9 @@ import org.sosy_lab.cpachecker.cpa.arg.witnessexport.ExtendedWitnessExporter;
 import org.sosy_lab.cpachecker.cpa.arg.witnessexport.Witness;
 import org.sosy_lab.cpachecker.cpa.arg.witnessexport.WitnessExporter;
 import org.sosy_lab.cpachecker.cpa.arg.witnessexport.WitnessToOutputFormatsUtils;
+import org.sosy_lab.cpachecker.cpa.oc.OrderingConsistencyCPA;
 import org.sosy_lab.cpachecker.util.BiPredicates;
+import org.sosy_lab.cpachecker.util.CPAs;
 import org.sosy_lab.cpachecker.util.Pair;
 import org.sosy_lab.cpachecker.util.coverage.CoverageCollector;
 import org.sosy_lab.cpachecker.util.coverage.CoverageReportGcov;
@@ -62,8 +68,12 @@ import org.sosy_lab.cpachecker.util.cwriter.PathToConcreteProgramTranslator;
 import org.sosy_lab.cpachecker.util.faultlocalization.FaultLocalizationInfo;
 import org.sosy_lab.cpachecker.util.faultlocalization.FaultLocalizationInfoExporter;
 import org.sosy_lab.cpachecker.util.harness.HarnessExporter;
+import org.sosy_lab.cpachecker.util.svlibwitnessexport.CounterexampleToSvLibWitnessExport;
+import org.sosy_lab.cpachecker.util.svlibwitnessexport.WitnessExportUtils;
 import org.sosy_lab.cpachecker.util.testcase.TestCaseExporter;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.CounterexampleToWitness;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.NonterminationCounterexampleToWitness;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.OcCounterexampleToWitness;
 
 @Options(prefix = "counterexample.export", deprecatedPrefix = "cpa.arg.errorPath")
 public class CEXExporter {
@@ -110,6 +120,8 @@ public class CEXExporter {
   private final LogManager logger;
   private final WitnessExporter witnessExporter;
   private final CounterexampleToWitness cexToWitness;
+  private final CounterexampleToSvLibWitnessExport cexToSvLibWitness;
+  private final PathTemplate svLibWitnessOutputPath;
   private final ExtendedWitnessExporter extendedWitnessExporter;
   private final HarnessExporter harnessExporter;
   private final FaultLocalizationInfoExporter faultExporter;
@@ -132,6 +144,16 @@ public class CEXExporter {
     extendedWitnessExporter = checkNotNull(pExtendedWitnessExporter);
     cfa = pCFA;
 
+    Optional<SvLibCfaMetadata> svLibMetadata = cfa.getMetadata().getSvLibCfaMetadata();
+    if (svLibMetadata.isPresent() && options.getSvLibViolationWitnessPath() != null) {
+      svLibWitnessOutputPath = options.getSvLibViolationWitnessPath();
+      cexToSvLibWitness = new CounterexampleToSvLibWitnessExport(pLogger, pCFA);
+    } else {
+      // We do not have SV-LIB metadata, or do not want to export witnesses
+      svLibWitnessOutputPath = null;
+      cexToSvLibWitness = null;
+    }
+
     if (!options.disabledCompletely()) {
       cexFilter =
           CounterexampleFilter.createCounterexampleFilter(config, pLogger, cpa, cexFilterClasses);
@@ -139,7 +161,11 @@ public class CEXExporter {
       testExporter = new TestCaseExporter(pCFA, logger, config);
       faultExporter = new FaultLocalizationInfoExporter(config);
       if (options.getYamlWitnessPathTemplate() != null) {
-        cexToWitness = new CounterexampleToWitness(config, pCFA, pSpecification, pLogger);
+        // Counterexamples to termination are exported as non-termination witnesses
+        cexToWitness =
+            pSpecification.getProperties().contains(CommonVerificationProperty.TERMINATION)
+                ? new NonterminationCounterexampleToWitness(config, pCFA, pSpecification, pLogger)
+                : createCexToWitness(config, pCFA, pSpecification, pLogger, cpa);
       } else {
         cexToWitness = null;
       }
@@ -150,6 +176,30 @@ public class CEXExporter {
       faultExporter = null;
       cexToWitness = null;
     }
+  }
+
+  /**
+   * Returns the exporter for the analyzed CFA, or a specialized exporter for a transformed program
+   * if {@code pCfa} was transformed.
+   */
+  private static CounterexampleToWitness createCexToWitness(
+      Configuration pConfig,
+      CFA pCfa,
+      Specification pSpecification,
+      LogManager pLogger,
+      ConfigurableProgramAnalysis pCpa)
+      throws InvalidConfigurationException {
+
+    ProgramTransformation transformation = pCfa.getMetadata().getTransformation();
+    if (transformation != null) {
+      CFA originalCfa = transformation.originalCfa();
+      return transformation.createCounterexampleToWitness(
+          pConfig, originalCfa, pSpecification, pLogger);
+    }
+    if (CPAs.retrieveCPA(pCpa, OrderingConsistencyCPA.class) != null) {
+      return new OcCounterexampleToWitness(pConfig, pCfa, pSpecification, pLogger);
+    }
+    return new CounterexampleToWitness(pConfig, pCfa, pSpecification, pLogger);
   }
 
   /** See {@link #exportCounterexample(ARGState, CounterexampleInfo)}. */
@@ -169,13 +219,34 @@ public class CEXExporter {
     }
   }
 
+  /** Export only a YAML violation witness, without exporting a counterexample trace. */
+  public void exportYamlWitness(CounterexampleInfo pCounterexample) {
+    if (!options.hasYamlWitnessExport() || cexToWitness == null) {
+      return;
+    }
+    // the YAML witness is exported the same way for a transformed and an untransformed
+    // program, the exporter of a transformed one maps the counterexample back first
+    if (cfa.getMetadata().getInputLanguage() != Language.C) {
+      logger.log(
+          Level.WARNING,
+          "Cannot export violation witness to YAML format for languages other than C.");
+      return;
+    }
+    try {
+      cexToWitness.export(
+          pCounterexample, options.getYamlWitnessPathTemplate(), pCounterexample.getUniqueId());
+    } catch (IOException e) {
+      logger.logUserException(Level.WARNING, e, "Could not generate YAML violation witness.");
+    }
+  }
+
   /**
    * Export an Error Trace in different formats, for example as C-file, dot-file or automaton.
    *
    * @param targetState state of an ARG, used as fallback, if pCounterexampleInfo contains no
    *     targetPath.
    * @param counterexample contains further information and the (optional) targetPath. If the
-   *     targetPath is available, it will be used for the output. Otherwise we use backwards
+   *     targetPath is available, it will be used for the output. Otherwise, we use backwards
    *     reachable states from pTargetState.
    */
   public void exportCounterexample(
@@ -187,12 +258,13 @@ public class CEXExporter {
       return;
     }
 
-    if (exportFaults && counterexample instanceof FaultLocalizationInfo && faultExporter != null) {
+    if (exportFaults
+        && counterexample instanceof FaultLocalizationInfo faultLocalizationInfo
+        && faultExporter != null) {
       try {
         CFAPathWithAssumptions errorPath = counterexample.getCFAPathWithAssignments();
         faultExporter.export(
-            ((FaultLocalizationInfo) counterexample).getRankedList(),
-            errorPath.get(errorPath.size() - 1).getCFAEdge());
+            faultLocalizationInfo.getRankedList(), errorPath.getLast().getCFAEdge());
       } catch (IOException e) {
         logger.logUserException(Level.WARNING, e, "Could not export faults as JSON.");
       }
@@ -203,6 +275,13 @@ public class CEXExporter {
         BiPredicates.pairIn(ImmutableSet.copyOf(targetPath.getStatePairs()));
     final ARGState rootState = targetPath.getFirstState();
     final int uniqueId = counterexample.getUniqueId();
+
+    if (cexToSvLibWitness != null && svLibWitnessOutputPath != null) {
+      List<SvLibCommand> witnessCommands =
+          cexToSvLibWitness.generateWitnessCommands(counterexample);
+      WitnessExportUtils.writeCommandsAsWitness(
+          svLibWitnessOutputPath.getPath(uniqueId), witnessCommands, logger);
+    }
 
     if (options.getCoveragePrefix() != null) {
       Path outputPath = options.getCoveragePrefix().getPath(counterexample.getUniqueId());
@@ -248,13 +327,15 @@ public class CEXExporter {
       pathElements = targetPath.getStateSet();
 
       if (options.getSourceFile() != null) {
-        pathProgram =
-            switch (codeStyle) {
-              case CONCRETE_EXECUTION ->
-                  PathToConcreteProgramTranslator.translateSinglePath(
-                      targetPath, counterexample.getCFAPathWithAssignments());
-              case CBMC -> PathToCTranslator.translateSinglePath(targetPath);
-            };
+        if (cfa.getLanguage() == Language.C) {
+          pathProgram =
+              switch (codeStyle) {
+                case CONCRETE_EXECUTION ->
+                    PathToConcreteProgramTranslator.translateSinglePath(
+                        targetPath, counterexample.getCFAPathWithAssignments());
+                case CBMC -> PathToCTranslator.translateSinglePath(targetPath);
+              };
+        }
       }
 
     } else {
@@ -266,21 +347,18 @@ public class CEXExporter {
 
       if (options.getSourceFile() != null) {
         switch (codeStyle) {
-          case CONCRETE_EXECUTION:
-            logger.log(
-                Level.WARNING,
-                "Cannot export imprecise counterexample to C code for concrete execution.");
-            break;
-          case CBMC:
+          case CONCRETE_EXECUTION ->
+              logger.log(
+                  Level.WARNING,
+                  "Cannot export imprecise counterexample to C code for concrete execution.");
+          case CBMC -> {
             // "translatePaths" does not work if the ARG branches without assume edge
             if (ARGUtils.hasAmbiguousBranching(rootState, pathElements)) {
               pathProgram = PathToCTranslator.translateSinglePath(targetPath);
             } else {
               pathProgram = PathToCTranslator.translatePaths(rootState, pathElements);
             }
-            break;
-          default:
-            throw new AssertionError("Unhandled case statement: " + codeStyle);
+          }
         }
       }
     }
@@ -314,43 +392,45 @@ public class CEXExporter {
         writeErrorPathFile(info.getSecond(), uniqueId, info.getFirst());
       }
     }
-
-    if (options.getWitnessFile() != null
-        || options.getWitnessDotFile() != null
-        || options.getYamlWitnessPathTemplate() != null) {
-      try {
-        final Witness witness =
-            witnessExporter.generateErrorWitness(
-                rootState, Predicates.in(pathElements), isTargetPathEdge, counterexample);
-
-        writeErrorPathFile(
-            options.getWitnessFile(),
-            uniqueId,
-            (Appender) pApp -> WitnessToOutputFormatsUtils.writeToGraphMl(witness, pApp),
-            compressWitness);
-
-        writeErrorPathFile(
-            options.getWitnessDotFile(),
-            uniqueId,
-            (Appender) pApp -> WitnessToOutputFormatsUtils.writeToDot(witness, pApp),
-            compressWitness);
-        if (cfa.getMetadata().getInputLanguage() == Language.C) {
-          if (options.getYamlWitnessPathTemplate() != null && cexToWitness != null) {
-            try {
-              cexToWitness.export(counterexample, options.getYamlWitnessPathTemplate(), uniqueId);
-            } catch (IOException e) {
-              logger.logUserException(
-                  Level.WARNING, e, "Could not generate YAML violation witness.");
-            }
-          }
-        } else {
+    if (cfa.getLanguage() != Language.SVLIB) {
+      if (options.getWitnessFile() != null
+          || options.getWitnessDotFile() != null
+          || options.getYamlWitnessPathTemplate() != null) {
+        ProgramTransformation transformation = cfa.getMetadata().getTransformation();
+        if (transformation != null) {
           logger.log(
               Level.WARNING,
-              "Cannot export violation witness to YAML format for languages other than C.");
+              "Cannot export GraphML witness for transformed programs, skipping witness"
+                  + " export.");
+        } else {
+          try {
+            // only the GraphML and DOT outputs are built from this; the YAML export below goes
+            // straight from the counterexample, so skip the work when neither file is wanted
+            if (options.getWitnessFile() != null || options.getWitnessDotFile() != null) {
+              final Witness witness =
+                  witnessExporter.generateErrorWitness(
+                      rootState, Predicates.in(pathElements), isTargetPathEdge, counterexample);
+
+              writeErrorPathFile(
+                  options.getWitnessFile(),
+                  uniqueId,
+                  (Appender) pApp -> WitnessToOutputFormatsUtils.writeToGraphMl(witness, pApp),
+                  compressWitness);
+
+              writeErrorPathFile(
+                  options.getWitnessDotFile(),
+                  uniqueId,
+                  (Appender) pApp -> WitnessToOutputFormatsUtils.writeToDot(witness, pApp),
+                  compressWitness);
+            }
+
+          } catch (InterruptedException e) {
+            logger.logUserException(
+                Level.WARNING, e, "Could not export witness due to interruption");
+          }
         }
 
-      } catch (InterruptedException e) {
-        logger.logUserException(Level.WARNING, e, "Could not export witness due to interruption");
+        exportYamlWitness(counterexample);
       }
     }
 

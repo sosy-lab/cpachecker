@@ -37,13 +37,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Queue;
+import java.util.SequencedSet;
 import java.util.Set;
+import java.util.function.Function;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.common.collect.PathCopyingPersistentTreeMap;
 import org.sosy_lab.common.collect.PersistentSortedMap;
 import org.sosy_lab.cpachecker.cfa.ast.AIdExpression;
+import org.sosy_lab.cpachecker.cfa.ast.AbstractSimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.cfa.model.FunctionEntryNode;
@@ -90,6 +92,7 @@ import org.sosy_lab.cpachecker.cpa.invariants.formula.Union;
 import org.sosy_lab.cpachecker.cpa.invariants.formula.Variable;
 import org.sosy_lab.cpachecker.cpa.invariants.variableselection.VariableSelection;
 import org.sosy_lab.cpachecker.exceptions.InvalidQueryException;
+import org.sosy_lab.cpachecker.util.ast.AstCfaRelation;
 import org.sosy_lab.cpachecker.util.expressions.And;
 import org.sosy_lab.cpachecker.util.expressions.ExpressionTree;
 import org.sosy_lab.cpachecker.util.expressions.ExpressionTrees;
@@ -155,7 +158,7 @@ public class InvariantsState
    * @param pVariableSelection the selected variables.
    * @param pMachineModel the machine model used.
    * @param pAbstractionState the abstraction information.
-   * @param pIncludeTypeInformation whether or not to include type information for exports.
+   * @param pIncludeTypeInformation whether to include type information for exports.
    */
   public InvariantsState(
       VariableSelection<CompoundInterval> pVariableSelection,
@@ -188,9 +191,9 @@ public class InvariantsState
    * @param pEnvironment the environment. This instance is reused and not copied.
    * @param pAssumptions additional assumptions about this state.
    * @param pOverflowDetected if an overflow has been detected.
-   * @param pIncludeTypeInformation whether or not to include type information for exports.
-   * @param pOverapproximatesUnsupportedFeature whether or not an unsupported feature is
-   *     over-approximated by this state.
+   * @param pIncludeTypeInformation whether to include type information for exports.
+   * @param pOverapproximatesUnsupportedFeature whether an unsupported feature is over-approximated
+   *     by this state.
    */
   private InvariantsState(
       VariableSelection<CompoundInterval> pVariableSelection,
@@ -363,8 +366,8 @@ public class InvariantsState
         result = result.assign(memoryLocation, allPossibleValuesFormula(varTypeInfo));
       }
     }
-    if (value instanceof Variable<?>) {
-      MemoryLocation valueMemoryLocation = ((Variable<?>) value).getMemoryLocation();
+    if (value instanceof Variable<?> variable) {
+      MemoryLocation valueMemoryLocation = variable.getMemoryLocation();
       if (valueMemoryLocation
               .getExtendedQualifiedName()
               .startsWith(pMemoryLocation.getExtendedQualifiedName() + "->")
@@ -971,7 +974,7 @@ public class InvariantsState
    *     correctness.
    * @param pNewVariableSelection the new variable selection
    * @return <code>true</code> if the state is still valid after the assumptions are made, <code>
-   *     false</code> otherwise.
+   * false</code> otherwise.
    */
   private InvariantsState assumeInternal(
       Collection<? extends BooleanFormula<CompoundInterval>> pAssumptions,
@@ -995,7 +998,7 @@ public class InvariantsState
    *     correctness.
    * @param pNewVariableSelection the new variable selection
    * @return <code>true</code> if the state is still valid after the assumptions are made, <code>
-   *     false</code> otherwise.
+   * false</code> otherwise.
    */
   private InvariantsState assumeInternal(
       BooleanFormula<CompoundInterval> pAssumption,
@@ -1117,21 +1120,43 @@ public class InvariantsState
   }
 
   @Override
-  public ExpressionTree<Object> getFormulaApproximation(
-      final FunctionEntryNode pFunctionEntryNode,
-      final CFANode pReferenceNode,
-      Optional<AIdExpression> pFunctionReturnVariable) {
+  public org.sosy_lab.java_smt.api.BooleanFormula getScopedFormulaApproximation(
+      FormulaManagerView pManager, FunctionEntryNode pFunctionScope) {
+    final ToBitvectorFormulaVisitor toBooleanFormulaVisitor =
+        new ToBitvectorFormulaVisitor(pManager, getFormulaResolver(), false);
     Predicate<NumeralFormula<CompoundInterval>> isInvalidVar =
         pFormula ->
-            pFormula instanceof Variable
-                && !isExportable(((Variable<?>) pFormula).getMemoryLocation(), pFunctionEntryNode);
-    Set<ExpressionTree<Object>> approximationsAsCode = new LinkedHashSet<>();
+            pFormula instanceof Variable<?> variable
+                && !isExportableInScope(variable.getMemoryLocation(), pFunctionScope);
+
+    SequencedSet<BooleanFormula<CompoundInterval>> filteredApproximations = new LinkedHashSet<>();
     for (BooleanFormula<CompoundInterval> approximation : getApproximationFormulas()) {
       approximation = replaceInvalid(approximation, isInvalidVar);
       Set<MemoryLocation> memLocs = approximation.accept(new CollectVarsVisitor<>());
       if (!memLocs.isEmpty()
+          && Iterables.all(memLocs, memloc -> isExportableInScope(memloc, pFunctionScope))) {
+        filteredApproximations.add(approximation);
+      }
+    }
+
+    return filteredApproximations.stream()
+        .map(approximation -> approximation.accept(toBooleanFormulaVisitor, getEnvironment()))
+        .filter(f -> f != null)
+        .collect(pManager.getBooleanFormulaManager().toConjunction());
+  }
+
+  ExpressionTree<Object> getFormulaApproximation(
+      final FunctionEntryNode pFunctionEntryNode,
+      Predicate<NumeralFormula<CompoundInterval>> pIsInvalidVarApproximationFormulas,
+      Function<String, String> pVariableNameConverter) {
+
+    SequencedSet<ExpressionTree<Object>> approximationsAsCode = new LinkedHashSet<>();
+    for (BooleanFormula<CompoundInterval> approximation : getApproximationFormulas()) {
+      approximation = replaceInvalid(approximation, pIsInvalidVarApproximationFormulas);
+      Set<MemoryLocation> memLocs = approximation.accept(new CollectVarsVisitor<>());
+      if (!memLocs.isEmpty()
           && Iterables.all(memLocs, memloc -> isExportable(memloc, pFunctionEntryNode))) {
-        ExpressionTree<Object> code = formulaToCode(approximation);
+        ExpressionTree<Object> code = formulaToCode(approximation, pVariableNameConverter);
         if (code != null) {
           approximationsAsCode.add(code);
         }
@@ -1139,15 +1164,16 @@ public class InvariantsState
     }
 
     final Set<MemoryLocation> safePointers = new HashSet<>();
-    isInvalidVar =
+    Predicate<NumeralFormula<CompoundInterval>> isInvalidVar =
         Predicates.or(
-            isInvalidVar,
+            pIsInvalidVarApproximationFormulas,
             pFormula -> {
-              if (pFormula instanceof Variable) {
-                return !safePointers.contains(((Variable<?>) pFormula).getMemoryLocation());
+              if (pFormula instanceof Variable<?> variable) {
+                return !safePointers.contains(variable.getMemoryLocation());
               }
               return !Iterables.any(pFormula.accept(COLLECT_VARS_VISITOR), this::isPointerOrArray);
             });
+
     Predicate<NumeralFormula<CompoundInterval>> isNonSingletonConstant =
         pFormula ->
             pFormula instanceof Constant
@@ -1185,7 +1211,8 @@ public class InvariantsState
         BooleanFormula<CompoundInterval> equality =
             InvariantsFormulaManager.INSTANCE.equal(otherVar, var);
         if (definitelyImplies(equality)) {
-          ExpressionTree<Object> code = formulaToCode(replaceInvalid(equality, isInvalidVar));
+          ExpressionTree<Object> code =
+              formulaToCode(replaceInvalid(equality, isInvalidVar), pVariableNameConverter);
           if (code != null) {
             approximationsAsCode.add(code);
           }
@@ -1195,10 +1222,79 @@ public class InvariantsState
     return And.of(approximationsAsCode);
   }
 
-  private ExpressionTree<Object> formulaToCode(BooleanFormula<CompoundInterval> pFormula) {
+  @Override
+  public ExpressionTree<Object> getFormulaApproximationAllVariablesInFunctionScope(
+      final FunctionEntryNode pFunctionEntryNode,
+      final CFANode pReferenceNode,
+      final MachineModel pMachineModel)
+      throws TranslationToExpressionTreeFailedException {
+
+    Predicate<NumeralFormula<CompoundInterval>> isInvalidVarFormulaApproximation =
+        pFormula ->
+            pFormula instanceof Variable<?> variable
+                && !isExportable(variable.getMemoryLocation(), pFunctionEntryNode);
+
+    return getFormulaApproximation(
+        pFunctionEntryNode, isInvalidVarFormulaApproximation, Function.identity());
+  }
+
+  @Override
+  public ExpressionTree<Object> getFormulaApproximationInputProgramInScopeVariables(
+      FunctionEntryNode pFunctionScope,
+      CFANode pLocation,
+      AstCfaRelation pAstCfaRelation,
+      boolean useOldKeywordForVariables,
+      MachineModel pMachineModel)
+      throws InterruptedException,
+          ReportingMethodNotImplementedException,
+          TranslationToExpressionTreeFailedException {
+    FluentIterable<AbstractSimpleDeclaration> variablesInScope =
+        ExpressionTreeReportingState.variablesInScope(pAstCfaRelation, pLocation);
+    Predicate<NumeralFormula<CompoundInterval>> isInvalidVarFormulaApproximation =
+        pFormula ->
+            pFormula instanceof Variable<?> variable
+                && (!isExportable(variable.getMemoryLocation(), pFunctionScope)
+                    || !variablesInScope.anyMatch(variableDeclaration ->
+                        variableDeclaration
+                            .getQualifiedName()
+                            .equals(variable.getMemoryLocation().getQualifiedName())));
+
+    return getFormulaApproximation(
+        pFunctionScope,
+        isInvalidVarFormulaApproximation,
+        varName -> {
+          String name = pAstCfaRelation.getNameInInputProgram(pLocation, varName);
+          return useOldKeywordForVariables ? ExpressionTreeReportingState.oldValueOf(name) : name;
+        });
+  }
+
+  @Override
+  public ExpressionTree<Object> getFormulaApproximationFunctionReturnVariableOnly(
+      FunctionEntryNode pFunctionScope,
+      AIdExpression pFunctionReturnVariable,
+      MachineModel pMachineModel)
+      throws InterruptedException,
+          ReportingMethodNotImplementedException,
+          TranslationToExpressionTreeFailedException {
+    Predicate<NumeralFormula<CompoundInterval>> isInvalidVarFormulaApproximation =
+        pFormula ->
+            pFormula instanceof Variable<?> variable
+                && (!isExportable(variable.getMemoryLocation(), pFunctionScope)
+                    || !pFunctionReturnVariable
+                        .getDeclaration()
+                        .getQualifiedName()
+                        .equals(variable.getMemoryLocation().getQualifiedName()));
+
+    return getFormulaApproximation(
+        pFunctionScope, isInvalidVarFormulaApproximation, Function.identity());
+  }
+
+  private ExpressionTree<Object> formulaToCode(
+      BooleanFormula<CompoundInterval> pFormula, Function<String, String> pVariableNameConverter) {
     return ExpressionTrees.cast(
         pFormula.accept(
-            new ToCodeFormulaVisitor(tools.evaluationVisitor, machineModel), getEnvironment()));
+            new ToCodeFormulaVisitor(tools.evaluationVisitor, machineModel, pVariableNameConverter),
+            getEnvironment()));
   }
 
   private ReplaceVisitor<CompoundInterval> getInvalidReplacementVisitor(
@@ -1212,8 +1308,8 @@ public class InvariantsState
       final Predicate<NumeralFormula<CompoundInterval>> pIsAlwaysInvalid) {
     final Predicate<NumeralFormula<CompoundInterval>> pIsPointerOrArray =
         pFormula1 ->
-            pFormula1 instanceof Variable
-                && isPointerOrArray(((Variable<?>) pFormula1).getMemoryLocation());
+            pFormula1 instanceof Variable<?> variable
+                && isPointerOrArray(variable.getMemoryLocation());
 
     if (pFormula instanceof LogicalAnd) {
       LogicalAnd<CompoundInterval> and = (LogicalAnd<CompoundInterval>) pFormula;
@@ -1263,12 +1359,12 @@ public class InvariantsState
       return pFormula;
     }
     CompoundInterval evaluated = pFormula.accept(tools.evaluationVisitor, environment);
-    if (!evaluated.isSingleton() && pFormula instanceof Variable) {
+    if (!evaluated.isSingleton() && pFormula instanceof Variable<?> variable) {
       // Try and replace the variable by a fitting value
       ReplaceVisitor<CompoundInterval> evaluateInvalidVars =
           new ReplaceVisitor<>(pIsInvalid, f -> replaceOrEvaluateInvalid(f, pIsInvalid));
 
-      MemoryLocation memoryLocation = ((Variable<?>) pFormula).getMemoryLocation();
+      MemoryLocation memoryLocation = variable.getMemoryLocation();
       NumeralFormula<CompoundInterval> value =
           getEnvironmentValue(pFormula.getTypeInfo(), memoryLocation);
       value = value.accept(evaluateInvalidVars);
@@ -1315,7 +1411,7 @@ public class InvariantsState
     if (includeTypeInformation) {
       formulas = Iterables.concat(formulas, getTypeInformationAsAssumptions());
     }
-    Set<BooleanFormula<CompoundInterval>> result = new LinkedHashSet<>();
+    SequencedSet<BooleanFormula<CompoundInterval>> result = new LinkedHashSet<>();
     for (BooleanFormula<CompoundInterval> formula : formulas) {
       if (formula != null
           && Iterables.all(
@@ -1332,7 +1428,7 @@ public class InvariantsState
     if (this == pObj) {
       return true;
     }
-    return pObj instanceof InvariantsState && equalsState((InvariantsState) pObj);
+    return pObj instanceof InvariantsState other && equalsState(other);
   }
 
   private boolean equalsState(InvariantsState pOther) {
@@ -1378,9 +1474,8 @@ public class InvariantsState
                     pInput -> {
                       MemoryLocation memoryLocation = pInput.getKey();
                       NumeralFormula<?> value = pInput.getValue();
-                      if (value instanceof Exclusion) {
-                        return String.format(
-                            "%s\u2260%s", memoryLocation, ((Exclusion<?>) value).getExcluded());
+                      if (value instanceof Exclusion<?> exclusion) {
+                        return String.format("%s\u2260%s", memoryLocation, exclusion.getExcluded());
                       }
                       return String.format("%s=%s", memoryLocation, value);
                     }),
@@ -1771,11 +1866,11 @@ public class InvariantsState
 
   private Set<Variable<CompoundInterval>> getVariables(
       final Predicate<MemoryLocation> pMemoryLocationPredicate) {
-    final Set<Variable<CompoundInterval>> result = new LinkedHashSet<>();
+    final SequencedSet<Variable<CompoundInterval>> result = new LinkedHashSet<>();
     Predicate<NumeralFormula<CompoundInterval>> pCondition =
         pFormula -> {
-          if (pFormula instanceof Variable) {
-            Variable<?> variable = (Variable<?>) pFormula;
+          if (pFormula instanceof Variable<?> variable) {
+
             MemoryLocation memoryLocation = variable.getMemoryLocation();
             return pMemoryLocationPredicate.apply(memoryLocation) && !result.contains(variable);
           }
@@ -1858,6 +1953,27 @@ public class InvariantsState
         || pMemoryLocation.getFunctionName().equals(functionName);
   }
 
+  private static boolean isExportableInScope(
+      final MemoryLocation pMemoryLocation, final FunctionEntryNode pFunctionScope) {
+    if (pMemoryLocation.getIdentifier().startsWith("__CPAchecker_TMP_")) {
+      return false;
+    }
+
+    if (pFunctionScope
+        .getReturnVariable()
+        .map(returnVar -> returnVar.getName().equals(pMemoryLocation.getIdentifier()))
+        .orElse(false)) {
+      return false;
+    }
+
+    if (!isExportable(pMemoryLocation)) {
+      return false;
+    }
+
+    return !pMemoryLocation.isOnFunctionStack()
+        || pMemoryLocation.getFunctionName().equals(pFunctionScope.getFunctionName());
+  }
+
   private static boolean isExportable(@Nullable MemoryLocation pMemoryLocation) {
     return pMemoryLocation != null
         && !pMemoryLocation.getIdentifier().contains("*")
@@ -1867,11 +1983,11 @@ public class InvariantsState
   }
 
   private static int compare(Number pOp1, Number pOp2) {
-    if (pOp1 instanceof BigInteger && pOp2 instanceof BigInteger) {
-      return ((BigInteger) pOp1).compareTo((BigInteger) pOp2);
+    if (pOp1 instanceof BigInteger op1 && pOp2 instanceof BigInteger op2) {
+      return op1.compareTo(op2);
     }
-    if (pOp1 instanceof BigDecimal && pOp2 instanceof BigDecimal) {
-      return ((BigDecimal) pOp1).compareTo((BigDecimal) pOp2);
+    if (pOp1 instanceof BigDecimal op1 && pOp2 instanceof BigDecimal op2) {
+      return op1.compareTo(op2);
     }
     if (isAssignableToLong(pOp1) && isAssignableToLong(pOp2)) {
       return Long.compare(pOp1.longValue(), pOp2.longValue());
@@ -1924,8 +2040,8 @@ public class InvariantsState
         return true;
       }
       // All tools are derived from the factory
-      return pObj instanceof Tools
-          && compoundIntervalManagerFactory.equals(((Tools) pObj).compoundIntervalManagerFactory);
+      return pObj instanceof Tools other
+          && compoundIntervalManagerFactory.equals(other.compoundIntervalManagerFactory);
     }
 
     @Override

@@ -12,17 +12,19 @@ import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 import static org.sosy_lab.cpachecker.cfa.model.CFANode.newDummyCFANode;
 
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
 import org.sosy_lab.cpachecker.cfa.model.BlankEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
+import org.sosy_lab.cpachecker.core.interfaces.AbstractStateWithLocation;
 import org.sosy_lab.cpachecker.cpa.arg.ARGState;
 import org.sosy_lab.cpachecker.cpa.location.LocationState;
 import org.sosy_lab.cpachecker.util.AbstractStates;
@@ -35,7 +37,7 @@ public class ARGPathTest {
 
   // for the full path and path iterator tests
   private List<CFAEdge> edges;
-  private List<CFAEdge> innerEdges;
+  private List<@Nullable CFAEdge> innerEdges;
   private static final int STATE_POS_1 = 0; // position of first ARGState in ARGPath
   private static final int STATE_POS_2 = 1; // position of second ARGState in ARGPath
   private static final int STATE_POS_3 = 4; // position of third ARGState in ARGPath
@@ -45,6 +47,20 @@ public class ARGPathTest {
   private ARGState lastARGState;
   private ARGPath path;
 
+  /**
+   * Mocks a {@link LocationState} at the given node. {@code getEdgesToChild} is a default method on
+   * {@link AbstractStateWithLocation}, so Mockito does not run its real logic unless told to;
+   * without this stub it silently returns nothing instead of walking the (stubbed) location node.
+   */
+  private static LocationState mockLocationState(CFANode pNode) {
+    LocationState mockState = Mockito.mock(LocationState.class);
+    Mockito.when(mockState.getLocationNode()).thenReturn(pNode);
+    Mockito.when(mockState.getLocationNodes()).thenReturn(Collections.singleton(pNode));
+    Mockito.when(mockState.getEdgesToChild(ArgumentMatchers.any(AbstractStateWithLocation.class)))
+        .thenCallRealMethod();
+    return mockState;
+  }
+
   @Before
   public void setup() {
     // setup for the builder tests
@@ -53,14 +69,12 @@ public class ARGPathTest {
             "", FileLocation.DUMMY, newDummyCFANode("test"), newDummyCFANode("test"), "test");
     edge.getSuccessor().addEnteringEdge(edge);
     edge.getPredecessor().addLeavingEdge(edge);
-    LocationState tmp = Mockito.mock(LocationState.class);
-    Mockito.when(tmp.getLocationNode()).thenReturn(edge.getPredecessor());
-    Mockito.when(tmp.getLocationNodes()).thenReturn(Collections.singleton(edge.getPredecessor()));
+    LocationState tmp = mockLocationState(edge.getPredecessor());
     state = new ARGState(tmp, null);
 
     // setup for the full path and path iterator tests
 
-    // Build a cfa-path, this is simply a chain of 10 edges
+    // Build a CFA-path, this is simply a chain of 10 edges
     edges = new ArrayList<>();
     CFANode firstNode = newDummyCFANode("test");
 
@@ -74,25 +88,12 @@ public class ARGPathTest {
     }
 
     // mock location states for ARGPath
-    LocationState firstState = Mockito.mock(LocationState.class);
-    Mockito.when(firstState.getLocationNode()).thenReturn(edges.get(STATE_POS_1).getPredecessor());
-    Mockito.when(firstState.getLocationNodes())
-        .thenReturn(Collections.singleton(edges.get(STATE_POS_1).getPredecessor()));
-    LocationState secondState = Mockito.mock(LocationState.class);
-    Mockito.when(secondState.getLocationNode()).thenReturn(edges.get(STATE_POS_2).getPredecessor());
-    Mockito.when(secondState.getLocationNodes())
-        .thenReturn(Collections.singleton(edges.get(STATE_POS_2).getPredecessor()));
-    LocationState thirdState = Mockito.mock(LocationState.class);
-    Mockito.when(thirdState.getLocationNode()).thenReturn(edges.get(STATE_POS_3).getPredecessor());
-    Mockito.when(thirdState.getLocationNodes())
-        .thenReturn(Collections.singleton(edges.get(STATE_POS_3).getPredecessor()));
+    LocationState firstState = mockLocationState(edges.get(STATE_POS_1).getPredecessor());
+    LocationState secondState = mockLocationState(edges.get(STATE_POS_2).getPredecessor());
+    LocationState thirdState = mockLocationState(edges.get(STATE_POS_3).getPredecessor());
 
     // last ARGState is the end of the CFA-path we created before
-    LocationState lastState = Mockito.mock(LocationState.class);
-    Mockito.when(lastState.getLocationNode())
-        .thenReturn(edges.get(edges.size() - 1).getSuccessor());
-    Mockito.when(lastState.getLocationNodes())
-        .thenReturn(Collections.singleton(edges.get(edges.size() - 1).getSuccessor()));
+    LocationState lastState = mockLocationState(edges.getLast().getSuccessor());
 
     // build argPath
     ARGPathBuilder builder = ARGPath.builder();
@@ -132,9 +133,7 @@ public class ARGPathTest {
   public void testDefaultBuilderBuild() {
     ARGPathBuilder builder = ARGPath.builder();
     builder.add(state, edge);
-    LocationState tmp = Mockito.mock(LocationState.class);
-    Mockito.when(tmp.getLocationNode()).thenReturn(edge.getSuccessor());
-    Mockito.when(tmp.getLocationNodes()).thenReturn(Collections.singleton(edge.getSuccessor()));
+    LocationState tmp = mockLocationState(edge.getSuccessor());
     ARGState secondState = new ARGState(tmp, null);
 
     List<ARGState> states = new ArrayList<>();
@@ -152,9 +151,7 @@ public class ARGPathTest {
   @Test
   public void testReverseBuilderBuild() {
     ARGPathBuilder builder = ARGPath.reverseBuilder();
-    LocationState tmp = Mockito.mock(LocationState.class);
-    Mockito.when(tmp.getLocationNode()).thenReturn(edge.getSuccessor());
-    Mockito.when(tmp.getLocationNodes()).thenReturn(Collections.singleton(edge.getSuccessor()));
+    LocationState tmp = mockLocationState(edge.getSuccessor());
     ARGState secondState = new ARGState(tmp, null);
     builder.add(secondState, edge);
 
@@ -200,7 +197,7 @@ public class ARGPathTest {
     PathIterator it = path.pathIterator();
     it.advance();
     assertThat(it.getPrefixInclusive())
-        .isEqualTo(ARGPath.builder().add(firstARGState, edges.get(0)).build(secondARGState));
+        .isEqualTo(ARGPath.builder().add(firstARGState, edges.getFirst()).build(secondARGState));
   }
 
   @Test
@@ -239,11 +236,6 @@ public class ARGPathTest {
     path.reversePathIterator().getSuffixExclusive();
   }
 
-  @SuppressFBWarnings(
-      value = "DE_MIGHT_IGNORE",
-      justification =
-          "We want the the excpetions to be thrown in the unit test,"
-              + " and we are sure that we can continue afterwards.")
   @Test
   public void testFullPathIterator() {
     // test fullPath iterator
@@ -252,7 +244,7 @@ public class ARGPathTest {
       assertThat(pathIt.getOutgoingEdge()).isEqualTo(edges.get(i));
 
       switch (i) {
-        case STATE_POS_1:
+        case STATE_POS_1 -> {
           assertThrows(
               "getPreviousAbstractState should throw"
                   + " while not having advanced the iterator by one position",
@@ -266,16 +258,16 @@ public class ARGPathTest {
                   + " while not having advanced the iterator by one position",
               IllegalStateException.class,
               pathIt::getPrefixExclusive);
-          break;
-        case STATE_POS_2:
+        }
+        case STATE_POS_2 -> {
           assertThat(pathIt.getPreviousAbstractState()).isEqualTo(firstARGState);
           assertThat(pathIt.getAbstractState()).isEqualTo(secondARGState);
           assertThat(pathIt.getNextAbstractState()).isEqualTo(thirdARGState);
           assertThat(pathIt.getPrefixInclusive().asStatesList())
               .containsExactly(firstARGState, secondARGState);
           assertThat(pathIt.getPrefixExclusive().asStatesList()).containsExactly(firstARGState);
-          break;
-        case STATE_POS_3:
+        }
+        case STATE_POS_3 -> {
           assertThat(pathIt.getPreviousAbstractState()).isEqualTo(secondARGState);
           assertThat(pathIt.getAbstractState()).isEqualTo(thirdARGState);
           assertThat(pathIt.getNextAbstractState()).isEqualTo(lastARGState);
@@ -283,8 +275,8 @@ public class ARGPathTest {
               .containsExactly(firstARGState, secondARGState, thirdARGState);
           assertThat(pathIt.getPrefixExclusive().asStatesList())
               .containsExactly(firstARGState, secondARGState);
-          break;
-        default:
+        }
+        default -> {
           assertThrows(
               "getAbstractState should throw while in the middle of a hole in the path",
               IllegalStateException.class,
@@ -304,7 +296,7 @@ public class ARGPathTest {
             assertThat(pathIt.getPrefixExclusive().asStatesList())
                 .containsExactly(firstARGState, secondARGState, thirdARGState);
           }
-          break;
+        }
       }
 
       pathIt.advance();
@@ -331,7 +323,7 @@ public class ARGPathTest {
       assertThat(pathIt.getOutgoingEdge()).isEqualTo(edges.get(i));
 
       switch (i) {
-        case STATE_POS_1:
+        case STATE_POS_1 -> {
           assertThrows(
               "getPreviousAbstractState should throw"
                   + " while not having advanced the iterator by one position",
@@ -339,18 +331,18 @@ public class ARGPathTest {
               pathIt::getPreviousAbstractState);
           assertThat(pathIt.getAbstractState()).isEqualTo(firstARGState);
           assertThat(pathIt.getNextAbstractState()).isEqualTo(secondARGState);
-          break;
-        case STATE_POS_2:
+        }
+        case STATE_POS_2 -> {
           assertThat(pathIt.getPreviousAbstractState()).isEqualTo(firstARGState);
           assertThat(pathIt.getAbstractState()).isEqualTo(secondARGState);
           assertThat(pathIt.getNextAbstractState()).isEqualTo(thirdARGState);
-          break;
-        case STATE_POS_3:
+        }
+        case STATE_POS_3 -> {
           assertThat(pathIt.getPreviousAbstractState()).isEqualTo(secondARGState);
           assertThat(pathIt.getAbstractState()).isEqualTo(thirdARGState);
           assertThat(pathIt.getNextAbstractState()).isEqualTo(lastARGState);
-          break;
-        default:
+        }
+        default -> {
           assertThrows(
               "getAbstractState should throw while in the middle of a whole in the path",
               IllegalStateException.class,
@@ -362,7 +354,7 @@ public class ARGPathTest {
             assertThat(pathIt.getPreviousAbstractState()).isEqualTo(thirdARGState);
             assertThat(pathIt.getNextAbstractState()).isEqualTo(lastARGState);
           }
-          break;
+        }
       }
 
       if (i > 0) {
@@ -390,7 +382,7 @@ public class ARGPathTest {
       assertThat(pathIt.getOutgoingEdge()).isEqualTo(edges.get(i));
 
       switch (i) {
-        case STATE_POS_1:
+        case STATE_POS_1 -> {
           assertThrows(
               "getPreviousAbstractState should throw"
                   + "while not having advanced the iterator by one position",
@@ -398,18 +390,18 @@ public class ARGPathTest {
               pathIt::getPreviousAbstractState);
           assertThat(pathIt.getAbstractState()).isEqualTo(firstARGState);
           assertThat(pathIt.getNextAbstractState()).isEqualTo(secondARGState);
-          break;
-        case STATE_POS_2:
+        }
+        case STATE_POS_2 -> {
           assertThat(pathIt.getPreviousAbstractState()).isEqualTo(firstARGState);
           assertThat(pathIt.getAbstractState()).isEqualTo(secondARGState);
           assertThat(pathIt.getNextAbstractState()).isEqualTo(thirdARGState);
-          break;
-        case STATE_POS_3:
+        }
+        case STATE_POS_3 -> {
           assertThat(pathIt.getPreviousAbstractState()).isEqualTo(secondARGState);
           assertThat(pathIt.getAbstractState()).isEqualTo(thirdARGState);
           assertThat(pathIt.getNextAbstractState()).isEqualTo(lastARGState);
-          break;
-        default:
+        }
+        default -> {
           assertThrows(
               "getAbstractState should throw while in the middle of a whole in the path",
               IllegalStateException.class,
@@ -421,7 +413,7 @@ public class ARGPathTest {
             assertThat(pathIt.getPreviousAbstractState()).isEqualTo(thirdARGState);
             assertThat(pathIt.getNextAbstractState()).isEqualTo(lastARGState);
           }
-          break;
+        }
       }
 
       if (i > 0) {
@@ -430,11 +422,6 @@ public class ARGPathTest {
     }
   }
 
-  @SuppressFBWarnings(
-      value = "DE_MIGHT_IGNORE",
-      justification =
-          "We want the the excpetions to be thrown in the unit test,"
-              + " and we are sure that we can continue afterwards.")
   @Test
   public void testReverseFullPathIterator2() {
     // go to the end of the reverse full iterator and then test rewind functionality
@@ -447,7 +434,7 @@ public class ARGPathTest {
       assertThat(pathIt.getOutgoingEdge()).isEqualTo(edges.get(i));
 
       switch (i) {
-        case STATE_POS_1:
+        case STATE_POS_1 -> {
           assertThrows(
               "getPreviousAbstractState should throw"
                   + " while not having advanced the iterator by one position",
@@ -461,16 +448,16 @@ public class ARGPathTest {
                   + " while not having advanced  the iterator by one position",
               IllegalStateException.class,
               pathIt::getPrefixExclusive);
-          break;
-        case STATE_POS_2:
+        }
+        case STATE_POS_2 -> {
           assertThat(pathIt.getPreviousAbstractState()).isEqualTo(firstARGState);
           assertThat(pathIt.getAbstractState()).isEqualTo(secondARGState);
           assertThat(pathIt.getNextAbstractState()).isEqualTo(thirdARGState);
           assertThat(pathIt.getPrefixInclusive().asStatesList())
               .containsExactly(firstARGState, secondARGState);
           assertThat(pathIt.getPrefixExclusive().asStatesList()).containsExactly(firstARGState);
-          break;
-        case STATE_POS_3:
+        }
+        case STATE_POS_3 -> {
           assertThat(pathIt.getPreviousAbstractState()).isEqualTo(secondARGState);
           assertThat(pathIt.getAbstractState()).isEqualTo(thirdARGState);
           assertThat(pathIt.getNextAbstractState()).isEqualTo(lastARGState);
@@ -478,8 +465,8 @@ public class ARGPathTest {
               .containsExactly(firstARGState, secondARGState, thirdARGState);
           assertThat(pathIt.getPrefixExclusive().asStatesList())
               .containsExactly(firstARGState, secondARGState);
-          break;
-        default:
+        }
+        default -> {
           assertThrows(
               "getAbstractState should throw while in the middle of a hole in the path",
               IllegalStateException.class,
@@ -499,7 +486,7 @@ public class ARGPathTest {
             assertThat(pathIt.getPrefixExclusive().asStatesList())
                 .containsExactly(firstARGState, secondARGState, thirdARGState);
           }
-          break;
+        }
       }
 
       pathIt.rewind();

@@ -75,8 +75,9 @@ import org.sosy_lab.cpachecker.util.LiveVariables;
 @Options(prefix = "precision.template", deprecatedPrefix = "cpa.lpi")
 public class TemplatePrecision implements Precision {
 
+  // TODO this is extremely inefficient because of Template.toString
   private static final Comparator<Template> TEMPLATE_COMPARATOR =
-      Comparator.<Template>comparingInt(template -> template.getLinearExpression().size())
+      Comparator.<Template>comparingInt(Template::size)
           .thenComparingInt(t -> t.toString().trim().startsWith("-") ? 1 : 0)
           .thenComparing(Template::toString);
 
@@ -277,26 +278,25 @@ public class TemplatePrecision implements Precision {
     return product.stream()
         .map(HashSet::new)
         .distinct() // Eliminate duplicates, and ensure that all combinations are unique.
-        .flatMap(
-            variables -> {
-              // For of every variable: instantiate with every coefficient.
-              List<List<LinearExpression<CIdExpression>>> out =
-                  Collections3.transformedImmutableListCopy(
-                      variables,
-                      x ->
-                          Collections3.transformedImmutableListCopy(
-                              allowedCoefficients, coeff -> LinearExpression.monomial(x, coeff)));
+        .flatMap(variables -> {
+          // For of every variable: instantiate with every coefficient.
+          List<List<LinearExpression<CIdExpression>>> out =
+              Collections3.transformedImmutableListCopy(
+                  variables,
+                  x ->
+                      Collections3.transformedImmutableListCopy(
+                          allowedCoefficients, coeff -> LinearExpression.monomial(x, coeff)));
 
-              // Convert to a list of all possible linear expressions.
-              Stream<LinearExpression<CIdExpression>> linearExpressions =
-                  Lists.cartesianProduct(out).stream()
-                      .map(l -> l.stream().reduce(LinearExpression.empty(), LinearExpression::add));
+          // Convert to a list of all possible linear expressions.
+          Stream<LinearExpression<CIdExpression>> linearExpressions =
+              Lists.cartesianProduct(out).stream()
+                  .map(l -> l.stream().reduce(LinearExpression.empty(), LinearExpression::add));
 
-              return filterRedundantExpressions(linearExpressions)
-                  .filter(this::hasSameType)
-                  .filter(t -> !t.isEmpty())
-                  .map(Template::of);
-            });
+          return filterRedundantExpressions(linearExpressions)
+              .filter(this::hasSameType)
+              .filter(t -> !t.isEmpty())
+              .map(Template::new);
+        });
   }
 
   private Stream<Template> generateDifferenceTemplates(Collection<CIdExpression> vars) {
@@ -306,7 +306,7 @@ public class TemplatePrecision implements Precision {
         .flatMap(v1 -> varExpression.stream().map(v2 -> v1.sub(v2)))
         .filter(this::hasSameType)
         .filter(t -> !t.isEmpty())
-        .map(Template::of);
+        .map(Template::new);
   }
 
   /**
@@ -320,16 +320,15 @@ public class TemplatePrecision implements Precision {
     Set<LinearExpression<CIdExpression>> linearExpressions =
         pLinearExpressions.collect(toImmutableSet());
     return linearExpressions.stream()
-        .filter(
-            l ->
-                linearExpressions.stream()
-                    .noneMatch(l2 -> l2 != l && existsAndMoreThanOne.test(l2.divide(l))));
+        .filter(l ->
+            linearExpressions.stream()
+                .noneMatch(l2 -> l2 != l && existsAndMoreThanOne.test(l2.divide(l))));
   }
 
   private static final Equivalence<CIdExpression> BASIC_TYPE_EQUIVALENCE =
       Equivalence.equals().onResultOf(x -> ((CSimpleType) x.getDeclaration().getType()).getType());
 
-  /** Check whether all variables inside a expression have the same type. */
+  /** Check whether all variables inside an expression have the same type. */
   private boolean hasSameType(LinearExpression<CIdExpression> expr) {
     return expr.getMap().keySet().stream()
         .allMatch(x -> BASIC_TYPE_EQUIVALENCE.equivalent(x, expr.iterator().next().getKey()));
@@ -347,7 +346,7 @@ public class TemplatePrecision implements Precision {
     Set<Template> templates = new HashSet<>();
 
     for (CFANode node : cfa.nodes()) {
-      for (CFAEdge edge : CFAUtils.leavingEdges(node)) {
+      for (CFAEdge edge : node.getLeavingEdges()) {
         String statement = edge.getRawStatement();
         Optional<LinearExpression<CIdExpression>> template = Optional.empty();
 
@@ -355,7 +354,7 @@ public class TemplatePrecision implements Precision {
         // do not hardcode the function names.
         if (statement.contains(ASSERT_H_FUNC_NAME) && edge instanceof CStatementEdge) {
 
-          for (CFAEdge enteringEdge : CFAUtils.enteringEdges(node)) {
+          for (CFAEdge enteringEdge : node.getEnteringEdges()) {
             if (enteringEdge instanceof CAssumeEdge assumeEdge) {
               CExpression expression = assumeEdge.getExpression();
 
@@ -369,18 +368,17 @@ public class TemplatePrecision implements Precision {
           if (callEdge.getArguments().isEmpty()) {
             continue;
           }
-          CExpression expression = callEdge.getArguments().get(0);
+          CExpression expression = callEdge.getArguments().getFirst();
           template = expressionToSingleTemplate(expression);
         }
 
         // Add template and its negation.
         template
             .filter(t -> !t.isEmpty())
-            .ifPresent(
-                t -> {
-                  templates.add(Template.of(t));
-                  templates.add(Template.of(t.negate()));
-                });
+            .ifPresent(t -> {
+              templates.add(new Template(t));
+              templates.add(new Template(t.negate()));
+            });
       }
     }
     return templates;
@@ -395,7 +393,7 @@ public class TemplatePrecision implements Precision {
       return true;
     }
     LiveVariables liveVariables = cfa.getLiveVariables().orElseThrow();
-    for (Entry<CIdExpression, Rational> e : t.getLinearExpression()) {
+    for (Entry<CIdExpression, Rational> e : t.linearExpression()) {
       CIdExpression id = e.getKey();
       if (varFiltering == VarFilteringStrategy.ONE_LIVE
           && !liveVariables.isVariableLive(id.getDeclaration(), node)) {
@@ -416,28 +414,32 @@ public class TemplatePrecision implements Precision {
     return CFAUtils.allEdges(cfa).stream()
         .flatMap(edge -> extractTemplatesFromEdge(edge).stream())
         .filter(t -> t.size() >= 1)
-        .map(Template::of)
+        .map(Template::new)
         .collect(toImmutableSet());
   }
 
   private Collection<LinearExpression<CIdExpression>> extractTemplatesFromEdge(CFAEdge edge) {
     switch (edge.getEdgeType()) {
-      case ReturnStatementEdge:
+      case ReturnStatementEdge -> {
         CReturnStatementEdge e = (CReturnStatementEdge) edge;
         if (e.getExpression().isPresent()) {
           return expressionToTemplate(e.getExpression().orElseThrow());
         }
-        break;
-      case FunctionCallEdge:
+      }
+      case FunctionCallEdge -> {
         CFunctionCallEdge callEdge = (CFunctionCallEdge) edge;
         return from(callEdge.getArguments()).transformAndConcat(this::expressionToTemplate).toSet();
-      case AssumeEdge:
+      }
+      case AssumeEdge -> {
         CAssumeEdge assumeEdge = (CAssumeEdge) edge;
         return expressionToTemplate(assumeEdge.getExpression());
-      case StatementEdge:
+      }
+      case StatementEdge -> {
         return extractTemplatesFromStatementEdge((CStatementEdge) edge);
-      default:
+      }
+      default -> {
         // nothing to do here
+      }
     }
     return ImmutableSet.of();
   }
@@ -445,11 +447,11 @@ public class TemplatePrecision implements Precision {
   private Collection<LinearExpression<CIdExpression>> extractTemplatesFromStatementEdge(
       CStatementEdge edge) {
     CStatement statement = edge.getStatement();
-    if (statement instanceof CExpressionStatement) {
-      return expressionToTemplate(((CExpressionStatement) statement).getExpression());
-    } else if (statement instanceof CExpressionAssignmentStatement) {
+    if (statement instanceof CExpressionStatement cExpressionStatement) {
+      return expressionToTemplate(cExpressionStatement.getExpression());
+    } else if (statement instanceof CExpressionAssignmentStatement assignment) {
       Set<LinearExpression<CIdExpression>> out = new HashSet<>();
-      CExpressionAssignmentStatement assignment = (CExpressionAssignmentStatement) statement;
+
       CLeftHandSide lhs = assignment.getLeftHandSide();
       if (lhs instanceof CIdExpression id) {
         out.addAll(expressionToTemplate(assignment.getRightHandSide()));
@@ -490,14 +492,14 @@ public class TemplatePrecision implements Precision {
       // Special handling for constants and multiplication.
       if (operator == BinaryOperator.MULTIPLY && (templateA.isPresent() || templateB.isPresent())) {
 
-        if (operand1 instanceof CIntegerLiteralExpression && templateB.isPresent()) {
+        if (operand1 instanceof CIntegerLiteralExpression cIntegerLiteralExpression
+            && templateB.isPresent()) {
 
-          return Optional.of(
-              useCoeff((CIntegerLiteralExpression) operand1, templateB.orElseThrow()));
-        } else if (operand2 instanceof CIntegerLiteralExpression && templateA.isPresent()) {
+          return Optional.of(useCoeff(cIntegerLiteralExpression, templateB.orElseThrow()));
+        } else if (operand2 instanceof CIntegerLiteralExpression cIntegerLiteralExpression
+            && templateA.isPresent()) {
 
-          return Optional.of(
-              useCoeff((CIntegerLiteralExpression) operand2, templateA.orElseThrow()));
+          return Optional.of(useCoeff(cIntegerLiteralExpression, templateA.orElseThrow()));
         } else {
           return Optional.empty();
         }
@@ -635,7 +637,7 @@ public class TemplatePrecision implements Precision {
     if (t.size() == 1) {
       return false;
     }
-    for (Entry<CIdExpression, Rational> e : t.getLinearExpression()) {
+    for (Entry<CIdExpression, Rational> e : t.linearExpression()) {
 
       // Do not add templates whose coefficients are already overflowing.
       if (templateToFormulaConversionManager.isOverflowing(t, e.getValue())) {
@@ -649,14 +651,13 @@ public class TemplatePrecision implements Precision {
   }
 
   private Collection<ASimpleDeclaration> getVarsForNode(CFANode node) {
-    if (varFiltering == VarFilteringStrategy.ALL_LIVE) {
-      return Sets.union(
-          cfa.getLiveVariables().orElseThrow().getLiveVariablesForNode(node),
-          functionParameters.get(node.getFunctionName()));
-    } else if (varFiltering == VarFilteringStrategy.INTERPOLATION_BASED) {
-      return varsInInterpolant.get(node);
-    } else {
-      return allVariables;
-    }
+    return switch (varFiltering) {
+      case ALL_LIVE ->
+          Sets.union(
+              cfa.getLiveVariables().orElseThrow().getLiveVariablesForNode(node),
+              functionParameters.get(node.getFunctionName()));
+      case INTERPOLATION_BASED -> varsInInterpolant.get(node);
+      default -> allVariables;
+    };
   }
 }

@@ -11,26 +11,21 @@ package org.sosy_lab.cpachecker.core.algorithm;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Iterators;
 import com.google.common.collect.PeekingIterator;
-import com.google.common.collect.Sets;
 import com.google.common.io.ByteStreams;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
-import java.lang.management.ManagementFactory;
-import java.lang.management.ThreadMXBean;
 import java.nio.channels.ClosedByInterruptException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.common.ShutdownManager;
@@ -44,7 +39,6 @@ import org.sosy_lab.common.configuration.InvalidConfigurationException;
 import org.sosy_lab.common.configuration.Option;
 import org.sosy_lab.common.configuration.Options;
 import org.sosy_lab.common.log.LogManager;
-import org.sosy_lab.common.time.TimeSpan;
 import org.sosy_lab.common.time.Timer;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
@@ -55,13 +49,13 @@ import org.sosy_lab.cpachecker.core.algorithm.pcc.PartialARGsCombiner;
 import org.sosy_lab.cpachecker.core.defaults.MultiStatistics;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.interfaces.Statistics;
-import org.sosy_lab.cpachecker.core.interfaces.StatisticsProvider;
 import org.sosy_lab.cpachecker.core.reachedset.AggregatedReachedSets;
 import org.sosy_lab.cpachecker.core.reachedset.ForwardingReachedSet;
 import org.sosy_lab.cpachecker.core.reachedset.HistoryForwardingReachedSet;
 import org.sosy_lab.cpachecker.core.reachedset.ReachedSet;
 import org.sosy_lab.cpachecker.core.reachedset.UnmodifiableReachedSet;
 import org.sosy_lab.cpachecker.core.specification.Specification;
+import org.sosy_lab.cpachecker.cpa.threading.ThreadingTransferRelation;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
 import org.sosy_lab.cpachecker.exceptions.CounterexampleAnalysisFailed;
 import org.sosy_lab.cpachecker.exceptions.InfeasibleCounterexampleException;
@@ -76,20 +70,9 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
 
     private final List<String> algorithms;
     private int noOfAlgorithmsUsed = 0;
-    private int noOfcurrentAlgorithm = 0;
     private Timer totalTime = new Timer();
 
-    private long cpuTime = 0;
-    private long cpuTimeStart = 0;
-    private ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean();
-
-    private final ByteArrayOutputStream intermediateStatisticsBuffer = new ByteArrayOutputStream();
-
-    @SuppressWarnings("checkstyle:IllegalInstantiation") // ok for statistics
-    private final PrintStream intermediateStatisticsBufferPrintStream =
-        new PrintStream(intermediateStatisticsBuffer, false, StandardCharsets.UTF_8);
-
-    public RestartAlgorithmStatistics(List<String> pAlgorithms, LogManager pLogger) {
+    RestartAlgorithmStatistics(List<String> pAlgorithms, LogManager pLogger) {
       super(pLogger);
       algorithms = pAlgorithms;
     }
@@ -98,7 +81,6 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
     public void resetSubStatistics() {
       super.resetSubStatistics();
       totalTime = new Timer();
-      cpuTime = 0;
     }
 
     @Override
@@ -106,29 +88,14 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
       return "Restart Algorithm";
     }
 
-    private void startTimer() {
-      totalTime.start();
-      cpuTimeStart = threadMXBean.getCurrentThreadCpuTime();
-    }
+    private void printIntermediateStatistics(PrintStream out, Result result, ReachedSet reached) {
 
-    private void stopTimer() {
-      totalTime.stop();
-      cpuTime = threadMXBean.getCurrentThreadCpuTime() - cpuTimeStart;
-    }
-
-    private void printIntermediateStatistics(
-        PrintStream out, Result result, UnmodifiableReachedSet reached) {
-
-      String text = "Statistics for algorithm " + noOfcurrentAlgorithm + " of " + algorithms.size();
+      String text = "Statistics for algorithm " + noOfAlgorithmsUsed + " of " + algorithms.size();
       out.println(text);
       out.println("=".repeat(text.length()));
 
       printSubStatistics(out, result, reached);
       out.println();
-    }
-
-    public void bufferIntermediateStatistics(Result result, ReachedSet reached) {
-      printIntermediateStatistics(intermediateStatisticsBufferPrintStream, result, reached);
     }
 
     @Override
@@ -138,13 +105,7 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
       out.println("Number of algorithms used:        " + noOfAlgorithmsUsed);
       out.println("Last algorithm used:        " + getLastAlgorithmUsed());
 
-      try {
-        intermediateStatisticsBuffer.writeTo(out);
-      } catch (IOException e1) {
-        // Should not happen, as we use a PrintStream
-      }
-
-      printIntermediateStatistics(out, result, reached);
+      printSubStatistics(out, result, reached);
     }
 
     private String getLastAlgorithmUsed() {
@@ -157,13 +118,7 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
 
     private void printSubStatistics(
         PrintStream out, Result result, UnmodifiableReachedSet reached) {
-      out.println("Total time for algorithm " + noOfcurrentAlgorithm + ": " + totalTime);
-      out.println(
-          "Thread CPU time for algorithm "
-              + noOfcurrentAlgorithm
-              + ": "
-              + TimeSpan.of(cpuTime, TimeUnit.NANOSECONDS).formatAs(TimeUnit.SECONDS));
-
+      out.println("Total time for algorithm " + noOfAlgorithmsUsed + ": " + totalTime);
       super.printStatistics(out, result, reached);
     }
   }
@@ -194,12 +149,6 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
           "print the statistics of each component of the restart algorithm"
               + " directly after the components computation is finished")
   private boolean printIntermediateStatistics = true;
-
-  @Option(
-      secure = true,
-      description =
-          "print the intermediate statistics only at the end with the rest of the statistics")
-  private boolean delayIntermediateStatistics = false;
 
   @Option(
       secure = true,
@@ -310,8 +259,7 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
     final List<ConfigurableProgramAnalysis> cpasToClose = new ArrayList<>();
 
     while (configFilesIterator.hasNext()) {
-      stats.startTimer();
-      stats.noOfcurrentAlgorithm = stats.noOfAlgorithmsUsed + 1;
+      stats.totalTime.start();
 
       @Nullable ConfigurableProgramAnalysis currentCpa = null;
       ReachedSet currentReached;
@@ -323,7 +271,7 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
         logger.logf(
             Level.INFO,
             "Loading analysis %d from file %s ...",
-            stats.noOfcurrentAlgorithm,
+            stats.noOfAlgorithmsUsed + 1,
             singleConfigFileName);
 
         try {
@@ -341,38 +289,29 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
           currentCpa = currentAlg.cpa();
           currentReached = currentAlg.reached();
         } catch (InvalidConfigurationException e) {
-          logger.logUserException(
-              Level.WARNING,
-              e,
-              "Skipping one analysis because the configuration file "
-                  + singleConfigFileName
-                  + " is invalid");
-          continue;
+          throw new CPAException(
+              "Cannot instantiate analysis %d from %s because config is invalid: %s"
+                  .formatted(stats.noOfAlgorithmsUsed + 1, singleConfigFileName, e.getMessage()),
+              e);
         } catch (IOException e) {
-          String message =
-              "Skipping one analysis because the configuration file "
-                  + singleConfigFileName
-                  + " could not be read";
           if (shutdownNotifier.shouldShutdown() && e instanceof ClosedByInterruptException) {
-            logger.log(Level.WARNING, message);
-          } else {
-            logger.logUserException(Level.WARNING, e, message);
+            logger.logDebugException(e);
+            shutdownNotifier.shutdownIfNecessary();
           }
-          continue;
+          throw new CPAException(
+              "Cannot instantiate analysis %d from %s because config file could not be read: %s"
+                  .formatted(stats.noOfAlgorithmsUsed + 1, singleConfigFileName, e.getMessage()),
+              e);
         }
 
-        if (reached instanceof HistoryForwardingReachedSet) {
-          ((HistoryForwardingReachedSet) reached).saveCPA(currentCpa);
+        if (reached instanceof HistoryForwardingReachedSet historyForwardingReachedSet) {
+          historyForwardingReachedSet.saveCPA(currentCpa);
         }
         reached.setDelegate(currentReached);
 
-        if (currentAlgorithm instanceof StatisticsProvider) {
-          ((StatisticsProvider) currentAlgorithm).collectStatistics(stats.getSubStatistics());
-        }
         shutdownNotifier.shutdownIfNecessary();
 
         stats.noOfAlgorithmsUsed++;
-        stats.noOfcurrentAlgorithm = stats.noOfAlgorithmsUsed;
 
         // run algorithm
         registerReachedSetUpdateListeners();
@@ -423,7 +362,8 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
               configFilesIterator,
               LastAnalysisResult.FAILED,
               e.getMessage().contains("recursion"),
-              e.getMessage().contains("pthread_create"));
+              ThreadingTransferRelation.FUNCTIONS_REQUIRING_THREADING.stream()
+                  .anyMatch(e.getMessage()::contains));
 
           if (e instanceof CounterexampleAnalysisFailed
               || e instanceof RefinementFailedException
@@ -453,8 +393,8 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
         unregisterReachedSetUpdateListeners();
         singleShutdownManager.getNotifier().unregister(logShutdownListener);
         singleShutdownManager.requestShutdown(
-            "Analysis terminated"); // shutdown any remaining components
-        stats.stopTimer();
+            "Analysis terminated"); // shut down any remaining components
+        stats.totalTime.stop();
       }
 
       shutdownNotifier.shutdownIfNecessary();
@@ -484,9 +424,9 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
   }
 
   /**
-   * Advance the given iterator by skipping over analyses where the usage condition does not match,
-   * such that the next entry in the iterator is the next analysis that should be used or the
-   * iterator is empty.
+   * Advance the given iterator by skipping analyses where the usage condition does not match, such
+   * that the next entry in the iterator is the next analysis that should be used or the iterator is
+   * empty.
    */
   private void skipNextAnalysesIfRequired(
       final PeekingIterator<AnnotatedValue<Path>> configFilesIterator,
@@ -536,11 +476,7 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
   @SuppressForbidden("System.out is correct for statistics")
   private void printIntermediateStatistics(ReachedSet currentReached) {
     if (printIntermediateStatistics) {
-      if (delayIntermediateStatistics) {
-        stats.bufferIntermediateStatistics(Result.UNKNOWN, currentReached);
-      } else {
-        stats.printIntermediateStatistics(System.out, Result.UNKNOWN, currentReached);
-      }
+      stats.printIntermediateStatistics(System.out, Result.UNKNOWN, currentReached);
     } else {
       @SuppressWarnings("checkstyle:IllegalInstantiation") // ok for statistics
       final PrintStream dummyStream = new PrintStream(ByteStreams.nullOutputStream());
@@ -573,7 +509,7 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
         pCfa,
         singleShutdownManager,
         aggregateReached,
-        Sets.newHashSet("restartAlgorithm.configFiles", "analysis.restartAfterUnknown"),
+        ImmutableSet.of("restartAlgorithm.configFiles", "analysis.restartAfterUnknown"),
         stats.getSubStatistics());
   }
 
@@ -583,9 +519,6 @@ public class RestartAlgorithm extends NestingAlgorithm implements ReachedSetUpda
 
   @Override
   public void collectStatistics(Collection<Statistics> pStatsCollection) {
-    if (currentAlgorithm instanceof StatisticsProvider) {
-      ((StatisticsProvider) currentAlgorithm).collectStatistics(pStatsCollection);
-    }
     pStatsCollection.add(stats);
   }
 

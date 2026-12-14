@@ -35,6 +35,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.SequencedSet;
 import java.util.Set;
 import java.util.logging.Level;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -67,6 +68,7 @@ import org.sosy_lab.cpachecker.cfa.model.c.CAssumeEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CDeclarationEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CFunctionEntryNode;
 import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
+import org.sosy_lab.cpachecker.cfa.types.c.CSimpleType;
 import org.sosy_lab.cpachecker.core.CPAcheckerResult;
 import org.sosy_lab.cpachecker.core.CPAcheckerResult.Result;
 import org.sosy_lab.cpachecker.core.algorithm.Algorithm;
@@ -108,6 +110,7 @@ import org.sosy_lab.cpachecker.util.CPAs;
 import org.sosy_lab.cpachecker.util.LoopStructure;
 import org.sosy_lab.cpachecker.util.LoopStructure.Loop;
 import org.sosy_lab.cpachecker.util.predicates.smt.FormulaManagerView;
+import org.sosy_lab.cpachecker.util.variableclassification.VariableClassification;
 import org.sosy_lab.java_smt.api.BooleanFormula;
 
 /** Algorithm that uses a safety-analysis to prove (non-)termination. */
@@ -140,6 +143,13 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
   @Option(
       secure = true,
       description =
+          "Consider variables with unsigned types in ranking function synthesis.This can lead to"
+              + " unsound results as LassoRanker assumes infinite domain for these variables.")
+  private boolean ignoreOverflowsForUnsignedVariables = false;
+
+  @Option(
+      secure = true,
+      description =
           "consider counterexamples for loops for which only pointer variables are relevant or"
               + " which check that pointer is unequal to null pointer to be imprecise")
   private boolean useCexImpreciseHeuristic = false;
@@ -152,6 +162,9 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
   private final LogManager logger;
   private final ShutdownNotifier shutdownNotifier;
   private final CFA cfa;
+  // The CFA of the input program. The analysis may work on a copy of it
+  // (analysis.algorithm.copyCFA).
+  private final CFA originalCfa;
   private final ReachedSetFactory reachedSetFactory;
   private final Algorithm safetyAlgorithm;
   private final ConfigurableProgramAnalysis safetyCPA;
@@ -168,6 +181,7 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
       LogManager pLogger,
       ShutdownNotifier pShutdownNotifier,
       CFA pCfa,
+      CFA pOriginalCfa,
       ReachedSetFactory pReachedSetFactory,
       AggregatedReachedSetManager pAggregatedReachedSetManager,
       Algorithm pSafetyAlgorithm,
@@ -177,13 +191,14 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
     logger = checkNotNull(pLogger);
     shutdownNotifier = pShutdownNotifier;
     cfa = checkNotNull(pCfa);
-    reachedSetFactory = checkNotNull(pReachedSetFactory);
+    originalCfa = checkNotNull(pOriginalCfa);
     aggregatedReachedSetManager = checkNotNull(pAggregatedReachedSetManager);
     safetyAlgorithm = checkNotNull(pSafetyAlgorithm);
     safetyCPA = checkNotNull(pSafetyCPA);
+    reachedSetFactory = checkNotNull(pReachedSetFactory);
 
     TerminationCPA terminationCpa =
-        CPAs.retrieveCPAOrFail(pSafetyCPA, TerminationCPA.class, TerminationAlgorithm.class);
+        CPAs.retrieveCPAOrFail(safetyCPA, TerminationCPA.class, TerminationAlgorithm.class);
     terminationInformation = terminationCpa.getTerminationInformation();
 
     DeclarationCollectionCFAVisitor visitor = new DeclarationCollectionCFAVisitor();
@@ -195,14 +210,14 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
 
     LoopStructure loopStructure =
         cfa.getLoopStructure()
-            .orElseThrow(
-                () ->
-                    new InvalidConfigurationException(
-                        "Loop structure is not present, but required for termination analysis."));
+            .orElseThrow(() ->
+                new InvalidConfigurationException(
+                    "Loop structure is not present, but required for termination analysis."));
 
     statistics =
-        new TerminationStatistics(pConfig, logger, loopStructure.getAllLoops().size(), pCfa);
-    lassoAnalysis = LassoAnalysis.create(pLogger, pConfig, pShutdownNotifier, pCfa, statistics);
+        new TerminationStatistics(
+            pConfig, logger, loopStructure.getAllLoops().size(), cfa, originalCfa);
+    lassoAnalysis = LassoAnalysis.create(pLogger, pConfig, pShutdownNotifier, cfa, statistics);
   }
 
   @Override
@@ -221,7 +236,6 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
     statistics.algorithmStarted();
     try {
       return run0(pReachedSet);
-
     } finally {
       statistics.algorithmFinished();
     }
@@ -258,6 +272,23 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
       CPAcheckerResult.Result loopTermination =
           proveLoopTermination(pReachedSet, loop, initialLocation);
 
+      if (!ignoreOverflowsForUnsignedVariables && loopTermination == Result.TRUE) {
+        // LassoRanker handles unsigned types incorrectly as it does not account for overflows
+        for (CVariableDeclaration variable : getRelevantVariables(loop)) {
+          if (variable.getType().getCanonicalType() instanceof CSimpleType pType
+              && !cfa.getMachineModel().isSigned(pType)
+              && mayInfluenceControlFlow(variable)) {
+            // We cannot determine the loop terminating because it contains unsigned integers and
+            // the analysis is possibly unsound.
+            logger.log(
+                WARNING,
+                "The program contains variables with unsigned type, so, the program cannot be"
+                    + " proven terminating.");
+            status = status.withSound(false);
+          }
+        }
+      }
+
       if (loopTermination == Result.FALSE) {
         logger.logf(Level.FINE, "Proved non-termination of %s.", loop);
         return AlgorithmStatus.UNSOUND_AND_PRECISE;
@@ -276,6 +307,10 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
 
     // We did not find a non-terminating loop.
     logger.log(Level.INFO, "Termination algorithm did not find a non-terminating loop.");
+    if (status.isSound()) {
+      // Check the supporting invariants for the export now, while the analysis is still running
+      statistics.confirmSupportingInvariants(originalCfa, shutdownNotifier);
+    }
     while (status.isSound() && pReachedSet.hasWaitingState()) {
       pReachedSet.popFromWaitlist();
     }
@@ -285,7 +320,7 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
   private Result proveLoopTermination(ReachedSet pReachedSet, Loop pLoop, CFANode initialLocation)
       throws CPAException, InterruptedException {
 
-    logger.logf(Level.FINE, "Prooving (non)-termination of %s", pLoop);
+    logger.logf(Level.FINE, "Proving (non)-termination of %s", pLoop);
     Set<RankingRelation> rankingRelations = new HashSet<>();
     int totalRepeatedRankingFunctions = 0;
     int repeatedRankingFunctionsSinceSuccessfulIteration = 0;
@@ -393,8 +428,8 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
         return Result.UNKNOWN;
       } else {
         for (CFAEdge edge : pLoop.getOutgoingEdges()) {
-          if (edge instanceof CAssumeEdge
-              && possiblyNotEqualsNullPointer(((CAssumeEdge) edge).getExpression())) {
+          if (edge instanceof CAssumeEdge cAssumeEdge
+              && possiblyNotEqualsNullPointer(cAssumeEdge.getExpression())) {
             return Result.UNKNOWN;
           }
         }
@@ -450,7 +485,7 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
 
   private boolean isBitwiseBinaryOperation(BinaryOperator pOperator) {
     return switch (pOperator) {
-      case BINARY_AND, BINARY_XOR, BINARY_OR -> true;
+      case BITWISE_AND, BITWISE_XOR, BITWISE_OR -> true;
       default -> false;
     };
   }
@@ -475,8 +510,8 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
   }
 
   private boolean containsEqualFactors(CRightHandSide pExpression, Set<CIdExpression> pFactors) {
-    if (pExpression instanceof CIdExpression) {
-      if (!pFactors.add((CIdExpression) pExpression)) {
+    if (pExpression instanceof CIdExpression cIdExpression) {
+      if (!pFactors.add(cIdExpression)) {
         // The expression was not added to the set because there is already one that is equal
         return true;
       }
@@ -509,9 +544,9 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
   private boolean possiblyNotEqualsNullPointer(final CExpression expr) {
     if (expr instanceof CBinaryExpression binExpr) {
       if (binExpr.getOperator() == BinaryOperator.NOT_EQUALS
-          && binExpr.getOperand2() instanceof CCastExpression
+          && binExpr.getOperand2() instanceof CCastExpression cCastExpression
           && binExpr.getOperand2().getExpressionType() instanceof CPointerType
-          && ((CCastExpression) binExpr.getOperand2()).getOperand() instanceof CLiteralExpression) {
+          && cCastExpression.getOperand() instanceof CLiteralExpression) {
         return true;
       }
     }
@@ -545,7 +580,7 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
     private final FormulaManagerView fmgr;
     private final BooleanFormula invariant;
 
-    public TerminationInvariantSupplierState(
+    TerminationInvariantSupplierState(
         CFANode pLocation, BooleanFormula pInvariant, FormulaManagerView pFmgr) {
       location = checkNotNull(pLocation);
       invariant = checkNotNull(pInvariant);
@@ -558,6 +593,37 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
     }
 
     @Override
+    public BooleanFormula getScopedFormulaApproximation(
+        FormulaManagerView pManager, final FunctionEntryNode pFunctionScope) {
+      try {
+        return pManager.renameFreeVariablesAndUFs(
+            pManager.translateFrom(
+                fmgr.filterLiterals(
+                    invariant,
+                    literal -> {
+                      for (String name : fmgr.extractVariableNames(literal)) {
+                        if (name.contains("::")
+                            && !name.startsWith(pFunctionScope.getFunctionName())) {
+                          return false;
+                        }
+                      }
+                      return true;
+                    }),
+                fmgr),
+            name -> {
+              int separatorIndex = name.indexOf("::");
+              if (separatorIndex >= 0) {
+                return name.substring(separatorIndex + 2);
+              } else {
+                return name;
+              }
+            });
+      } catch (InterruptedException e) {
+        return pManager.getBooleanFormulaManager().makeTrue();
+      }
+    }
+
+    @Override
     public CFANode getLocationNode() {
       return location;
     }
@@ -566,6 +632,20 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
     public String toString() {
       return TerminationInvariantSupplierState.class.getSimpleName() + "[" + invariant + "]";
     }
+  }
+
+  /**
+   * Returns whether the value of {@code pVariable} may influence a branch of the original program.
+   * Wrap-arounds of other variables cannot change the termination behavior.
+   */
+  private boolean mayInfluenceControlFlow(CVariableDeclaration pVariable) {
+    Optional<VariableClassification> varClassification = originalCfa.getVarClassification();
+    if (varClassification.isEmpty()) {
+      return true;
+    }
+    String name = pVariable.getQualifiedName();
+    return varClassification.orElseThrow().getRelevantVariables().contains(name)
+        || varClassification.orElseThrow().getAddressedVariables().contains(name);
   }
 
   private Set<CVariableDeclaration> getRelevantVariables(Loop pLoop) {
@@ -691,21 +771,12 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
       throws InterruptedException {
 
     switch (resetReachedSetStrategy) {
-      case REMOVE_TARGET_STATE:
+      case REMOVE_TARGET_STATE -> {
         pTargetState.getParents().forEach(pReachedSet::reAddToWaitlist);
         removeTargetState(pReachedSet, pTargetState);
-        break;
-
-      case REMOVE_LOOP:
-        removeLoop(pReachedSet, pTargetState);
-        break;
-
-      case RESET:
-        resetReachedSet(pReachedSet, pInitialLocation);
-        break;
-
-      default:
-        throw new AssertionError(resetReachedSetStrategy);
+      }
+      case REMOVE_LOOP -> removeLoop(pReachedSet, pTargetState);
+      case RESET -> resetReachedSet(pReachedSet, pInitialLocation);
     }
   }
 
@@ -775,7 +846,7 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
 
   private static class DeclarationCollectionCFAVisitor extends DefaultCFAVisitor {
 
-    private final Set<CVariableDeclaration> globalDeclarations = new LinkedHashSet<>();
+    private final SequencedSet<CVariableDeclaration> globalDeclarations = new LinkedHashSet<>();
 
     private final Multimap<String, CVariableDeclaration> localDeclarations =
         MultimapBuilder.hashKeys().linkedHashSetValues().build();
@@ -783,10 +854,9 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
     @Override
     public TraversalProcess visitNode(CFANode pNode) {
 
-      if (pNode instanceof CFunctionEntryNode) {
+      if (pNode instanceof CFunctionEntryNode cFunctionEntryNode) {
         String functionName = pNode.getFunctionName();
-        List<CParameterDeclaration> parameters =
-            ((CFunctionEntryNode) pNode).getFunctionParameters();
+        List<CParameterDeclaration> parameters = cFunctionEntryNode.getFunctionParameters();
         parameters.stream()
             .map(CParameterDeclaration::asVariableDeclaration)
             .forEach(localDeclarations.get(functionName)::add);
@@ -797,8 +867,8 @@ public class TerminationAlgorithm implements Algorithm, AutoCloseable, Statistic
     @Override
     public TraversalProcess visitEdge(CFAEdge pEdge) {
 
-      if (pEdge instanceof CDeclarationEdge) {
-        CDeclaration declaration = ((CDeclarationEdge) pEdge).getDeclaration();
+      if (pEdge instanceof CDeclarationEdge cDeclarationEdge) {
+        CDeclaration declaration = cDeclarationEdge.getDeclaration();
         if (declaration instanceof CVariableDeclaration variableDeclaration) {
           if (variableDeclaration.isGlobal()) {
             globalDeclarations.add(variableDeclaration);

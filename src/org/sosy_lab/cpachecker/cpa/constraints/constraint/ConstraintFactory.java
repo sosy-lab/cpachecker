@@ -13,20 +13,22 @@ import org.sosy_lab.cpachecker.cfa.ast.AIdExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpression;
 import org.sosy_lab.cpachecker.cfa.ast.java.JBinaryExpression;
 import org.sosy_lab.cpachecker.cfa.ast.java.JUnaryExpression;
+import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.types.MachineModel;
 import org.sosy_lab.cpachecker.cfa.types.Type;
 import org.sosy_lab.cpachecker.cfa.types.c.CBasicType;
 import org.sosy_lab.cpachecker.cfa.types.c.CSimpleType;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
-import org.sosy_lab.cpachecker.cfa.types.java.JBasicType;
 import org.sosy_lab.cpachecker.cfa.types.java.JSimpleType;
 import org.sosy_lab.cpachecker.cfa.types.java.JType;
 import org.sosy_lab.cpachecker.cpa.value.ValueAnalysisState;
 import org.sosy_lab.cpachecker.cpa.value.symbolic.CExpressionTransformer;
 import org.sosy_lab.cpachecker.cpa.value.symbolic.ExpressionTransformer;
 import org.sosy_lab.cpachecker.cpa.value.symbolic.JExpressionTransformer;
+import org.sosy_lab.cpachecker.cpa.value.symbolic.type.ConstantSymbolicExpression;
+import org.sosy_lab.cpachecker.cpa.value.symbolic.type.EqualsExpression;
+import org.sosy_lab.cpachecker.cpa.value.symbolic.type.LogicalNotExpression;
 import org.sosy_lab.cpachecker.cpa.value.symbolic.type.SymbolicExpression;
-import org.sosy_lab.cpachecker.cpa.value.symbolic.type.SymbolicValueFactory;
 import org.sosy_lab.cpachecker.cpa.value.type.BooleanValue;
 import org.sosy_lab.cpachecker.cpa.value.type.NumericValue;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
@@ -42,27 +44,31 @@ public class ConstraintFactory {
   private final String functionName;
   private final ValueAnalysisState valueState;
 
-  private SymbolicValueFactory expressionFactory;
+  // The CFAEdge is only used for checked exceptions
+  private final CFAEdge cfaEdgeForDebugging;
 
   private ConstraintFactory(
       String pFunctionName,
       ValueAnalysisState pValueState,
       MachineModel pMachineModel,
-      LogManagerWithoutDuplicates pLogger) {
+      LogManagerWithoutDuplicates pLogger,
+      CFAEdge pCfaEdgeForDebugging) {
 
     machineModel = pMachineModel;
     logger = pLogger;
     functionName = pFunctionName;
     valueState = pValueState;
-    expressionFactory = SymbolicValueFactory.getInstance();
+    cfaEdgeForDebugging = pCfaEdgeForDebugging;
   }
 
   public static ConstraintFactory getInstance(
       String pFunctionName,
       ValueAnalysisState pValueState,
       MachineModel pMachineModel,
-      LogManagerWithoutDuplicates pLogger) {
-    return new ConstraintFactory(pFunctionName, pValueState, pMachineModel, pLogger);
+      LogManagerWithoutDuplicates pLogger,
+      final CFAEdge cfaEdgeForDebugging) {
+    return new ConstraintFactory(
+        pFunctionName, pValueState, pMachineModel, pLogger, cfaEdgeForDebugging);
   }
 
   public Constraint createNegativeConstraint(CBinaryExpression pExpression)
@@ -146,13 +152,14 @@ public class ConstraintFactory {
   }
 
   public Constraint createPositiveConstraint(AIdExpression pExpression) {
-    ExpressionTransformer transformer = new ExpressionTransformer(functionName, valueState);
+    ExpressionTransformer transformer =
+        new ExpressionTransformer(functionName, valueState, cfaEdgeForDebugging);
     SymbolicExpression symbolicExpression = transformer.visit(pExpression);
 
     if (symbolicExpression == null) {
       return null;
-    } else if (symbolicExpression instanceof Constraint) {
-      return (Constraint) symbolicExpression;
+    } else if (symbolicExpression instanceof Constraint constraint) {
+      return constraint;
 
     } else {
       return transformValueToConstraint(symbolicExpression, pExpression.getExpressionType());
@@ -180,39 +187,37 @@ public class ConstraintFactory {
   }
 
   private JExpressionTransformer getJavaTransformer() {
-    return new JExpressionTransformer(functionName, valueState);
+    return new JExpressionTransformer(functionName, valueState, cfaEdgeForDebugging);
   }
 
   private CExpressionTransformer getCTransformer() {
-    return new CExpressionTransformer(functionName, valueState, machineModel, logger);
+    return new CExpressionTransformer(
+        functionName, valueState, machineModel, logger, cfaEdgeForDebugging);
   }
 
   private boolean isNumeric(Type pType) {
-    if (pType instanceof CType) {
-      CType canonicalType = ((CType) pType).getCanonicalType();
-      if (canonicalType instanceof CSimpleType) {
-        switch (((CSimpleType) canonicalType).getType()) {
-          case FLOAT:
-          case INT:
+    if (pType instanceof CType cType) {
+      CType canonicalType = cType.getCanonicalType();
+      if (canonicalType instanceof CSimpleType cSimpleType) {
+        switch (cSimpleType.getType()) {
+          case FLOAT, INT -> {
             return true;
-          default:
+          }
+          default -> {
             // DO NOTHING, false is returned below
+          }
         }
       }
 
       return false;
-    } else if (pType instanceof JSimpleType) {
-      switch (((JSimpleType) pType).getType()) {
-        case BYTE:
-        case CHAR:
-        case SHORT:
-        case INT:
-        case LONG:
-        case FLOAT:
-        case DOUBLE:
+    } else if (pType instanceof JSimpleType jSimpleType) {
+      switch (jSimpleType) {
+        case BYTE, CHAR, SHORT, INT, LONG, FLOAT, DOUBLE -> {
           return true;
-        default:
+        }
+        default -> {
           // DO NOTHING, false is returned below
+        }
       }
 
       return false;
@@ -222,26 +227,26 @@ public class ConstraintFactory {
   }
 
   private boolean isBoolean(Type pType) {
-    if (pType instanceof CType) {
-      CType canonicalType = ((CType) pType).getCanonicalType();
+    if (pType instanceof CType cType) {
+      CType canonicalType = cType.getCanonicalType();
 
-      return canonicalType instanceof CSimpleType
-          && ((CSimpleType) canonicalType).getType() == CBasicType.BOOL;
+      return canonicalType instanceof CSimpleType cSimpleType
+          && cSimpleType.getType() == CBasicType.BOOL;
     }
 
     if (pType instanceof JSimpleType) {
-      return ((JSimpleType) pType).getType() == JBasicType.BOOLEAN;
+      return pType == JSimpleType.BOOLEAN;
     } else {
       throw new AssertionError("Unexpected type " + pType);
     }
   }
 
   private SymbolicExpression getOneConstant(Type pType) {
-    return expressionFactory.asConstant(new NumericValue(1L), pType);
+    return ConstantSymbolicExpression.of(new NumericValue(1L), pType);
   }
 
   private SymbolicExpression getTrueValueConstant() {
-    return expressionFactory.asConstant(BooleanValue.valueOf(true), JSimpleType.getBoolean());
+    return ConstantSymbolicExpression.of(BooleanValue.valueOf(true), JSimpleType.BOOLEAN);
   }
 
   private Constraint createNot(Constraint pConstraint) {
@@ -250,8 +255,7 @@ public class ConstraintFactory {
   }
 
   private Constraint createNot(SymbolicExpression pSymbolicExpression) {
-    return (Constraint)
-        expressionFactory.logicalNot(pSymbolicExpression, pSymbolicExpression.getType());
+    return (Constraint) LogicalNotExpression.of(pSymbolicExpression, pSymbolicExpression.getType());
   }
 
   private Constraint createEqual(
@@ -260,6 +264,11 @@ public class ConstraintFactory {
       Type pExpressionType,
       Type pCalculationType) {
 
-    return expressionFactory.equal(pLeftOperand, pRightOperand, pExpressionType, pCalculationType);
+    return EqualsExpression.of(pLeftOperand, pRightOperand, pExpressionType, pCalculationType);
+  }
+
+  /** Returns the current {@link CFAEdge} that can be used for checked exceptions. */
+  public CFAEdge getCfaEdgeForDebugging() {
+    return cfaEdgeForDebugging;
   }
 }

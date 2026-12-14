@@ -8,6 +8,8 @@
 
 package org.sosy_lab.cpachecker.util.yamlwitnessexport.model;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -29,7 +31,7 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.FunctionContractEntr
 @Immutable
 @JsonDeserialize(using = FunctionContractRecordDeserializer.class)
 @JsonSerialize(using = FunctionContractRecordSerializer.class)
-public non-sealed class FunctionContractEntry implements CorrectnessWitnessSetElementEntry {
+public class FunctionContractEntry extends AbstractInvariantEntry {
 
   @SuppressWarnings("unused")
   private static final String FUNCTION_CONTRACT_IDENTIFIER = "function_contract";
@@ -39,41 +41,39 @@ public non-sealed class FunctionContractEntry implements CorrectnessWitnessSetEl
   private final LocationRecord location;
 
   @JsonProperty("ensures")
-  private final EnsuresRecord ensures;
+  private final String ensures;
 
   @JsonProperty("requires")
-  private final RequiresRecord requires;
-
-  @JsonProperty("format")
-  @JsonInclude(JsonInclude.Include.NON_NULL)
-  private final YAMLWitnessExpressionType format;
+  private final String requires;
 
   public FunctionContractEntry(
-      @JsonProperty("ensures") EnsuresRecord pEnsures,
-      @JsonProperty("requires") RequiresRecord pRequires,
+      @JsonProperty("ensures") String pEnsures,
+      @JsonProperty("requires") String pRequires,
       @JsonProperty("format") YAMLWitnessExpressionType pFormat,
       @JsonProperty("location") LocationRecord pLocation) {
+    super(FUNCTION_CONTRACT_IDENTIFIER, pFormat);
     location = pLocation;
     ensures = pEnsures;
     requires = pRequires;
-    format = pFormat;
   }
 
   public LocationRecord getLocation() {
     return location;
   }
 
-  public EnsuresRecord getEnsures() {
+  public String getEnsures() {
     return ensures;
   }
 
-  public RequiresRecord getRequires() {
+  public String getRequires() {
     return requires;
   }
 
-  public YAMLWitnessExpressionType getFormat() {
-    return format;
-  }
+  /**
+   * The key a function contract is wrapped in. This is the same for all format versions which know
+   * contracts at all, the linter of the format validates both 2.1 and 2.2 against the same schema.
+   */
+  static final String CONTRACT_KEY = "contract";
 
   public static class FunctionContractRecordDeserializer
       extends JsonDeserializer<FunctionContractEntry> {
@@ -83,6 +83,10 @@ public non-sealed class FunctionContractEntry implements CorrectnessWitnessSetEl
       ObjectMapper mapper = (ObjectMapper) jp.getCodec();
       JsonNode node = mapper.readTree(jp);
 
+      // Move one level deeper to the children of the contract
+      JsonNode contractNode = node.get(CONTRACT_KEY);
+      checkNotNull(contractNode);
+
       // Delegate the actual object mapping back to Jackson:
       // WaypointRecord result = mapper.treeToValue(waypointNode, WaypointRecord.class);
       // CAVEAT: does not work, since this would use the custom deserializer.
@@ -91,10 +95,10 @@ public non-sealed class FunctionContractEntry implements CorrectnessWitnessSetEl
       // (less elegant, but we probably never touch that code again, so it is fine):
       FunctionContractEntry result =
           new FunctionContractEntry(
-              mapper.treeToValue(node.get("ensures"), EnsuresRecord.class),
-              mapper.treeToValue(node.get("requires"), RequiresRecord.class),
-              mapper.treeToValue(node.get("format"), YAMLWitnessExpressionType.class),
-              mapper.treeToValue(node.get("location"), LocationRecord.class));
+              mapper.treeToValue(contractNode.get("ensures"), String.class),
+              mapper.treeToValue(contractNode.get("requires"), String.class),
+              mapper.treeToValue(contractNode.get("format"), YAMLWitnessExpressionType.class),
+              mapper.treeToValue(contractNode.get("location"), LocationRecord.class));
 
       return result;
     }
@@ -107,6 +111,10 @@ public non-sealed class FunctionContractEntry implements CorrectnessWitnessSetEl
     public void serialize(
         FunctionContractEntry value, JsonGenerator gen, SerializerProvider serializers)
         throws IOException {
+
+      // Start a wrapper object for "function_contract"
+      gen.writeStartObject();
+      gen.writeFieldName(CONTRACT_KEY);
 
       // start the actual InvariantEntry object
       gen.writeStartObject();
@@ -126,6 +134,9 @@ public non-sealed class FunctionContractEntry implements CorrectnessWitnessSetEl
       serializers.defaultSerializeValue(value.getFormat(), gen);
 
       // end the object
+      gen.writeEndObject();
+
+      // End the wrapper object
       gen.writeEndObject();
     }
   }

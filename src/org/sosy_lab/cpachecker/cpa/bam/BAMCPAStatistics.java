@@ -14,8 +14,8 @@ import java.io.Writer;
 import java.nio.charset.Charset;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Map.Entry;
+import java.util.SequencedMap;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import org.sosy_lab.common.configuration.Configuration;
@@ -84,7 +84,7 @@ class BAMCPAStatistics implements Statistics {
   private final AbstractBAMCPA cpa;
 
   private int maxRecursiveDepth = 0;
-  private final Map<Block, Timer> timeForBlock = new LinkedHashMap<>();
+  private final SequencedMap<Block, Timer> timeForBlock = new LinkedHashMap<>();
 
   public BAMCPAStatistics(Configuration pConfig, LogManager pLogger, AbstractBAMCPA pCpa)
       throws InvalidConfigurationException {
@@ -104,8 +104,8 @@ class BAMCPAStatistics implements Statistics {
 
   /** to be called before and after executing a transfer relation for a block in (sequential) BAM */
   void switchBlock(Block oldBlock, Block newBlock) {
-    timeForBlock.computeIfAbsent(oldBlock, b -> new Timer()).stopIfRunning();
-    timeForBlock.computeIfAbsent(newBlock, b -> new Timer()).start();
+    timeForBlock.computeIfAbsent(oldBlock, _ -> new Timer()).stopIfRunning();
+    timeForBlock.computeIfAbsent(newBlock, _ -> new Timer()).start();
     // TODO how and when can we start and stop the timer of the main-block?
   }
 

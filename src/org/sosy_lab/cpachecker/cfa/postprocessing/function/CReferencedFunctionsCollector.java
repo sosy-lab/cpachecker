@@ -37,6 +37,7 @@ import org.sosy_lab.cpachecker.cfa.ast.c.DefaultCExpressionVisitor;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CAssumeEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CDeclarationEdge;
+import org.sosy_lab.cpachecker.cfa.model.c.CFunctionCallEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CReturnStatementEdge;
 import org.sosy_lab.cpachecker.cfa.model.c.CStatementEdge;
 import org.sosy_lab.cpachecker.cfa.types.c.CFunctionType;
@@ -46,7 +47,7 @@ import org.sosy_lab.cpachecker.exceptions.NoException;
  * Helper class that collects all functions referenced by some CFAEdges, not counting those that are
  * called directly. (Only functions that have their address taken (implicitly) are returned.)
  */
-class CReferencedFunctionsCollector {
+public class CReferencedFunctionsCollector {
 
   final Set<String> collectedFunctions = new HashSet<>();
   protected CollectFunctionsVisitor collector;
@@ -61,32 +62,30 @@ class CReferencedFunctionsCollector {
 
   public void visitEdge(CFAEdge edge) {
     switch (edge.getEdgeType()) {
-      case AssumeEdge:
+      case AssumeEdge -> {
         CAssumeEdge assumeEdge = (CAssumeEdge) edge;
         assumeEdge.getExpression().accept(collector);
-        break;
-      case BlankEdge:
+      }
+      case BlankEdge, FunctionReturnEdge, CallToReturnEdge -> {
         // nothing to do
-        break;
-      case DeclarationEdge:
+      }
+      case DeclarationEdge -> {
         CDeclaration declaration = ((CDeclarationEdge) edge).getDeclaration();
-        if (declaration instanceof CVariableDeclaration) {
-          visitDeclaration((CVariableDeclaration) declaration);
+        if (declaration instanceof CVariableDeclaration cVariableDeclaration) {
+          visitDeclaration(cVariableDeclaration);
         }
-        break;
-      case ReturnStatementEdge:
+      }
+      case ReturnStatementEdge -> {
         CReturnStatementEdge returnEdge = (CReturnStatementEdge) edge;
         if (returnEdge.getExpression().isPresent()) {
           returnEdge.getExpression().orElseThrow().accept(collector);
         }
-        break;
-      case StatementEdge:
+      }
+      case StatementEdge -> {
         CStatementEdge statementEdge = (CStatementEdge) edge;
         statementEdge.getStatement().accept(collector);
-        break;
-
-      default:
-        throw new AssertionError();
+      }
+      case FunctionCallEdge -> ((CFunctionCallEdge) edge).getFunctionCall().accept(collector);
     }
   }
 

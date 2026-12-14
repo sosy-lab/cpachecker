@@ -89,14 +89,13 @@ public class TotalTransitionRelation {
 
   public FluentIterable<AbstractState> getPredecessorStates() {
     return FluentIterable.from(totalTransitionRelation.values())
-        .transformAndConcat(
-            partialTransitionRelation -> {
-              ReachedSet reached = partialTransitionRelation.getReachedSet().getReachedSet();
-              if (reached.size() <= 1) {
-                return reached;
-              }
-              return Collections.singleton(reached.getFirstState());
-            });
+        .transformAndConcat(partialTransitionRelation -> {
+          ReachedSet reached = partialTransitionRelation.getReachedSet().getReachedSet();
+          if (reached.size() <= 1) {
+            return reached;
+          }
+          return Collections.singleton(reached.getFirstState());
+        });
   }
 
   public AlgorithmStatus ensureK() throws InterruptedException, CPAException {
@@ -175,9 +174,8 @@ public class TotalTransitionRelation {
       OptionalInt index = varNameWithIndex.getSecond();
       if (index.isPresent() && index.orElseThrow() == 1 && varName.equals(LOCATION_VARIABLE_NAME)) {
         Object value = valueAssignment.getValue();
-        if (value instanceof Number) {
-          PartialTransitionRelation result =
-              totalTransitionRelation.get(((Number) value).intValue());
+        if (value instanceof Number number) {
+          PartialTransitionRelation result = totalTransitionRelation.get(number.intValue());
           checkArgument(result != null, "Unknown location: %s", value);
           return result;
         }

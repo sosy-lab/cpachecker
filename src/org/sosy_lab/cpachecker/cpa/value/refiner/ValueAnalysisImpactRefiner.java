@@ -101,7 +101,7 @@ public class ValueAnalysisImpactRefiner extends AbstractARGBasedRefiner
     return new ValueAnalysisImpactRefiner(delegate, argCpa, logger);
   }
 
-  ValueAnalysisImpactRefiner(
+  private ValueAnalysisImpactRefiner(
       final ImpactDelegateRefiner pDelegate, final ARGCPA pArgCpa, final LogManager pLogger) {
     super(pDelegate, pArgCpa, pLogger);
   }
@@ -109,14 +109,12 @@ public class ValueAnalysisImpactRefiner extends AbstractARGBasedRefiner
   @Override
   public void forceRestart(ReachedSet pReached) throws InterruptedException {
     restartCounter++;
-    ARGState firstChild =
-        Iterables.getOnlyElement(((ARGState) pReached.getFirstState()).getChildren());
+    ARGState root = (ARGState) pReached.getFirstState();
 
     ARGReachedSet reached = new ARGReachedSet(pReached);
 
-    reached.removeSubtree(
-        firstChild,
-        mergeValuePrecisionsForSubgraph(firstChild, reached),
+    reached.removeAllExceptFirstStateWithPrecision(
+        mergeValuePrecisionsForSubgraph(root, reached),
         VariableTrackingPrecision.isMatchingCPAClass(ValueAnalysisCPA.class));
   }
 
@@ -175,10 +173,10 @@ public class ValueAnalysisImpactRefiner extends AbstractARGBasedRefiner
       extends GenericRefiner<ValueAnalysisState, ValueAnalysisInterpolant> {
 
     // statistics
-    private StatTimer timeStrengthen = new StatTimer("strengthen");
-    private StatTimer timeCoverage = new StatTimer("coverage");
-    private StatTimer timePrecision = new StatTimer("precision");
-    private StatTimer timeRemove = new StatTimer("remove");
+    private final StatTimer timeStrengthen = new StatTimer("strengthen");
+    private final StatTimer timeCoverage = new StatTimer("coverage");
+    private final StatTimer timePrecision = new StatTimer("precision");
+    private final StatTimer timeRemove = new StatTimer("remove");
 
     ImpactDelegateRefiner(
         final ValueAnalysisFeasibilityChecker pFeasibilityChecker,
@@ -266,8 +264,8 @@ public class ValueAnalysisImpactRefiner extends AbstractARGBasedRefiner
           // should helps that the waitlist does not run dry too fast
           // -> did not help much
 
-          ARGState parent = Iterables.getFirst(currentState.getParents(), null);
-          if (parent != null) {
+          if (!currentState.getParents().isEmpty()) {
+            // ARGState parent = currentState.getParents().getFirst();
             // readdSiblings(pReached, parent, currentState, newPrecision);
           }
 

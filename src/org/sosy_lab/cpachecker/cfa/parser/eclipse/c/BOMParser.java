@@ -11,7 +11,6 @@ package org.sosy_lab.cpachecker.cfa.parser.eclipse.c;
 import com.google.common.base.Ascii;
 import com.google.common.base.CharMatcher;
 import com.google.common.collect.ImmutableList;
-import com.google.common.io.CharStreams;
 import com.google.common.io.MoreFiles;
 import java.io.BufferedInputStream;
 import java.io.IOException;
@@ -67,7 +66,7 @@ public final class BOMParser {
    *
    * @param pFilename - the file name as string
    * @return String - the code as string
-   * @throws CParserException - if we have a unknown BOM or a BOM file with non ascii characters in
+   * @throws CParserException - if we have an unknown BOM or a BOM file with non ascii characters in
    *     the code
    */
   public static String filterAndDecode(Path pFilename) throws IOException, CParserException {
@@ -87,18 +86,15 @@ public final class BOMParser {
         }
       }
       switch (bom) {
-        case NO_BOM:
-          // Reset the stream to read the file from the beginning again
-          in.reset();
-          break;
-        case UNKNOWN_BOM:
-          throw new CParserException("Byte Order Mark is unknown");
-        default:
-          break;
+        case NO_BOM ->
+            // Reset the stream to read the file from the beginning again
+            in.reset();
+        case UNKNOWN_BOM -> throw new CParserException("Byte Order Mark is unknown");
+        default -> {}
       }
       String code;
       try (InputStreamReader reader = new InputStreamReader(in, bom.charset)) {
-        code = CharStreams.toString(reader);
+        code = reader.readAllAsString();
       }
       // If we have a BOM we need to check whether it contains only ascii values
       if (bom != ByteOrderMark.NO_BOM && !CharMatcher.ascii().matchesAllOf(code)) {

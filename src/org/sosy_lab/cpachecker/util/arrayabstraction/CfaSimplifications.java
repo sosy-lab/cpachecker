@@ -18,7 +18,7 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
+import java.util.SequencedSet;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.sosy_lab.common.configuration.Configuration;
@@ -86,7 +86,7 @@ final class CfaSimplifications {
         continue;
       }
 
-      Set<ArrayAccess> remainingArrayAccesses =
+      SequencedSet<ArrayAccess> remainingArrayAccesses =
           new LinkedHashSet<>(ArrayAccess.findArrayAccesses(edge));
 
       // finished array access ---> substitute for finished array access
@@ -131,7 +131,8 @@ final class CfaSimplifications {
                       newVarName,
                       newVarName,
                       newVarQualifiedName,
-                      initializerExpression);
+                      initializerExpression,
+                      /* pHasThreadLocalStorage= */ false);
 
               CFAEdge newDeclarationEdge =
                   new CDeclarationEdge(
@@ -143,7 +144,7 @@ final class CfaSimplifications {
 
               for (Map.Entry<ArrayAccess, CExpression> finishedEntry : finished.entrySet()) {
                 substitution
-                    .computeIfAbsent(newDeclarationEdge, key -> new HashMap<>())
+                    .computeIfAbsent(newDeclarationEdge, _ -> new HashMap<>())
                     .put(finishedEntry.getKey(), finishedEntry.getValue());
               }
 
@@ -152,13 +153,13 @@ final class CfaSimplifications {
 
               CIdExpression substituteExpression = new CIdExpression(fileLocation, declaration);
               substitution
-                  .computeIfAbsent(edge, key -> new HashMap<>())
+                  .computeIfAbsent(edge, _ -> new HashMap<>())
                   .put(current, substituteExpression);
-              if (edge instanceof FunctionCallEdge) {
-                FunctionSummaryEdge summaryEdge = ((FunctionCallEdge) edge).getSummaryEdge();
+              if (edge instanceof FunctionCallEdge functionCallEdge) {
+                FunctionSummaryEdge summaryEdge = functionCallEdge.getSummaryEdge();
                 assert summaryEdge != null : "Missing summary edge for call edge";
                 substitution
-                    .computeIfAbsent(summaryEdge, key -> new HashMap<>())
+                    .computeIfAbsent(summaryEdge, _ -> new HashMap<>())
                     .put(current, substituteExpression);
               }
 
@@ -187,8 +188,8 @@ final class CfaSimplifications {
                   .collect(ImmutableMap.toImmutableMap(extractExpression, Map.Entry::getValue));
 
           // TODO: add support for more edges/statements that can contain writing array accesses
-          if (edge instanceof CStatementEdge) {
-            CStatement statement = ((CStatementEdge) edge).getStatement();
+          if (edge instanceof CStatementEdge cStatementEdge) {
+            CStatement statement = cStatementEdge.getStatement();
             if (statement instanceof CExpressionAssignmentStatement assignStatement) {
               CAstNode rhs =
                   assignStatement
@@ -250,7 +251,7 @@ final class CfaSimplifications {
               optTargetUpdateOperation.orElseThrow();
           CSimpleDeclaration targetDeclaration = targetUpdateOperation.getDeclaration();
 
-          // the index cannot cannot be eliminated
+          // the index cannot be eliminated
           if (targetDeclaration.equals(loop.getIndex().getVariableDeclaration())) {
             continue;
           }
@@ -424,7 +425,7 @@ final class CfaSimplifications {
             }
 
             Map<CSimpleDeclaration, CExpression> declarationSubstitution =
-                substitution.computeIfAbsent(edge, key -> new HashMap<>());
+                substitution.computeIfAbsent(edge, _ -> new HashMap<>());
             declarationSubstitution.put(targetDeclaration, substituteExpression);
           }
 
@@ -458,8 +459,7 @@ final class CfaSimplifications {
 
     private final Map<CSimpleDeclaration, CExpression> substitution;
 
-    public IdExpressionSubstitutingCAstNodeVisitor(
-        Map<CSimpleDeclaration, CExpression> pSubstitution) {
+    IdExpressionSubstitutingCAstNodeVisitor(Map<CSimpleDeclaration, CExpression> pSubstitution) {
       substitution = pSubstitution;
     }
 
