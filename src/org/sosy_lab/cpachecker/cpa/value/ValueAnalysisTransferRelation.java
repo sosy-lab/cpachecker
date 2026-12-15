@@ -1758,7 +1758,7 @@ public class ValueAnalysisTransferRelation
         function, function.getArguments(), succ.getFunctionParameters(), calledFunctionName);
   }
 
-  private Collection<ValueAnalysisState> strengthen(RTTState rttState, CFAEdge edge) {
+  private @Nullable ImmutableSet<ValueAnalysisState> strengthen(RTTState rttState, CFAEdge edge) {
 
     ValueAnalysisState newElement = ValueAnalysisState.copyOf(oldState);
 
@@ -1770,7 +1770,7 @@ public class ValueAnalysisTransferRelation
 
       missingFieldVariableObject = false;
       fieldNameAndInitialValue = null;
-      return Collections.singleton(newElement);
+      return ImmutableSet.of(newElement);
 
     } else if (missingScopedFieldName) {
 
@@ -1781,7 +1781,7 @@ public class ValueAnalysisTransferRelation
       missingInformationRightJExpression = null;
 
       if (newElement != null) {
-        return Collections.singleton(newElement);
+        return ImmutableSet.of(newElement);
       } else {
         return null;
       }
@@ -1796,9 +1796,9 @@ public class ValueAnalysisTransferRelation
       if (value == null || !value.isExplicitlyKnown()) {
         return null;
       } else if (representsBoolean(value, truthAssumption)) {
-        return Collections.singleton(newElement);
+        return ImmutableSet.of(newElement);
       } else {
-        return new HashSet<>();
+        return ImmutableSet.of();
       }
     } else if (missingInformationRightJExpression != null) {
 
@@ -1808,7 +1808,7 @@ public class ValueAnalysisTransferRelation
         newElement.assignConstant(missingInformationLeftJVariable, value);
         missingInformationRightJExpression = null;
         missingInformationLeftJVariable = null;
-        return Collections.singleton(newElement);
+        return ImmutableSet.of(newElement);
       } else {
         if (missingInformationLeftJVariable != null) {
           newElement.forget(
@@ -1816,7 +1816,7 @@ public class ValueAnalysisTransferRelation
         }
         missingInformationRightJExpression = null;
         missingInformationLeftJVariable = null;
-        return Collections.singleton(newElement);
+        return ImmutableSet.of(newElement);
       }
     }
     return null;

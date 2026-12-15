@@ -14,6 +14,7 @@ import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import com.google.common.base.Equivalence;
 import com.google.common.collect.Collections2;
 import com.google.common.collect.HashMultimap;
+import com.google.common.collect.ImmutableCollection;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSetMultimap;
@@ -444,30 +445,31 @@ public class TemplatePrecision implements Precision {
     return ImmutableSet.of();
   }
 
-  private Collection<LinearExpression<CIdExpression>> extractTemplatesFromStatementEdge(
+  private ImmutableCollection<LinearExpression<CIdExpression>> extractTemplatesFromStatementEdge(
       CStatementEdge edge) {
     CStatement statement = edge.getStatement();
     if (statement instanceof CExpressionStatement cExpressionStatement) {
       return expressionToTemplate(cExpressionStatement.getExpression());
     } else if (statement instanceof CExpressionAssignmentStatement assignment) {
-      Set<LinearExpression<CIdExpression>> out = new HashSet<>();
+      ImmutableSet.Builder<LinearExpression<CIdExpression>> out = ImmutableSet.builder();
 
       CLeftHandSide lhs = assignment.getLeftHandSide();
       if (lhs instanceof CIdExpression id) {
         out.addAll(expressionToTemplate(assignment.getRightHandSide()));
         if (!shouldProcessVariable(id.getDeclaration())) {
-          return out;
+          return out.build();
         }
 
         expressionToSingleTemplate(assignment.getRightHandSide())
             .ifPresent(t -> out.add(LinearExpression.ofVariable(id).sub(t)));
       }
-      return out;
+      return out.build();
     }
     return ImmutableList.of();
   }
 
-  private Collection<LinearExpression<CIdExpression>> expressionToTemplate(CExpression expression) {
+  private ImmutableList<LinearExpression<CIdExpression>> expressionToTemplate(
+      CExpression expression) {
     Optional<LinearExpression<CIdExpression>> t = expressionToSingleTemplate(expression);
     return t.isPresent()
         ? ImmutableList.of(t.orElseThrow(), t.orElseThrow().negate())
