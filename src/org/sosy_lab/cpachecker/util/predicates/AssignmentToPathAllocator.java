@@ -213,7 +213,7 @@ public class AssignmentToPathAllocator {
 
       String typeName = getTypeString(pCExp.getExpressionType());
 
-      switch (pCExp) {
+      return switch (pCExp) {
         case CBinaryExpression binExp -> {
           String opString = binExp.getOperator().getOperator();
 
@@ -224,22 +224,20 @@ public class AssignmentToPathAllocator {
             }
           }
 
-          return typeName + "_" + opString + "_";
+          yield typeName + "_" + opString + "_";
         }
         case CUnaryExpression unExp -> {
           String op = unExp.getOperator().getOperator();
 
-          return typeName + "_" + op + "_";
+          yield typeName + "_" + op + "_";
         }
         case CCastExpression castExp -> {
           CType type2 = castExp.getOperand().getExpressionType();
           String typeName2 = getTypeString(type2);
-          return "__cast_" + typeName2 + "_to_" + typeName + "__";
+          yield "__cast_" + typeName2 + "_to_" + typeName + "__";
         }
-        default -> {
-          return "";
-        }
-      }
+        default -> "";
+      };
     }
 
     private String getTypeString(CType pExpressionType) {

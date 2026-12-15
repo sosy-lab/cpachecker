@@ -180,22 +180,17 @@ class LoopTransitionFinder implements StatisticsProvider {
       if (visitedEdges.contains(edge)) {
         return TraversalProcess.SKIP;
       }
-      switch (edge) {
-        case FunctionCallEdge functionCallEdge -> {
-          return onCallEdge(functionCallEdge);
-        }
-        case FunctionReturnEdge functionReturnEdge -> {
-          return onReturnEdge(functionReturnEdge);
-        }
-        case FunctionSummaryEdge _, CFunctionSummaryStatementEdge _ -> {
-          // skip because we handle the super edges instead
-          return TraversalProcess.SKIP;
-        }
+      return switch (edge) {
+        case FunctionCallEdge functionCallEdge -> onCallEdge(functionCallEdge);
+        case FunctionReturnEdge functionReturnEdge -> onReturnEdge(functionReturnEdge);
+        case FunctionSummaryEdge _, CFunctionSummaryStatementEdge _ ->
+            // skip because we handle the super edges instead
+            TraversalProcess.SKIP;
         default -> {
           visitedEdges.add(edge);
-          return TraversalProcess.CONTINUE;
+          yield TraversalProcess.CONTINUE;
         }
-      }
+      };
     }
 
     abstract TraversalProcess onCallEdge(FunctionCallEdge callEdge);

@@ -61,12 +61,12 @@ public class SymbolicValues {
     }
     assert maybeRepLocVal1.equals(maybeRepLocVal2);
 
-    switch (pValue1) {
+    return switch (pValue1) {
       case SymbolicIdentifier _, ConstantSymbolicExpression _ -> {
         assert pValue2 instanceof SymbolicIdentifier
             || pValue2 instanceof ConstantSymbolicExpression;
 
-        return maybeRepLocVal1.equals(maybeRepLocVal2);
+        yield maybeRepLocVal1.equals(maybeRepLocVal2);
       }
       case UnarySymbolicExpression unarySymbolicExpression -> {
         assert pValue2 instanceof UnarySymbolicExpression;
@@ -74,7 +74,7 @@ public class SymbolicValues {
         final SymbolicValue val1Op = unarySymbolicExpression.getOperand();
         final SymbolicValue val2Op = ((UnarySymbolicExpression) pValue2).getOperand();
 
-        return representSameCCodeExpression(val1Op, val2Op);
+        yield representSameCCodeExpression(val1Op, val2Op);
       }
       case BinarySymbolicExpression binarySymbolicExpression -> {
         assert pValue2 instanceof BinarySymbolicExpression;
@@ -84,11 +84,11 @@ public class SymbolicValues {
         final SymbolicValue val2Op1 = ((BinarySymbolicExpression) pValue2).getOperand1();
         final SymbolicValue val2Op2 = ((BinarySymbolicExpression) pValue2).getOperand2();
 
-        return representSameCCodeExpression(val1Op1, val2Op1)
+        yield representSameCCodeExpression(val1Op1, val2Op1)
             && representSameCCodeExpression(val1Op2, val2Op2);
       }
       default -> throw new AssertionError("Unhandled symbolic value type " + pValue1.getClass());
-    }
+    };
   }
 
   public static boolean representSameSymbolicMeaning(
@@ -183,18 +183,13 @@ public class SymbolicValues {
 
   public static Value convertToValue(ValueAssignment assignment) {
     Object value = assignment.getValue();
-    switch (value) {
-      case Number number -> {
-        return new NumericValue(number);
-      }
-      case FloatingPointNumber floatingPointNumber -> {
-        // Unlike other numbers, the value of a floating-point formula does not implement Number.
-        return new NumericValue(FloatValue.fromFloatingPointNumber(floatingPointNumber));
-      }
-      case Boolean b -> {
-        return BooleanValue.valueOf(b);
-      }
+    return switch (value) {
+      case Number number -> new NumericValue(number);
+      case FloatingPointNumber floatingPointNumber ->
+          // Unlike other numbers, the value of a floating-point formula does not implement Number.
+          new NumericValue(FloatValue.fromFloatingPointNumber(floatingPointNumber));
+      case Boolean b -> BooleanValue.valueOf(b);
       default -> throw new AssertionError("Unexpected value " + value);
-    }
+    };
   }
 }

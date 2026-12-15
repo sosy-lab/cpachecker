@@ -754,16 +754,17 @@ class ASTConverter {
     while (resultType instanceof CTypedefType typedefType) {
       resultType = typedefType.getRealType();
     }
-    switch (resultType) {
-      case CArrayType arrayType -> resultType = arrayType.getType();
-      case CPointerType pointerType -> resultType = pointerType.getType();
-      case CProblemType _ ->
-          // TODO probably we should throw exception,
-          // but for now we delegate to Eclipse CDT and see whether it knows better than we do
-          resultType = typeConverter.convert(e.getExpressionType());
-      default ->
-          throw parseContext.parseError("Array subscript for non-array type " + resultType, e);
-    }
+    resultType =
+        switch (resultType) {
+          case CArrayType arrayType -> arrayType.getType();
+          case CPointerType pointerType -> pointerType.getType();
+          case CProblemType _ ->
+              // TODO probably we should throw exception,
+              // but for now we delegate to Eclipse CDT and see whether it knows better than we do
+              typeConverter.convert(e.getExpressionType());
+          default ->
+              throw parseContext.parseError("Array subscript for non-array type " + resultType, e);
+        };
 
     return new CArraySubscriptExpression(getLocation(e), resultType, arrayExpr, subscriptExpr);
   }
@@ -2786,20 +2787,12 @@ class ASTConverter {
   }
 
   private boolean isSafeAsArrayLength(CExpression lengthExp) {
-    switch (lengthExp) {
-      case CIntegerLiteralExpression _ -> {
-        return true;
-      }
-      case CIdExpression idExp -> {
-        return idExp.getExpressionType().isConst();
-      }
-      case null -> {
-        return true;
-      }
-      default -> {
-        return false;
-      }
-    }
+    return switch (lengthExp) {
+      case CIntegerLiteralExpression _ -> true;
+      case CIdExpression idExp -> idExp.getExpressionType().isConst();
+      case null -> true;
+      default -> false;
+    };
   }
 
   private Declarator convert(IASTFunctionDeclarator d, CType returnType, boolean isStaticFunction) {

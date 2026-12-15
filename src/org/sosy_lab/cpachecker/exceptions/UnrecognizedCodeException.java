@@ -72,18 +72,12 @@ public class UnrecognizedCodeException extends CPATransferException {
   }
 
   private static Language getLanguage(AAstNode astNode) {
-    switch (astNode) {
-      case CAstNode _ -> {
-        return Language.C;
-      }
-      case JAstNode _ -> {
-        return Language.JAVA;
-      }
-      case SvLibAstNode _ -> {
-        return Language.SVLIB;
-      }
+    return switch (astNode) {
+      case CAstNode _ -> Language.C;
+      case JAstNode _ -> Language.JAVA;
+      case SvLibAstNode _ -> Language.SVLIB;
       default -> throw new AssertionError();
-    }
+    };
   }
 
   static String createMessage(

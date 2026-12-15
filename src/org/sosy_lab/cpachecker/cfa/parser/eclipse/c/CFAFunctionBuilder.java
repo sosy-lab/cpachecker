@@ -1785,28 +1785,27 @@ class CFAFunctionBuilder extends ASTVisitor {
   private CFANode createInitEdgeForForLoop(
       final IASTStatement statement, final FileLocation fileLocation, CFANode prevNode) {
 
-    switch (statement) {
+    return switch (statement) {
       case IASTDeclarationStatement iASTDeclarationStatement -> {
         // "int counter = 0;"
         final IASTDeclaration decl = iASTDeclarationStatement.getDeclaration();
         if (!(decl instanceof IASTSimpleDeclaration iASTSimpleDeclaration)) {
           throw parseContext.parseError("Unexpected declaration in header of for loop", decl);
         }
-        return createEdgeForDeclaration(iASTSimpleDeclaration, fileLocation, prevNode);
+        yield createEdgeForDeclaration(iASTSimpleDeclaration, fileLocation, prevNode);
       }
       case IASTExpressionStatement iASTExpressionStatement -> {
         // "counter = 0;"
         IASTExpression expression = iASTExpressionStatement.getExpression();
-        return createEdgeForExpression(expression, fileLocation, prevNode, null);
+        yield createEdgeForExpression(expression, fileLocation, prevNode, null);
       }
-      case IASTNullStatement _ -> {
-        // ";", no edge inserted
-        return prevNode;
-      }
+      case IASTNullStatement _ ->
+          // ";", no edge inserted
+          prevNode;
       default ->
           throw parseContext.parseError(
               "Unexpected statement type in header of for loop", statement);
-    }
+    };
   }
 
   /**
