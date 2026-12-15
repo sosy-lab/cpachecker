@@ -322,14 +322,18 @@ public class OctagonState implements AbstractState {
     if (getVariableIndexFor(pTempVarName) == -1) {
       return this;
     }
-    if (oct instanceof OctagonSimpleCoefficients octagonSimpleCoefficients) {
-      return makeAssignment(pTempVarName, octagonSimpleCoefficients);
-    } else if (oct instanceof OctagonIntervalCoefficients octagonIntervalCoefficients) {
-      return makeAssignment(pTempVarName, octagonIntervalCoefficients);
-    } else if (oct instanceof OctagonUniversalCoefficients) {
-      return forget(pTempVarName);
+    switch (oct) {
+      case OctagonSimpleCoefficients octagonSimpleCoefficients -> {
+        return makeAssignment(pTempVarName, octagonSimpleCoefficients);
+      }
+      case OctagonIntervalCoefficients octagonIntervalCoefficients -> {
+        return makeAssignment(pTempVarName, octagonIntervalCoefficients);
+      }
+      case OctagonUniversalCoefficients _ -> {
+        return forget(pTempVarName);
+      }
+      default -> throw new IllegalArgumentException("Unkown subtype of OctCoefficients.");
     }
-    throw new IllegalArgumentException("Unkown subtype of OctCoefficients.");
   }
 
   /** This method makes an assignment to a variable */

@@ -1785,25 +1785,27 @@ class CFAFunctionBuilder extends ASTVisitor {
   private CFANode createInitEdgeForForLoop(
       final IASTStatement statement, final FileLocation fileLocation, CFANode prevNode) {
 
-    if (statement instanceof IASTDeclarationStatement iASTDeclarationStatement) {
-      // "int counter = 0;"
-      final IASTDeclaration decl = iASTDeclarationStatement.getDeclaration();
-      if (!(decl instanceof IASTSimpleDeclaration iASTSimpleDeclaration)) {
-        throw parseContext.parseError("Unexpected declaration in header of for loop", decl);
+    switch (statement) {
+      case IASTDeclarationStatement iASTDeclarationStatement -> {
+        // "int counter = 0;"
+        final IASTDeclaration decl = iASTDeclarationStatement.getDeclaration();
+        if (!(decl instanceof IASTSimpleDeclaration iASTSimpleDeclaration)) {
+          throw parseContext.parseError("Unexpected declaration in header of for loop", decl);
+        }
+        return createEdgeForDeclaration(iASTSimpleDeclaration, fileLocation, prevNode);
       }
-      return createEdgeForDeclaration(iASTSimpleDeclaration, fileLocation, prevNode);
-
-    } else if (statement instanceof IASTExpressionStatement iASTExpressionStatement) {
-      // "counter = 0;"
-      IASTExpression expression = iASTExpressionStatement.getExpression();
-      return createEdgeForExpression(expression, fileLocation, prevNode, null);
-
-    } else if (statement instanceof IASTNullStatement) {
-      // ";", no edge inserted
-      return prevNode;
-
-    } else {
-      throw parseContext.parseError("Unexpected statement type in header of for loop", statement);
+      case IASTExpressionStatement iASTExpressionStatement -> {
+        // "counter = 0;"
+        IASTExpression expression = iASTExpressionStatement.getExpression();
+        return createEdgeForExpression(expression, fileLocation, prevNode, null);
+      }
+      case IASTNullStatement _ -> {
+        // ";", no edge inserted
+        return prevNode;
+      }
+      default ->
+          throw parseContext.parseError(
+              "Unexpected statement type in header of for loop", statement);
     }
   }
 

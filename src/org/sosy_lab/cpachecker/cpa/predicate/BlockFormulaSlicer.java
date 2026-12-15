@@ -367,21 +367,21 @@ class BlockFormulaSlicer extends BlockFormulaStrategy {
   private boolean handleStatement(CStatementEdge edge, Collection<String> importantVars) {
     final AStatement statement = edge.getStatement();
 
-    if (statement instanceof CAssignment cAssignment) {
-      // expression is an assignment operation, e.g. a = b;
-      return handleAssignment(cAssignment, importantVars);
-
-    } else if (statement instanceof CFunctionCallStatement) {
-      // call of external function, "scanf(...)" without assignment
-      // internal functioncalls are handled as FunctionCallEdges
-      return true;
-
-    } else if (statement instanceof CExpressionStatement) {
-      // "exp;" -> nothing to do?
-      return false;
-
-    } else {
-      throw new AssertionError("unhandled statement: " + edge.getRawStatement());
+    switch (statement) {
+      case CAssignment cAssignment -> {
+        // expression is an assignment operation, e.g. a = b;
+        return handleAssignment(cAssignment, importantVars);
+      }
+      case CFunctionCallStatement _ -> {
+        // call of external function, "scanf(...)" without assignment
+        // internal functioncalls are handled as FunctionCallEdges
+        return true;
+      }
+      case CExpressionStatement _ -> {
+        // "exp;" -> nothing to do?
+        return false;
+      }
+      default -> throw new AssertionError("unhandled statement: " + edge.getRawStatement());
     }
   }
 

@@ -213,30 +213,33 @@ public class AssignmentToPathAllocator {
 
       String typeName = getTypeString(pCExp.getExpressionType());
 
-      if (pCExp instanceof CBinaryExpression binExp) {
+      switch (pCExp) {
+        case CBinaryExpression binExp -> {
+          String opString = binExp.getOperator().getOperator();
 
-        String opString = binExp.getOperator().getOperator();
-
-        switch (binExp.getOperator()) {
-          case MULTIPLY, REMAINDER, DIVIDE -> opString = "_" + opString;
-          default -> {
-            // default
+          switch (binExp.getOperator()) {
+            case MULTIPLY, REMAINDER, DIVIDE -> opString = "_" + opString;
+            default -> {
+              // default
+            }
           }
+
+          return typeName + "_" + opString + "_";
         }
+        case CUnaryExpression unExp -> {
+          String op = unExp.getOperator().getOperator();
 
-        return typeName + "_" + opString + "_";
-
-      } else if (pCExp instanceof CUnaryExpression unExp) {
-        String op = unExp.getOperator().getOperator();
-
-        return typeName + "_" + op + "_";
-      } else if (pCExp instanceof CCastExpression castExp) {
-        CType type2 = castExp.getOperand().getExpressionType();
-        String typeName2 = getTypeString(type2);
-        return "__cast_" + typeName2 + "_to_" + typeName + "__";
+          return typeName + "_" + op + "_";
+        }
+        case CCastExpression castExp -> {
+          CType type2 = castExp.getOperand().getExpressionType();
+          String typeName2 = getTypeString(type2);
+          return "__cast_" + typeName2 + "_to_" + typeName + "__";
+        }
+        default -> {
+          return "";
+        }
       }
-
-      return "";
     }
 
     private String getTypeString(CType pExpressionType) {

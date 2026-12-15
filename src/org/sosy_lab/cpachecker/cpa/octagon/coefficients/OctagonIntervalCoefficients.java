@@ -83,14 +83,18 @@ public class OctagonIntervalCoefficients extends AOctagonCoefficients {
   /** {@inheritDoc} */
   @Override
   public IOctagonCoefficients add(IOctagonCoefficients other) {
-    if (other instanceof OctagonSimpleCoefficients octagonSimpleCoefficients) {
-      return add(octagonSimpleCoefficients);
-    } else if (other instanceof OctagonIntervalCoefficients octagonIntervalCoefficients) {
-      return add(octagonIntervalCoefficients);
-    } else if (other instanceof OctagonUniversalCoefficients) {
-      return OctagonUniversalCoefficients.INSTANCE;
+    switch (other) {
+      case OctagonSimpleCoefficients octagonSimpleCoefficients -> {
+        return add(octagonSimpleCoefficients);
+      }
+      case OctagonIntervalCoefficients octagonIntervalCoefficients -> {
+        return add(octagonIntervalCoefficients);
+      }
+      case OctagonUniversalCoefficients _ -> {
+        return OctagonUniversalCoefficients.INSTANCE;
+      }
+      default -> throw new IllegalArgumentException("Unkown subtype of OctCoefficients");
     }
-    throw new IllegalArgumentException("Unkown subtype of OctCoefficients");
   }
 
   private IOctagonCoefficients add(OctagonSimpleCoefficients other) {
@@ -114,14 +118,18 @@ public class OctagonIntervalCoefficients extends AOctagonCoefficients {
   /** {@inheritDoc} */
   @Override
   public IOctagonCoefficients sub(IOctagonCoefficients other) {
-    if (other instanceof OctagonSimpleCoefficients octagonSimpleCoefficients) {
-      return sub(octagonSimpleCoefficients);
-    } else if (other instanceof OctagonIntervalCoefficients octagonIntervalCoefficients) {
-      return sub(octagonIntervalCoefficients);
-    } else if (other instanceof OctagonUniversalCoefficients) {
-      return OctagonUniversalCoefficients.INSTANCE;
+    switch (other) {
+      case OctagonSimpleCoefficients octagonSimpleCoefficients -> {
+        return sub(octagonSimpleCoefficients);
+      }
+      case OctagonIntervalCoefficients octagonIntervalCoefficients -> {
+        return sub(octagonIntervalCoefficients);
+      }
+      case OctagonUniversalCoefficients _ -> {
+        return OctagonUniversalCoefficients.INSTANCE;
+      }
+      default -> throw new IllegalArgumentException("Unkown subtype of OctCoefficients");
     }
-    throw new IllegalArgumentException("Unkown subtype of OctCoefficients");
   }
 
   private IOctagonCoefficients sub(OctagonSimpleCoefficients other) {
@@ -191,14 +199,18 @@ public class OctagonIntervalCoefficients extends AOctagonCoefficients {
   @Override
   protected IOctagonCoefficients divInner(IOctagonCoefficients coeffs) {
     assert coeffs.hasOnlyOneValue();
-    if (coeffs instanceof OctagonSimpleCoefficients octagonSimpleCoefficients) {
-      return divInner(octagonSimpleCoefficients);
-    } else if (coeffs instanceof OctagonIntervalCoefficients octagonIntervalCoefficients) {
-      return divInner(octagonIntervalCoefficients);
-    } else if (coeffs instanceof OctagonUniversalCoefficients) {
-      return OctagonUniversalCoefficients.INSTANCE;
+    switch (coeffs) {
+      case OctagonSimpleCoefficients octagonSimpleCoefficients -> {
+        return divInner(octagonSimpleCoefficients);
+      }
+      case OctagonIntervalCoefficients octagonIntervalCoefficients -> {
+        return divInner(octagonIntervalCoefficients);
+      }
+      case OctagonUniversalCoefficients _ -> {
+        return OctagonUniversalCoefficients.INSTANCE;
+      }
+      default -> throw new IllegalArgumentException("Unkown subtype of OctCoefficients");
     }
-    throw new IllegalArgumentException("Unkown subtype of OctCoefficients");
   }
 
   private IOctagonCoefficients divInner(OctagonSimpleCoefficients coeffs) {

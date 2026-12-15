@@ -468,30 +468,26 @@ class CFAMethodBuilder extends ASTVisitor {
       JAstNode sideeffect) {
     CFAEdge previous;
 
-    if (sideeffect instanceof JStatement jStatement) {
-
-      previous = new JStatementEdge(rawSignature, jStatement, fileLocation, prevNode, nextNode);
-
-    } else if (sideeffect instanceof JAssignment) { // TODO always false??
-
-      previous =
-          new JStatementEdge(
-              rawSignature, (JStatement) sideeffect, fileLocation, prevNode, nextNode);
-
-    } else if (sideeffect instanceof JIdExpression) {
-
-      previous =
-          new JStatementEdge(
-              rawSignature,
-              new JExpressionStatement(sideeffect.getFileLocation(), (JExpression) sideeffect),
-              fileLocation,
-              prevNode,
-              nextNode);
-
-    } else {
-      previous =
-          new JDeclarationEdge(
-              rawSignature, fileLocation, prevNode, nextNode, (JDeclaration) sideeffect);
+    switch (sideeffect) {
+      case JAssignment _ ->
+          // TODO always false??
+          previous =
+              new JStatementEdge(
+                  rawSignature, (JStatement) sideeffect, fileLocation, prevNode, nextNode);
+      case JStatement jStatement ->
+          previous = new JStatementEdge(rawSignature, jStatement, fileLocation, prevNode, nextNode);
+      case JIdExpression _ ->
+          previous =
+              new JStatementEdge(
+                  rawSignature,
+                  new JExpressionStatement(sideeffect.getFileLocation(), (JExpression) sideeffect),
+                  fileLocation,
+                  prevNode,
+                  nextNode);
+      default ->
+          previous =
+              new JDeclarationEdge(
+                  rawSignature, fileLocation, prevNode, nextNode, (JDeclaration) sideeffect);
     }
 
     addToCFA(previous);

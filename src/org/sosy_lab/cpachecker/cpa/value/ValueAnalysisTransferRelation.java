@@ -899,17 +899,19 @@ public class ValueAnalysisTransferRelation
 
     // expression is a binary operation, e.g. a = b;
 
-    if (expression instanceof AAssignment aAssignment) {
-      return handleAssignment(aAssignment, cfaEdge);
+    switch (expression) {
+      case AAssignment aAssignment -> {
+        return handleAssignment(aAssignment, cfaEdge);
+      }
+      case AFunctionCallStatement _ -> {
+        // external function call - do nothing
 
-    } else if (expression instanceof AFunctionCallStatement) {
-      // external function call - do nothing
+      }
+      case AExpressionStatement _ -> {
+        // there is such a case
 
-    } else if (expression instanceof AExpressionStatement) {
-      // there is such a case
-
-    } else {
-      throw new UnrecognizedCodeException("Unknown statement", cfaEdge, expression);
+      }
+      default -> throw new UnrecognizedCodeException("Unknown statement", cfaEdge, expression);
     }
 
     return state;

@@ -86,14 +86,17 @@ public class AndersenTransferRelation extends SingleEdgeTransferRelation {
       throws UnrecognizedCodeException {
 
     // e.g. a = b;
-    if (pExpression instanceof CAssignment cAssignment) {
-      return handleAssignment(pElement, cAssignment, pCfaEdge);
-    } else if (pExpression instanceof CFunctionCallStatement) {
-      return pElement;
-    } else if (pExpression instanceof CExpressionStatement) {
-      return pElement;
-    } else {
-      throw new UnrecognizedCodeException("unknown statement", pCfaEdge, pExpression);
+    switch (pExpression) {
+      case CAssignment cAssignment -> {
+        return handleAssignment(pElement, cAssignment, pCfaEdge);
+      }
+      case CFunctionCallStatement _ -> {
+        return pElement;
+      }
+      case CExpressionStatement _ -> {
+        return pElement;
+      }
+      default -> throw new UnrecognizedCodeException("unknown statement", pCfaEdge, pExpression);
     }
   }
 
