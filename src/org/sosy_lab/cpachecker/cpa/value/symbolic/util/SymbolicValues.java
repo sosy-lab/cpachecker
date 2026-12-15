@@ -61,33 +61,34 @@ public class SymbolicValues {
     }
     assert maybeRepLocVal1.equals(maybeRepLocVal2);
 
-    if (pValue1 instanceof SymbolicIdentifier || pValue1 instanceof ConstantSymbolicExpression) {
-      assert pValue2 instanceof SymbolicIdentifier || pValue2 instanceof ConstantSymbolicExpression;
+    return switch (pValue1) {
+      case SymbolicIdentifier _, ConstantSymbolicExpression _ -> {
+        assert pValue2 instanceof SymbolicIdentifier
+            || pValue2 instanceof ConstantSymbolicExpression;
 
-      return maybeRepLocVal1.equals(maybeRepLocVal2);
+        yield maybeRepLocVal1.equals(maybeRepLocVal2);
+      }
+      case UnarySymbolicExpression unarySymbolicExpression -> {
+        assert pValue2 instanceof UnarySymbolicExpression;
 
-    } else if (pValue1 instanceof UnarySymbolicExpression unarySymbolicExpression) {
-      assert pValue2 instanceof UnarySymbolicExpression;
+        final SymbolicValue val1Op = unarySymbolicExpression.getOperand();
+        final SymbolicValue val2Op = ((UnarySymbolicExpression) pValue2).getOperand();
 
-      final SymbolicValue val1Op = unarySymbolicExpression.getOperand();
-      final SymbolicValue val2Op = ((UnarySymbolicExpression) pValue2).getOperand();
+        yield representSameCCodeExpression(val1Op, val2Op);
+      }
+      case BinarySymbolicExpression binarySymbolicExpression -> {
+        assert pValue2 instanceof BinarySymbolicExpression;
 
-      return representSameCCodeExpression(val1Op, val2Op);
+        final SymbolicValue val1Op1 = binarySymbolicExpression.getOperand1();
+        final SymbolicValue val1Op2 = binarySymbolicExpression.getOperand2();
+        final SymbolicValue val2Op1 = ((BinarySymbolicExpression) pValue2).getOperand1();
+        final SymbolicValue val2Op2 = ((BinarySymbolicExpression) pValue2).getOperand2();
 
-    } else if (pValue1 instanceof BinarySymbolicExpression binarySymbolicExpression) {
-      assert pValue2 instanceof BinarySymbolicExpression;
-
-      final SymbolicValue val1Op1 = binarySymbolicExpression.getOperand1();
-      final SymbolicValue val1Op2 = binarySymbolicExpression.getOperand2();
-      final SymbolicValue val2Op1 = ((BinarySymbolicExpression) pValue2).getOperand1();
-      final SymbolicValue val2Op2 = ((BinarySymbolicExpression) pValue2).getOperand2();
-
-      return representSameCCodeExpression(val1Op1, val2Op1)
-          && representSameCCodeExpression(val1Op2, val2Op2);
-
-    } else {
-      throw new AssertionError("Unhandled symbolic value type " + pValue1.getClass());
-    }
+        yield representSameCCodeExpression(val1Op1, val2Op1)
+            && representSameCCodeExpression(val1Op2, val2Op2);
+      }
+      default -> throw new AssertionError("Unhandled symbolic value type " + pValue1.getClass());
+    };
   }
 
   public static boolean representSameSymbolicMeaning(
@@ -182,15 +183,13 @@ public class SymbolicValues {
 
   public static Value convertToValue(ValueAssignment assignment) {
     Object value = assignment.getValue();
-    if (value instanceof Number number) {
-      return new NumericValue(number);
-    } else if (value instanceof FloatingPointNumber floatingPointNumber) {
-      // Unlike other numbers, the value of a floating-point formula does not implement Number.
-      return new NumericValue(FloatValue.fromFloatingPointNumber(floatingPointNumber));
-    } else if (value instanceof Boolean b) {
-      return BooleanValue.valueOf(b);
-    } else {
-      throw new AssertionError("Unexpected value " + value);
-    }
+    return switch (value) {
+      case Number number -> new NumericValue(number);
+      case FloatingPointNumber floatingPointNumber ->
+          // Unlike other numbers, the value of a floating-point formula does not implement Number.
+          new NumericValue(FloatValue.fromFloatingPointNumber(floatingPointNumber));
+      case Boolean b -> BooleanValue.valueOf(b);
+      default -> throw new AssertionError("Unexpected value " + value);
+    };
   }
 }

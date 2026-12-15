@@ -14,6 +14,7 @@ import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import com.google.common.base.Equivalence;
 import com.google.common.collect.Collections2;
 import com.google.common.collect.HashMultimap;
+import com.google.common.collect.ImmutableCollection;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSetMultimap;
@@ -444,30 +445,31 @@ public class TemplatePrecision implements Precision {
     return ImmutableSet.of();
   }
 
-  private Collection<LinearExpression<CIdExpression>> extractTemplatesFromStatementEdge(
+  private ImmutableCollection<LinearExpression<CIdExpression>> extractTemplatesFromStatementEdge(
       CStatementEdge edge) {
     CStatement statement = edge.getStatement();
     if (statement instanceof CExpressionStatement cExpressionStatement) {
       return expressionToTemplate(cExpressionStatement.getExpression());
     } else if (statement instanceof CExpressionAssignmentStatement assignment) {
-      Set<LinearExpression<CIdExpression>> out = new HashSet<>();
+      ImmutableSet.Builder<LinearExpression<CIdExpression>> out = ImmutableSet.builder();
 
       CLeftHandSide lhs = assignment.getLeftHandSide();
       if (lhs instanceof CIdExpression id) {
         out.addAll(expressionToTemplate(assignment.getRightHandSide()));
         if (!shouldProcessVariable(id.getDeclaration())) {
-          return out;
+          return out.build();
         }
 
         expressionToSingleTemplate(assignment.getRightHandSide())
             .ifPresent(t -> out.add(LinearExpression.ofVariable(id).sub(t)));
       }
-      return out;
+      return out.build();
     }
     return ImmutableList.of();
   }
 
-  private Collection<LinearExpression<CIdExpression>> expressionToTemplate(CExpression expression) {
+  private ImmutableList<LinearExpression<CIdExpression>> expressionToTemplate(
+      CExpression expression) {
     Optional<LinearExpression<CIdExpression>> t = expressionToSingleTemplate(expression);
     return t.isPresent()
         ? ImmutableList.of(t.orElseThrow(), t.orElseThrow().negate())
@@ -481,57 +483,62 @@ public class TemplatePrecision implements Precision {
 
   private Optional<LinearExpression<CIdExpression>> recExpressionToTemplate(
       CExpression expression) {
-    if (expression instanceof CBinaryExpression binaryExpression) {
-      CExpression operand1 = binaryExpression.getOperand1();
-      CExpression operand2 = binaryExpression.getOperand2();
+    switch (expression) {
+      case CBinaryExpression binaryExpression -> {
+        CExpression operand1 = binaryExpression.getOperand1();
+        CExpression operand2 = binaryExpression.getOperand2();
 
-      BinaryOperator operator = binaryExpression.getOperator();
-      Optional<LinearExpression<CIdExpression>> templateA = recExpressionToTemplate(operand1);
-      Optional<LinearExpression<CIdExpression>> templateB = recExpressionToTemplate(operand2);
+        BinaryOperator operator = binaryExpression.getOperator();
+        Optional<LinearExpression<CIdExpression>> templateA = recExpressionToTemplate(operand1);
+        Optional<LinearExpression<CIdExpression>> templateB = recExpressionToTemplate(operand2);
 
-      // Special handling for constants and multiplication.
-      if (operator == BinaryOperator.MULTIPLY && (templateA.isPresent() || templateB.isPresent())) {
+        // Special handling for constants and multiplication.
+        if (operator == BinaryOperator.MULTIPLY
+            && (templateA.isPresent() || templateB.isPresent())) {
 
-        if (operand1 instanceof CIntegerLiteralExpression cIntegerLiteralExpression
-            && templateB.isPresent()) {
+          if (operand1 instanceof CIntegerLiteralExpression cIntegerLiteralExpression
+              && templateB.isPresent()) {
 
-          return Optional.of(useCoeff(cIntegerLiteralExpression, templateB.orElseThrow()));
-        } else if (operand2 instanceof CIntegerLiteralExpression cIntegerLiteralExpression
-            && templateA.isPresent()) {
+            return Optional.of(useCoeff(cIntegerLiteralExpression, templateB.orElseThrow()));
+          } else if (operand2 instanceof CIntegerLiteralExpression cIntegerLiteralExpression
+              && templateA.isPresent()) {
 
-          return Optional.of(useCoeff(cIntegerLiteralExpression, templateA.orElseThrow()));
+            return Optional.of(useCoeff(cIntegerLiteralExpression, templateA.orElseThrow()));
+          } else {
+            return Optional.empty();
+          }
+        }
+
+        // Otherwise just add/subtract templates.
+        if (templateA.isPresent()
+            && templateB.isPresent()
+            && binaryExpression.getCalculationType() instanceof CSimpleType) {
+          LinearExpression<CIdExpression> a = templateA.orElseThrow();
+          LinearExpression<CIdExpression> b = templateB.orElseThrow();
+
+          // Calculation type is the casting of both types to a suitable "upper"
+          // type.
+          LinearExpression<CIdExpression> t;
+          if (operator == BinaryOperator.PLUS) {
+            t = a.add(b);
+          } else {
+            t = a.sub(b);
+          }
+          return Optional.of(t);
         } else {
           return Optional.empty();
         }
       }
-
-      // Otherwise just add/subtract templates.
-      if (templateA.isPresent()
-          && templateB.isPresent()
-          && binaryExpression.getCalculationType() instanceof CSimpleType) {
-        LinearExpression<CIdExpression> a = templateA.orElseThrow();
-        LinearExpression<CIdExpression> b = templateB.orElseThrow();
-
-        // Calculation type is the casting of both types to a suitable "upper"
-        // type.
-        LinearExpression<CIdExpression> t;
-        if (operator == BinaryOperator.PLUS) {
-          t = a.add(b);
-        } else {
-          t = a.sub(b);
-        }
-        return Optional.of(t);
-      } else {
+      case CLiteralExpression _ when expression.getExpressionType() instanceof CSimpleType -> {
+        return Optional.of(LinearExpression.empty());
+      }
+      case CIdExpression idExpression
+          when expression.getExpressionType() instanceof CSimpleType -> {
+        return Optional.of(LinearExpression.ofVariable(idExpression));
+      }
+      default -> {
         return Optional.empty();
       }
-    } else if (expression instanceof CLiteralExpression
-        && expression.getExpressionType() instanceof CSimpleType) {
-      return Optional.of(LinearExpression.empty());
-    } else if (expression instanceof CIdExpression idExpression
-        && expression.getExpressionType() instanceof CSimpleType) {
-      return Optional.of(LinearExpression.ofVariable(idExpression));
-    } else {
-      return Optional.empty();
     }
   }
 
