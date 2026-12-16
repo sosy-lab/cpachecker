@@ -651,6 +651,7 @@ class CExpressionVisitorWithPointerAliasing
     // First let's handle special cases such as allocations
     if (functionNameExpression instanceof CIdExpression cIdExpression) {
       final String functionName = cIdExpression.getName();
+      conv.checkFunctionIsSupportedInDirection(functionName, e, edge);
 
       if (conv.options.isDynamicMemoryFunction(functionName)) {
         DynamicMemoryHandler memoryHandler =
@@ -1029,6 +1030,12 @@ class CExpressionVisitorWithPointerAliasing
     final Formula destinationAddress = pointerValue(destination);
     final Formula sourceAddress = pointerValue(source);
     final BooleanFormulaManagerView bfmgr = conv.bfmgr;
+
+    if (conv.direction == AnalysisDirection.BACKWARD) {
+      // Only reachable if the user allowed strcpy. The fact would be used for comparisons before
+      // the call instead of after it, so do not record it.
+      return Value.ofValue(destinationAddress);
+    }
 
     // the length of source, which may itself only be known from a fact
     final StringExtent sourceExtent =

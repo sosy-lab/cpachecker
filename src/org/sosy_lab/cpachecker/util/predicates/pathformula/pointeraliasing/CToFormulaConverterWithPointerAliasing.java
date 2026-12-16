@@ -18,6 +18,7 @@ import com.google.common.base.Preconditions;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableListMultimap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Multimap;
 import com.google.common.collect.Sets;
 import java.io.PrintStream;
@@ -87,6 +88,8 @@ import org.sosy_lab.cpachecker.cfa.types.c.CTypes;
 import org.sosy_lab.cpachecker.cfa.types.c.CVoidType;
 import org.sosy_lab.cpachecker.core.AnalysisDirection;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
+import org.sosy_lab.cpachecker.exceptions.UnsupportedCodeException;
+import org.sosy_lab.cpachecker.util.BuiltinAtomicFunctions;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.ErrorConditions;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.SSAMap;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.SSAMap.SSAMapBuilder;
@@ -129,6 +132,22 @@ public class CToFormulaConverterWithPointerAliasing extends CtoFormulaConverter 
 
   @SuppressWarnings("hiding")
   final AnalysisDirection direction = super.direction;
+
+  /**
+   * Functions that the forward direction encodes but the backward direction cannot encode yet:
+   *
+   * <ul>
+   *   <li>{@code strcpy} is encoded as knowledge that later comparisons use, but the backward
+   *       direction visits these comparisons first.
+   *   <li>Atomic builtins that read and write their target have several effects on the same edge,
+   *       which the backward direction would have to encode in reverse order.
+   * </ul>
+   */
+  private static final ImmutableSet<String> UNSUPPORTED_BACKWARD_FUNCTIONS =
+      ImmutableSet.<String>builder()
+          .add("strcpy")
+          .addAll(BuiltinAtomicFunctions.getReadModifyWriteFunctionNames())
+          .build();
 
   private final @Nullable ArrayFormulaManagerView afmgr;
   final TypeHandlerWithPointerAliasing typeHandler;
@@ -1722,6 +1741,29 @@ public class CToFormulaConverterWithPointerAliasing extends CtoFormulaConverter 
       pType = typeHandler.simplifyTypeForPointerAccess(pType).getCanonicalType();
     }
     return super.getExistingOrNewIndex(pName, pType, pSsa);
+  }
+
+  /**
+   * Rejects calls to functions that cannot be encoded in the direction of this converter, unless
+   * the user explicitly allowed the function. This needs to be checked before any special handling
+   * of functions, because these functions are supported in the forward direction.
+   */
+  void checkFunctionIsSupportedInDirection(
+      final String pFunctionName, final CFunctionCallExpression pCall, final CFAEdge pEdge)
+      throws UnsupportedCodeException {
+    if (direction != AnalysisDirection.BACKWARD
+        || !UNSUPPORTED_BACKWARD_FUNCTIONS.contains(pFunctionName)) {
+      return;
+    }
+    if (!options.isAllowedUnsupportedFunction(pFunctionName)) {
+      throw new UnsupportedCodeException(
+          pFunctionName + " in backward formula construction with pointer aliasing", pEdge, pCall);
+    }
+    logger.logfOnce(
+        Level.WARNING,
+        "Program contains calls to function %s, which is unsupported in backward direction, result"
+            + " may be wrong.",
+        pFunctionName);
   }
 
   /** {@inheritDoc} */
