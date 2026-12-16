@@ -41,6 +41,7 @@ import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
 import org.sosy_lab.cpachecker.cfa.types.c.CTypeQualifiers;
 import org.sosy_lab.cpachecker.cfa.types.c.CVoidType;
+import org.sosy_lab.cpachecker.core.AnalysisDirection;
 import org.sosy_lab.cpachecker.cpa.value.AbstractExpressionValueVisitor;
 import org.sosy_lab.cpachecker.cpa.value.type.NumericValue;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
@@ -283,8 +284,10 @@ public final class DynamicMemoryHandler {
       constraints.addConstraint(conv.fmgr.makeEqual(conv.makeBaseAddressOfTerm(address), address));
     }
 
-    // The byte-level heap is shared by all types, so it needs no facts.
+    // The byte-level heap is shared by all types, so it needs no facts. The backward direction
+    // visits the reads of the block before its allocation, so a fact would come too late for them.
     if (isZeroing
+        && conv.direction == AnalysisDirection.FORWARD
         && conv.options.maxTrackedZeroedBlocks() > 0
         && !conv.options.useQuantifiersOnArrays()
         && !conv.options.useByteArrayForHeap()) {
