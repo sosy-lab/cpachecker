@@ -441,8 +441,10 @@ class AssignmentHandler {
         type = typeHandler.getSimplifiedType(member);
       } else {
         // A slice index stands for every element of a bulk assignment, so this writes as many
-        // cells of one region as the slice is long.
-        rejectRepeatedBackwardWrite();
+        // cells of one region as the slice is long. Only a constant index selects a single element.
+        if (!(modifier instanceof SliceConstantIndexModifier)) {
+          rejectRepeatedBackwardWrite();
+        }
         // Indexing always yields an aliased location: an array is always a pointer-target base, and
         // indexing anything else dereferences it first. The region then follows from the element
         // type alone.

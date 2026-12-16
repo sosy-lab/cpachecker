@@ -42,6 +42,10 @@ public class DistributedSummarySynthesisTest {
       "test/programs/simple/block_analysis/loop_violation_before_summary_safe.c";
   private static final String PROGRAM_SPECULATION_REACHES_ROOT =
       "test/programs/simple/block_analysis/speculation_reaches_root_unsafe.c";
+  private static final String PROGRAM_CONSTANT_INDEX_SAFE =
+      "test/programs/dss/pointer_aliasing_constant_index_safe.c";
+  private static final String PROGRAM_CONSTANT_INDEX_UNSAFE =
+      "test/programs/dss/pointer_aliasing_constant_index_unsafe.c";
   private static final String BLOCKS_JSON_PATH = "output/block_analysis/blocks.json";
 
   @Rule public TemporaryFolder tempFolder = new TemporaryFolder();
@@ -123,5 +127,12 @@ public class DistributedSummarySynthesisTest {
   public void speculationPropagatesViolationToRoot() throws Exception {
     IntegrationTestRunner.run(dssConfiguration(), PROGRAM_SPECULATION_REACHES_ROOT)
         .assertIsUnsafe();
+  }
+
+  /** Backward formula construction must encode writes to array elements with a constant index. */
+  @Test
+  public void writeWithConstantIndexIsEncodedBackwards() throws Exception {
+    IntegrationTestRunner.run(dssConfiguration(), PROGRAM_CONSTANT_INDEX_SAFE).assertIsSafe();
+    IntegrationTestRunner.run(dssConfiguration(), PROGRAM_CONSTANT_INDEX_UNSAFE).assertIsUnsafe();
   }
 }
