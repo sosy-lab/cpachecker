@@ -466,33 +466,26 @@ class CFAMethodBuilder extends ASTVisitor {
       String rawSignature,
       FileLocation fileLocation,
       JAstNode sideeffect) {
-    CFAEdge previous;
 
-    if (sideeffect instanceof JStatement jStatement) {
-
-      previous = new JStatementEdge(rawSignature, jStatement, fileLocation, prevNode, nextNode);
-
-    } else if (sideeffect instanceof JAssignment) { // TODO always false??
-
-      previous =
-          new JStatementEdge(
-              rawSignature, (JStatement) sideeffect, fileLocation, prevNode, nextNode);
-
-    } else if (sideeffect instanceof JIdExpression) {
-
-      previous =
-          new JStatementEdge(
-              rawSignature,
-              new JExpressionStatement(sideeffect.getFileLocation(), (JExpression) sideeffect),
-              fileLocation,
-              prevNode,
-              nextNode);
-
-    } else {
-      previous =
-          new JDeclarationEdge(
-              rawSignature, fileLocation, prevNode, nextNode, (JDeclaration) sideeffect);
-    }
+    CFAEdge previous =
+        switch (sideeffect) {
+          case JAssignment _ ->
+              // TODO always false??
+              new JStatementEdge(
+                  rawSignature, (JStatement) sideeffect, fileLocation, prevNode, nextNode);
+          case JStatement jStatement ->
+              new JStatementEdge(rawSignature, jStatement, fileLocation, prevNode, nextNode);
+          case JIdExpression _ ->
+              new JStatementEdge(
+                  rawSignature,
+                  new JExpressionStatement(sideeffect.getFileLocation(), (JExpression) sideeffect),
+                  fileLocation,
+                  prevNode,
+                  nextNode);
+          default ->
+              new JDeclarationEdge(
+                  rawSignature, fileLocation, prevNode, nextNode, (JDeclaration) sideeffect);
+        };
 
     addToCFA(previous);
   }
@@ -1392,141 +1385,144 @@ class CFAMethodBuilder extends ASTVisitor {
       boolean furtherThenComputation,
       boolean furtherElseComputation) {
 
-    if (condition instanceof JBinaryExpression jBinaryExpression
-        && (jBinaryExpression.getOperator() == JBinaryExpression.BinaryOperator.CONDITIONAL_AND)) {
-      CFANode innerNode = new CFANode(cfa.getFunction());
-      cfaNodes.add(innerNode);
-      buildConditionTree(
-          jBinaryExpression.getOperand1(),
-          fileLocation,
-          rootNode,
-          innerNode,
-          elseNode,
-          thenNodeForLastThen,
-          elseNodeForLastElse,
-          true,
-          true);
-      buildConditionTree(
-          jBinaryExpression.getOperand2(),
-          fileLocation,
-          innerNode,
-          thenNode,
-          elseNode,
-          thenNodeForLastThen,
-          elseNodeForLastElse,
-          true,
-          true);
-
-    } else if (condition instanceof JBinaryExpression jBinaryExpression
-        && jBinaryExpression.getOperator() == JBinaryExpression.BinaryOperator.CONDITIONAL_OR) {
-      CFANode innerNode = new CFANode(cfa.getFunction());
-      cfaNodes.add(innerNode);
-      buildConditionTree(
-          jBinaryExpression.getOperand1(),
-          fileLocation,
-          rootNode,
-          thenNode,
-          innerNode,
-          thenNodeForLastThen,
-          elseNodeForLastElse,
-          true,
-          true);
-      buildConditionTree(
-          jBinaryExpression.getOperand2(),
-          fileLocation,
-          innerNode,
-          thenNode,
-          elseNode,
-          thenNodeForLastThen,
-          elseNodeForLastElse,
-          true,
-          true);
-
-    } else if (condition instanceof JBinaryExpression jBinaryExpression
-        && jBinaryExpression.getOperator() == JBinaryExpression.BinaryOperator.LOGICAL_OR) {
-      CFANode innerNode = new CFANode(cfa.getFunction());
-      CFANode innerEagerNode = new CFANode(cfa.getFunction());
-      cfaNodes.add(innerNode);
-      cfaNodes.add(innerEagerNode);
-      buildConditionTree(
-          jBinaryExpression.getOperand1(),
-          fileLocation,
-          rootNode,
-          innerEagerNode,
-          innerNode,
-          thenNodeForLastThen,
-          elseNodeForLastElse,
-          true,
-          true);
-      buildConditionTree(
-          jBinaryExpression.getOperand2(),
-          fileLocation,
-          innerNode,
-          thenNode,
-          elseNode,
-          thenNodeForLastThen,
-          elseNodeForLastElse,
-          true,
-          true);
-      buildConditionTree(
-          jBinaryExpression.getOperand2(),
-          fileLocation,
-          innerEagerNode,
-          thenNode,
-          thenNode,
-          thenNodeForLastThen,
-          elseNodeForLastElse,
-          true,
-          true);
-
-    } else if (condition instanceof JBinaryExpression jBinaryExpression
-        && jBinaryExpression.getOperator() == JBinaryExpression.BinaryOperator.LOGICAL_AND) {
-      CFANode innerNode = new CFANode(cfa.getFunction());
-      CFANode innerEagerNode = new CFANode(cfa.getFunction());
-      cfaNodes.add(innerNode);
-      cfaNodes.add(innerEagerNode);
-      buildConditionTree(
-          jBinaryExpression.getOperand1(),
-          fileLocation,
-          rootNode,
-          innerNode,
-          innerEagerNode,
-          thenNodeForLastThen,
-          elseNodeForLastElse,
-          true,
-          true);
-      buildConditionTree(
-          jBinaryExpression.getOperand2(),
-          fileLocation,
-          innerNode,
-          thenNode,
-          elseNode,
-          thenNodeForLastThen,
-          elseNodeForLastElse,
-          true,
-          true);
-      buildConditionTree(
-          jBinaryExpression.getOperand2(),
-          fileLocation,
-          innerEagerNode,
-          elseNode,
-          elseNode,
-          thenNodeForLastThen,
-          elseNodeForLastElse,
-          true,
-          true);
-
-    } else {
-      buildConditionTreeCondition(
-          condition,
-          fileLocation,
-          rootNode,
-          thenNode,
-          elseNode,
-          thenNodeForLastThen,
-          elseNodeForLastElse,
-          furtherThenComputation,
-          furtherElseComputation);
+    switch (condition) {
+      case JBinaryExpression jBinaryExpression
+          when (jBinaryExpression.getOperator()
+              == JBinaryExpression.BinaryOperator.CONDITIONAL_AND) -> {
+        CFANode innerNode = new CFANode(cfa.getFunction());
+        cfaNodes.add(innerNode);
+        buildConditionTree(
+            jBinaryExpression.getOperand1(),
+            fileLocation,
+            rootNode,
+            innerNode,
+            elseNode,
+            thenNodeForLastThen,
+            elseNodeForLastElse,
+            true,
+            true);
+        buildConditionTree(
+            jBinaryExpression.getOperand2(),
+            fileLocation,
+            innerNode,
+            thenNode,
+            elseNode,
+            thenNodeForLastThen,
+            elseNodeForLastElse,
+            true,
+            true);
+      }
+      case JBinaryExpression jBinaryExpression
+          when jBinaryExpression.getOperator()
+              == JBinaryExpression.BinaryOperator.CONDITIONAL_OR -> {
+        CFANode innerNode = new CFANode(cfa.getFunction());
+        cfaNodes.add(innerNode);
+        buildConditionTree(
+            jBinaryExpression.getOperand1(),
+            fileLocation,
+            rootNode,
+            thenNode,
+            innerNode,
+            thenNodeForLastThen,
+            elseNodeForLastElse,
+            true,
+            true);
+        buildConditionTree(
+            jBinaryExpression.getOperand2(),
+            fileLocation,
+            innerNode,
+            thenNode,
+            elseNode,
+            thenNodeForLastThen,
+            elseNodeForLastElse,
+            true,
+            true);
+      }
+      case JBinaryExpression jBinaryExpression
+          when jBinaryExpression.getOperator() == JBinaryExpression.BinaryOperator.LOGICAL_OR -> {
+        CFANode innerNode = new CFANode(cfa.getFunction());
+        CFANode innerEagerNode = new CFANode(cfa.getFunction());
+        cfaNodes.add(innerNode);
+        cfaNodes.add(innerEagerNode);
+        buildConditionTree(
+            jBinaryExpression.getOperand1(),
+            fileLocation,
+            rootNode,
+            innerEagerNode,
+            innerNode,
+            thenNodeForLastThen,
+            elseNodeForLastElse,
+            true,
+            true);
+        buildConditionTree(
+            jBinaryExpression.getOperand2(),
+            fileLocation,
+            innerNode,
+            thenNode,
+            elseNode,
+            thenNodeForLastThen,
+            elseNodeForLastElse,
+            true,
+            true);
+        buildConditionTree(
+            jBinaryExpression.getOperand2(),
+            fileLocation,
+            innerEagerNode,
+            thenNode,
+            thenNode,
+            thenNodeForLastThen,
+            elseNodeForLastElse,
+            true,
+            true);
+      }
+      case JBinaryExpression jBinaryExpression
+          when jBinaryExpression.getOperator() == JBinaryExpression.BinaryOperator.LOGICAL_AND -> {
+        CFANode innerNode = new CFANode(cfa.getFunction());
+        CFANode innerEagerNode = new CFANode(cfa.getFunction());
+        cfaNodes.add(innerNode);
+        cfaNodes.add(innerEagerNode);
+        buildConditionTree(
+            jBinaryExpression.getOperand1(),
+            fileLocation,
+            rootNode,
+            innerNode,
+            innerEagerNode,
+            thenNodeForLastThen,
+            elseNodeForLastElse,
+            true,
+            true);
+        buildConditionTree(
+            jBinaryExpression.getOperand2(),
+            fileLocation,
+            innerNode,
+            thenNode,
+            elseNode,
+            thenNodeForLastThen,
+            elseNodeForLastElse,
+            true,
+            true);
+        buildConditionTree(
+            jBinaryExpression.getOperand2(),
+            fileLocation,
+            innerEagerNode,
+            elseNode,
+            elseNode,
+            thenNodeForLastThen,
+            elseNodeForLastElse,
+            true,
+            true);
+      }
+      default ->
+          buildConditionTreeCondition(
+              condition,
+              fileLocation,
+              rootNode,
+              thenNode,
+              elseNode,
+              thenNodeForLastThen,
+              elseNodeForLastElse,
+              furtherThenComputation,
+              furtherElseComputation);
     }
   }
 

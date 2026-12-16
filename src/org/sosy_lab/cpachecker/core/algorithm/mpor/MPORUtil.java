@@ -10,7 +10,6 @@ package org.sosy_lab.cpachecker.core.algorithm.mpor;
 
 import static com.google.common.base.Preconditions.checkArgument;
 
-import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
 import java.util.List;
@@ -31,9 +30,13 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CUnaryExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
+import org.sosy_lab.cpachecker.cfa.model.CFATerminationNode;
 import org.sosy_lab.cpachecker.cfa.model.FunctionEntryNode;
+import org.sosy_lab.cpachecker.cfa.model.FunctionExitNode;
 import org.sosy_lab.cpachecker.cfa.model.c.CFunctionReturnEdge;
 import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.pthreads.PthreadFunctionType;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.pthreads.PthreadUtil;
 import org.sosy_lab.cpachecker.exceptions.UnsupportedCodeException;
 
 /** Contains static methods that can be reused outside the MPOR context. */
@@ -45,10 +48,8 @@ public final class MPORUtil {
 
     // do not use the CFunctionDeclaration since it may be null if the function is not declared
     return pAllFunctions.entrySet().stream()
-        .anyMatch(
-            f ->
-                f.getKey()
-                    .equals(pFunctionCallExpression.getFunctionNameExpression().toASTString()));
+        .anyMatch(f ->
+            f.getKey().equals(pFunctionCallExpression.getFunctionNameExpression().toASTString()));
   }
 
   /**
@@ -166,7 +167,8 @@ public final class MPORUtil {
         pVariableDeclaration.getName(),
         pVariableDeclaration.getOrigName(),
         pVariableDeclaration.getQualifiedName(),
-        pInitializer);
+        pInitializer,
+        pVariableDeclaration.hasThreadLocalStorage());
   }
 
   // Pointers ======================================================================================
@@ -213,6 +215,28 @@ public final class MPORUtil {
   }
 
   /**
+   * Returns whether the pointers that go out of scope at {@code pCfaNode} have to be reset, i.e.,
+   * whether leaving edge is a function that returns or a thread that exits.
+   *
+   * <p>Terminations of the whole program, e.g. a call to {@code abort()}, do not require resets
+   * because no statement of the input program is executed afterwards.
+   */
+  public static boolean requiresPointerResets(CFANode pCfaNode) {
+    for (CFAEdge leavingEdge : pCfaNode.getLeavingEdges()) {
+      if (leavingEdge.getSuccessor() instanceof FunctionExitNode) {
+        return true;
+      }
+      // pthread_exit is declared __noreturn__, so its successor is a CFATerminationNode, but only
+      // the thread and not the whole program exits
+      if (leavingEdge.getSuccessor() instanceof CFATerminationNode
+          && PthreadUtil.isCallToPthreadFunction(leavingEdge, PthreadFunctionType.PTHREAD_EXIT)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Converts the given {@link CSimpleDeclaration} to a {@link CVariableDeclaration}.
    *
    * @throws IllegalArgumentException if {@link CSimpleDeclaration} is not a {@link
@@ -241,24 +265,6 @@ public final class MPORUtil {
   public static <T> ImmutableSet<T> withoutElement(ImmutableSet<T> pElements, T pElementToRemove) {
     if (pElements.contains(pElementToRemove)) {
       return ImmutableSet.copyOf(Sets.difference(pElements, ImmutableSet.of(pElementToRemove)));
-    }
-    return pElements;
-  }
-
-  /**
-   * Returns a new {@link ImmutableList} containing all pElements from the given list except the
-   * specified element.
-   *
-   * <p>If the element is not present in the original list, the original list is returned unchanged.
-   */
-  public static <T> ImmutableList<T> withoutElement(
-      ImmutableList<T> pElements, T pElementToRemove) {
-
-    if (pElements.contains(pElementToRemove)) {
-      ImmutableList<T> toRemove = ImmutableList.of(pElementToRemove);
-      return pElements.stream()
-          .filter(e -> !toRemove.contains(e))
-          .collect(ImmutableList.toImmutableList());
     }
     return pElements;
   }

@@ -22,6 +22,7 @@ import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.MPOROptions;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.pthreads.PthreadObjectSubstitution;
 import org.sosy_lab.cpachecker.exceptions.ParserException;
 import org.sosy_lab.cpachecker.util.test.TestCfaUtils;
 import org.sosy_lab.cpachecker.util.test.TestUtils;
@@ -200,6 +201,26 @@ public class SequentializationParseTest {
   }
 
   @Test
+  public void test_nested_pthread_object_structs() throws Exception {
+    Path path = BASE_PATH.resolve("nested-pthread-object-structs.i");
+    assertThat(Files.exists(path)).isTrue();
+    Configuration config =
+        TestUtils.configurationForTest()
+            .setOption("analysis.algorithm.MPOR.comments", "true")
+            .setOption("analysis.algorithm.MPOR.mergeCommutingStatements", "true")
+            .setOption("analysis.algorithm.MPOR.nondeterminismSigned", "true")
+            .setOption(
+                "analysis.algorithm.MPOR.nondeterminismSource", "NEXT_THREAD_AND_NUM_STATEMENTS")
+            .setOption("analysis.algorithm.MPOR.scalarProgramCounters", "false")
+            .setOption("analysis.algorithm.MPOR.selectionEncodingForStatements", "IF_ELSE_CHAIN")
+            .setOption("analysis.algorithm.MPOR.selectionEncodingForThreads", "BINARY_SEARCH_TREE")
+            .setOption("analysis.algorithm.MPOR.shortVariableNames", "false")
+            .build();
+    MPOROptions options = new MPOROptions(config);
+    testProgram(path, options);
+  }
+
+  @Test
   public void test_queue_longest() throws Exception {
     // this program has a start_routine return via pthread_exit, and pthread_join stores the retval
     Path path = BASE_PATH.resolve("pthread-queue_longest.i");
@@ -354,7 +375,7 @@ public class SequentializationParseTest {
     CFA cfa = TestCfaUtils.makeCfaFromFile(pInputFilePath.toString());
     SequentializationUtils utils =
         SequentializationUtils.of(cfa, pConfiguration, pLogger, pShutdownNotifier);
-    return Sequentialization.tryBuildProgramString(pOptions, cfa, utils);
+    return Sequentialization.tryBuildProgram(pOptions, cfa, utils).program();
   }
 
   private void testProgram(Path pInputFilePath, MPOROptions pOptions) throws Exception {
@@ -375,8 +396,6 @@ public class SequentializationParseTest {
     testParse(programA);
   }
 
-  public static final String ANON_TYPE_KEYWORD = "__anon_type_";
-
   private static final int FIRST_LINE = 1;
 
   /** Matches both Windows (\r\n) and Unix-like (\n) newline conventions. */
@@ -394,7 +413,8 @@ public class SequentializationParseTest {
       String lineA = linesA.get(i);
       String lineB = linesB.get(i);
       // ignore __anon_type_{count} since the static counter is not reset between CFA creation runs
-      if (!lineA.contains(ANON_TYPE_KEYWORD) && !lineB.contains(ANON_TYPE_KEYWORD)) {
+      if (!lineA.contains(PthreadObjectSubstitution.ANON_TYPE_KEYWORD)
+          && !lineB.contains(PthreadObjectSubstitution.ANON_TYPE_KEYWORD)) {
         assertWithMessage("lineA, lineB with number %s are not equal: ", (i + FIRST_LINE))
             .that(lineA)
             .isEqualTo(lineB);

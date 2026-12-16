@@ -27,6 +27,16 @@ SPDX-License-Identifier: Apache-2.0
     <property name="class.dir" value="bin"/>
     <!-- <property name="errorprone.disable" value=""/> --> <!-- Disable error-prone completely. -->
     <property name="errorprone.options" value=""/>
+    <!-- <property name="errorprone.patch" value=""/> --> <!-- Comma-separated checks whose fixes "build" writes to a patch. -->
+
+    <!-- Error Prone writes no patch with -Werror. -->
+    <condition property="compile.warn">
+        <isset property="errorprone.patch"/>
+    </condition>
+    <property name="errorprone.patch.file" value="${basedir}/error-prone.patch"/> <!-- hard-coded in error-prone -->
+    <condition property="errorprone.patch.options" value="-XepPatchChecks:${errorprone.patch} -XepPatchLocation:${basedir}" else="">
+        <isset property="errorprone.patch"/>
+    </condition>
 
     <condition property="java21">
         <javaversion atleast="21"/>
@@ -67,6 +77,12 @@ SPDX-License-Identifier: Apache-2.0
 
     <!-- We use error-prone as the compiler, cf. http://errorprone.info/ -->
     <target name="build-project" unless="skipBuild" depends="build-dependencies">
+        <fail if:set="errorprone.patch" if="errorprone.disable" message="Error Prone is disabled, cannot create patch."/>
+        <delete file="${errorprone.patch.file}" quiet="true" if:set="errorprone.patch"/>
+        <!-- Compile all files into a temp directory to get all findings for the patch. -->
+        <tempfile property="compile.dest.dir" destdir="${java.io.tmpdir}" prefix="errorprone-patch-" if:set="errorprone.patch"/>
+        <property name="compile.dest.dir" value="${class.dir}"/> <!-- Without patching, tempfile is skipped and we compile incrementally into class.dir. -->
+        <mkdir dir="${compile.dest.dir}"/>
         <depend srcdir="${source.dir}" destdir="${class.dir}"/>
         <mkdir dir="${source.generated.dir}"/>
         <copy todir="${class.dir}">
@@ -76,8 +92,10 @@ SPDX-License-Identifier: Apache-2.0
         </copy>
         <javac debug="true"
                debuglevel="source,lines,vars"
-               destdir="${class.dir}"
+               destdir="${compile.dest.dir}"
                release="${source.release}"
+               failonerror="false"
+               errorProperty="javac.failed"
                fork="true"
                includeAntRuntime="false"
                encoding="UTF-8">
@@ -91,10 +109,15 @@ SPDX-License-Identifier: Apache-2.0
             <compilerarg value="-Xlint:-this-escape" if:set="java21"/> <!-- false alarm for every use of configuration injection -->
             <compilerarg value="-Werror" unless:set="compile.warn"/>
             <compilerarg line="${errorprone.options.required}" unless:set="errorprone.disable"/>
-            <compilerarg value="-Xplugin:ErrorProne -XepDisableWarningsInGeneratedCode ${errorprone.options}" unless:set="errorprone.disable"/>
+            <compilerarg value="-Xplugin:ErrorProne -XepDisableWarningsInGeneratedCode ${errorprone.options} ${errorprone.patch.options}" unless:set="errorprone.disable"/>
             <compilerarg value="-s"/><compilerarg value="${source.generated.dir}"/>
             <compilerarg value="-processorpath"/><compilerarg pathref="processorpath"/>
         </javac>
+        <delete dir="${compile.dest.dir}" if:set="errorprone.patch"/>
+        <fail if="javac.failed" message="Compilation failed"/>
+        <available property="errorprone.patch.file.exists" file="${errorprone.patch.file}" if:set="errorprone.patch"/>
+        <echo if:set="errorprone.patch.file.exists" level="warning" message="Error Prone fixes for ${errorprone.patch} are in ${errorprone.patch.file}, apply with 'patch -p0 &lt; ${errorprone.patch.file}'. Make sure to format the code after applying the patch."/>
+        <echo if:set="errorprone.patch" unless:set="errorprone.patch.file.exists" message="Error Prone found no fixes for ${errorprone.patch}."/>
     </target>
 
     <!-- Use error-prone as compiler and specify refaster file. -->

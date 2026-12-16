@@ -48,6 +48,7 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CComplexTypeDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFunctionDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CParameterDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CSimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CTypeDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CTypeDefDeclaration;
@@ -88,19 +89,18 @@ public class CProgramScope implements Scope {
   private static Iterable<CSimpleDeclaration> toCSimpleDeclarations(CFANode pNode) {
     return pNode
         .getLeavingEdges()
-        .transformAndConcat(
-            pEdge -> {
-              if (pEdge.getEdgeType() == CFAEdgeType.DeclarationEdge) {
-                CDeclaration dcl = ((CDeclarationEdge) pEdge).getDeclaration();
-                return Collections.singleton(dcl);
-              }
+        .transformAndConcat(pEdge -> {
+          if (pEdge.getEdgeType() == CFAEdgeType.DeclarationEdge) {
+            CDeclaration dcl = ((CDeclarationEdge) pEdge).getDeclaration();
+            return Collections.singleton(dcl);
+          }
 
-              if (pNode instanceof FunctionEntryNode entryNode) {
-                return from(entryNode.getFunctionParameters()).filter(CSimpleDeclaration.class);
-              }
+          if (pNode instanceof FunctionEntryNode entryNode) {
+            return from(entryNode.getFunctionParameters()).filter(CSimpleDeclaration.class);
+          }
 
-              return ImmutableSet.of();
-            });
+          return ImmutableSet.of();
+        });
   }
 
   private static boolean hasName(CSimpleDeclaration pDeclaration) {
@@ -250,6 +250,30 @@ public class CProgramScope implements Scope {
             .putAll(
                 Multimaps.index(pAdditionalDeclarations, CProgramScope::getOriginalQualifiedName))
             .build();
+    functionDeclarations = pScope.functionDeclarations;
+    qualifiedTypes = pScope.qualifiedTypes;
+    qualifiedTypeDefs = pScope.qualifiedTypeDefs;
+    retValDeclarations = pScope.retValDeclarations;
+    uses = pScope.uses;
+    functionName = pScope.functionName;
+    locationDescriptor = pScope.locationDescriptor;
+  }
+
+  /**
+   * Copies the given program scope but keeps only the declarations that satisfy the given
+   * predicate.
+   *
+   * @param pScope the old scope.
+   * @param pKeptDeclarations the declarations that are kept.
+   */
+  private CProgramScope(CProgramScope pScope, Predicate<CSimpleDeclaration> pKeptDeclarations) {
+    variableNames = pScope.variableNames;
+    simpleDeclarations =
+        ImmutableListMultimap.copyOf(
+            Multimaps.filterValues(pScope.simpleDeclarations, pKeptDeclarations::test));
+    qualifiedDeclarations =
+        ImmutableListMultimap.copyOf(
+            Multimaps.filterValues(pScope.qualifiedDeclarations, pKeptDeclarations::test));
     functionDeclarations = pScope.functionDeclarations;
     qualifiedTypes = pScope.qualifiedTypes;
     qualifiedTypeDefs = pScope.qualifiedTypeDefs;
@@ -502,6 +526,24 @@ public class CProgramScope implements Scope {
   }
 
   /**
+   * Create a CProgramScope whose variables and parameters are only the given ones, e.g., the ones
+   * in scope at a location of the program, so that a name of the input program refers to the only
+   * one of them with this name.
+   *
+   * @param pVariablesInScope the variables and parameters of the new scope.
+   */
+  public CProgramScope withVariablesInScope(
+      Collection<? extends CSimpleDeclaration> pVariablesInScope) {
+    return new CProgramScope(
+            this,
+            declaration ->
+                !(declaration instanceof CVariableDeclaration
+                        || declaration instanceof CParameterDeclaration)
+                    || retValDeclarations.containsValue(declaration))
+        .withAdditionalDeclarations(pVariablesInScope);
+  }
+
+  /**
    * Create a CProgramScope with the given location descriptor.
    *
    * @param pLocationDescriptor the new location descriptor.
@@ -591,7 +633,8 @@ public class CProgramScope implements Scope {
                 original.getName(),
                 original.getOrigName(),
                 original.getQualifiedName(),
-                null);
+                null,
+                original.hasThreadLocalStorage());
           }
           return v;
         });
@@ -671,16 +714,14 @@ public class CProgramScope implements Scope {
             .transformAndConcat(CFANode::getLeavingEdges)
             .transformAndConcat(CProgramScope::getAstNodesFromCfaEdge)
             .filter(CAstNode.class)
-            .filter(
-                astNode ->
-                    astNode instanceof CIdExpression || astNode instanceof CSimpleDeclaration)
-            .filter(
-                astNode -> {
-                  if (astNode instanceof CIdExpression cIdExpression) {
-                    return cIdExpression.getDeclaration() != null;
-                  }
-                  return true;
-                });
+            .filter(astNode ->
+                astNode instanceof CIdExpression || astNode instanceof CSimpleDeclaration)
+            .filter(astNode -> {
+              if (astNode instanceof CIdExpression cIdExpression) {
+                return cIdExpression.getDeclaration() != null;
+              }
+              return true;
+            });
 
     return varUses.stream()
         .collect(
@@ -697,7 +738,8 @@ public class CProgramScope implements Scope {
                           original.getName(),
                           original.getOrigName(),
                           original.getQualifiedName(),
-                          null);
+                          null,
+                          original.hasThreadLocalStorage());
                     }
                     return decl;
                   }
@@ -874,7 +916,8 @@ public class CProgramScope implements Scope {
         name,
         name,
         createScopedNameOf(pFunctionDeclaration.getName(), name),
-        null);
+        null,
+        /* pHasThreadLocalStorage= */ false);
   }
 
   public static boolean isArtificialFunctionReturnVariable(CIdExpression pCIdExpression) {

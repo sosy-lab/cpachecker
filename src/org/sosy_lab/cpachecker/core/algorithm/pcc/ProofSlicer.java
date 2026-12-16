@@ -8,6 +8,8 @@
 
 package org.sosy_lab.cpachecker.core.algorithm.pcc;
 
+import static com.google.common.collect.FluentIterable.from;
+
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Maps;
 import java.util.ArrayDeque;
@@ -328,20 +330,18 @@ public class ProofSlicer {
     }
   }
 
-  private Collection<? extends String> getInitializerVars(CInitializer pInitializer) {
-    if (pInitializer instanceof CDesignatedInitializer) {
-      throw new AssertionError(
-          "CDesignatedInitializer unsupported in slicing"); // currently not supported
-    } else if (pInitializer instanceof CInitializerExpression cInitializerExpression) {
-      return CFAUtils.getVariableNamesOfExpression(cInitializerExpression.getExpression()).toSet();
-    } else { // CInitializerList
-      Collection<String> result = new HashSet<>();
-
-      for (CInitializer init : ((CInitializerList) pInitializer).getInitializers()) {
-        result.addAll(getInitializerVars(init));
-      }
-      return result;
-    }
+  private ImmutableSet<String> getInitializerVars(CInitializer pInitializer) {
+    return switch (pInitializer) {
+      case CDesignatedInitializer _ ->
+          throw new AssertionError(
+              "CDesignatedInitializer unsupported in slicing"); // currently not supported
+      case CInitializerExpression cInitializerExpression ->
+          CFAUtils.getVariableNamesOfExpression(cInitializerExpression.getExpression()).toSet();
+      case CInitializerList initializerList ->
+          from(initializerList.getInitializers())
+              .transformAndConcat(this::getInitializerVars)
+              .toSet();
+    };
   }
 
   private void addAllExceptVar(

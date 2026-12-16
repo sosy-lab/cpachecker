@@ -109,7 +109,9 @@ The configuration for Protractor is present in `e2e-conf.js`.
 
 Run the below commands in your terminal for End-to-end testing:
 
-1. Check if you have Java >= 8, Node >= 8, NPM, and Chrome or Chromium Browser installed.
+1. Check if you have Java, Node, NPM, Python 3 with the package
+   [webdriver-manager](https://pypi.org/project/webdriver-manager/),
+   and Chrome or Chromium Browser installed.
    If not install it for running tests.
    On Ubuntu 18.04, these can be installed from the package repository.
    Alternatively, use our docker image:
@@ -120,9 +122,9 @@ Run the below commands in your terminal for End-to-end testing:
   `bin\cpachecker --predicateAnalysis-linear --option analysis.checkCounterexamples=false --option solver.solver=smtinterpol test\programs\simple\SSAMap-bug.c` (for Windows based OS).
 
 3. Navigate to `src/org/sosy_lab/cpachecker/core/counterexample` and run
-  `npm install` and `./node_modules/protractor/node_modules/webdriver-manager/bin/webdriver-manager update`
-  to install all dependencies and third party libraries.
-  This is not needed only once.
+  `npm install` to install all dependencies and third party libraries.
+  This is needed only once.
+  The tests download a matching chromedriver automatically.
 
 4.  `npm run e2e-test`<br>
 This command first compiles the application, then simultaneously re-compiles and runs the Protractor test-runner. 

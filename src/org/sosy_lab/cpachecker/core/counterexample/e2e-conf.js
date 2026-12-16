@@ -9,6 +9,7 @@
 
 // Refer doc/JavascriptTesting for quikstart guide
 
+const { execFileSync } = require("child_process");
 const fs = require("fs");
 
 fs.createReadStream("../../../../../../output/Counterexample.1.html").pipe(
@@ -22,7 +23,22 @@ const reporter = new HtmlScreenshotReporter({
   filename: "e2e-tests-report.html",
 });
 
+// Download chromedriver matching the installed Chrome
+// with https://pypi.org/project/webdriver-manager/
+const chromeDriver = execFileSync(
+  "python3",
+  [
+    "-c",
+    "from webdriver_manager.chrome import ChromeDriverManager; print(ChromeDriverManager().install())",
+  ],
+  { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }
+).trim();
+
 exports.config = {
+  // Start chromedriver directly instead of a Selenium server
+  directConnect: true,
+  chromeDriver,
+
   // Capabilities to be passed to the webdriver instance.
   capabilities: {
     browserName: "chrome",
