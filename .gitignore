@@ -93,6 +93,7 @@ src/org/sosy_lab/cpachecker/cfa/ast/acsl/ACSLSymbols.java
 .idea/copilot*
 
 /src/org/sosy_lab/cpachecker/core/counterexample/build_tmp/*
+/src/org/sosy_lab/cpachecker/core/counterexample/.wdm/
 node_modules/
 /.idea/sonarlint.xml
 /.idea/sonarlint/

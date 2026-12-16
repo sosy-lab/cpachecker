@@ -179,17 +179,19 @@ public class RTTTransferRelation extends ForwardingTransferRelation<RTTState, RT
       throws UnrecognizedCodeException {
 
     // expression is a binary operation, e.g. a = b;
-    if (statement instanceof JAssignment jAssignment) {
-      return handleAssignment(jAssignment, cfaEdge);
+    switch (statement) {
+      case JAssignment jAssignment -> {
+        return handleAssignment(jAssignment, cfaEdge);
+      }
+      case JMethodOrConstructorInvocation _ -> {
+        // external function call - do nothing
 
-    } else if (statement instanceof JMethodOrConstructorInvocation) {
-      // external function call - do nothing
+      }
+      case JExpressionStatement _ -> {
+        // there is such a case
 
-    } else if (statement instanceof JExpressionStatement) {
-      // there is such a case
-
-    } else {
-      throw new UnrecognizedCodeException("unknown statement", cfaEdge, statement);
+      }
+      default -> throw new UnrecognizedCodeException("unknown statement", cfaEdge, statement);
     }
 
     return state;
@@ -342,53 +344,53 @@ public class RTTTransferRelation extends ForwardingTransferRelation<RTTState, RT
     // There are five possibilities when assigning this and the new object Scope.
 
     // An Object calls its super Constructor
-    if (functionCall instanceof JSuperConstructorInvocation) {
+    switch (functionCall) {
+      case JSuperConstructorInvocation _ ->
+          // A New Object is created, which is the new classObject scope
+          newState.assignThisAndNewObjectScope(state.getUniqueObjectFor(RTTState.KEYWORD_THIS));
+      case JClassInstanceCreation _ -> {
 
-      newState.assignThisAndNewObjectScope(state.getUniqueObjectFor(RTTState.KEYWORD_THIS));
+        // the function exit must be present, because it has entering edges
+        JReturnStatementEdge returnEdge =
+            (JReturnStatementEdge)
+                functionEntryNode.getExitNode().orElseThrow().getEnteringEdge(RETURN_EDGE);
+        String uniqueObject =
+            returnEdge
+                .getExpression()
+                .orElseThrow()
+                .accept(new FunctionExitValueVisitor(returnEdge, newState, calledFunctionName));
+        newState.assignThisAndNewObjectScope(uniqueObject);
 
-      // A New Object is created, which is the new classObject scope
-    } else if (functionCall instanceof JClassInstanceCreation) {
-
-      // the function exit must be present, because it has entering edges
-      JReturnStatementEdge returnEdge =
-          (JReturnStatementEdge)
-              functionEntryNode.getExitNode().orElseThrow().getEnteringEdge(RETURN_EDGE);
-      String uniqueObject =
-          returnEdge
-              .getExpression()
-              .orElseThrow()
-              .accept(new FunctionExitValueVisitor(returnEdge, newState, calledFunctionName));
-      newState.assignThisAndNewObjectScope(uniqueObject);
-
-      // A Referenced Method Invocation, the new scope is the unique Object
-      // of its reference variable
-    } else if (functionCall
-        instanceof JReferencedMethodInvocationExpression objectMethodInvocation) {
-      JSimpleDeclaration variableReference =
-          objectMethodInvocation.getReferencedVariable().getDeclaration();
-
-      String variableName =
-          nameProvider.getScopedVariableName(
-              variableReference, functionName, newState.getClassObjectScope());
-
-      if (newState.contains(variableName)) {
-        newState.assignThisAndNewObjectScope(newState.getUniqueObjectFor(variableName));
-      } else {
-        // When the object of the variable can't be found
-        newState.assignThisAndNewObjectScope(NOT_IN_OBJECT_SCOPE);
+        // A Referenced Method Invocation, the new scope is the unique Object
+        // of its reference variable
       }
-      //  an unreferenced Method Invocation
-    } else {
+      case JReferencedMethodInvocationExpression objectMethodInvocation -> {
+        JSimpleDeclaration variableReference =
+            objectMethodInvocation.getReferencedVariable().getDeclaration();
 
-      JMethodDeclaration decl = functionCall.getDeclaration();
+        String variableName =
+            nameProvider.getScopedVariableName(
+                variableReference, functionName, newState.getClassObjectScope());
 
-      // If the method isn't static, the object  scope remains the same
-      if (decl.isStatic()) {
-        newState.assignThisAndNewObjectScope(NOT_IN_OBJECT_SCOPE);
-      } else {
-        newState.assignThisAndNewObjectScope(newState.getUniqueObjectFor(RTTState.KEYWORD_THIS));
+        if (newState.contains(variableName)) {
+          newState.assignThisAndNewObjectScope(newState.getUniqueObjectFor(variableName));
+        } else {
+          // When the object of the variable can't be found
+          newState.assignThisAndNewObjectScope(NOT_IN_OBJECT_SCOPE);
+        }
+        //  an unreferenced Method Invocation
       }
-      //  the method Invocation can't be handled
+      default -> {
+        JMethodDeclaration decl = functionCall.getDeclaration();
+
+        // If the method isn't static, the object  scope remains the same
+        if (decl.isStatic()) {
+          newState.assignThisAndNewObjectScope(NOT_IN_OBJECT_SCOPE);
+        } else {
+          newState.assignThisAndNewObjectScope(newState.getUniqueObjectFor(RTTState.KEYWORD_THIS));
+        }
+        //  the method Invocation can't be handled
+      }
     }
     return newState;
   }

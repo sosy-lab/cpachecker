@@ -8,6 +8,7 @@
 
 package org.sosy_lab.cpachecker.cpa.terminationviamemory;
 
+import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
 
 import com.google.common.collect.ImmutableList;
@@ -16,13 +17,13 @@ import com.google.common.collect.ImmutableSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.defaults.SimpleTargetInformation;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractQueryableState;
 import org.sosy_lab.cpachecker.core.interfaces.Graphable;
 import org.sosy_lab.cpachecker.core.interfaces.Targetable;
+import org.sosy_lab.cpachecker.cpa.automaton.AutomatonState;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.PathFormula;
-import org.sosy_lab.java_smt.api.Formula;
+import org.sosy_lab.cpachecker.util.predicates.pathformula.SSAMap;
 
 /**
  * Tracks already seen states at loop-head locations and within the same call-stack. In the
@@ -35,15 +36,10 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
   private boolean isTarget;
 
   /**
-   * The following map keeps track of all the variables as type of @Formula, so that they can be
-   * directly used in the further formulas by precision-adjustment operator. For every loop-head
-   * (i.e. given by location and call-stack), it keeps track of which variables (with SSA indices)
-   * where the most recent ones after how many iteration. In other words, it maps location and
-   * call-stack states of loop-heads to a map with information about which variables were seen after
-   * which unrolling of the loop.
+   * For every loop-head (i.e. given by location and call-stack), it maps the number of unrollings
+   * of the loop to the SSA indices of the variables at that visit of the loop head.
    */
-  private final ImmutableMap<ProgramCounter, ImmutableMap<Integer, ImmutableSet<Formula>>>
-      storedValues;
+  private final ImmutableMap<ProgramCounter, ImmutableMap<Integer, SSAMap>> storedValues;
 
   /**
    * For every loop-head (given by location and call-stack), we track how many times have we passed
@@ -81,14 +77,28 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
    * state. If the transition invariant does not hold in another branch, we weaken it with another
    * candidate transition invariant. This set represents a conjunction of all possible transition
    * invariants at this location.
+   *
+   * <p>Every element is a transition invariant of the loop at this abstract state, i.e., it was
+   * established with a fix-point check, because an abstract state with transition invariants covers
+   * the next visit of its loop head. Transition predicates that are only inductive for the last
+   * iteration, without a fix-point, belong to {@link #transitionPredicates} only.
    */
   private final ImmutableSet<PartitionedRelationFormula> transitionInvariants;
 
   /** Available transition predicates to use. */
   private final ImmutableSet<PartitionedRelationFormula> transitionPredicates;
 
+  /**
+   * Whether the transition invariants of this abstract state form a fix-point for the loop head of
+   * this abstract state, i.e., a transition invariant that was checked for this loop with a
+   * fix-point check. Only then, the abstract state may cover the next visit of its loop head.
+   * Transition invariants that are only kept without a fix-point (e.g., the inductive transition
+   * predicates for the witness) must not cover other states.
+   */
+  private final boolean isFixPoint;
+
   private final Optional<PathFormula> pathFormulaFull;
-  private final ImmutableList<CFANode> pathSequence;
+  private final PathSequence pathSequence;
 
   /** The visits of loop heads on the path to this abstract state, in the order of the path. */
   private final ImmutableList<LoopHeadVisit> loopHeadVisits;
@@ -96,17 +106,52 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
   private final int numberOfTargetStateVisitsBeforeInfiniteLoop;
 
   public TerminationToReachState(
-      ImmutableMap<ProgramCounter, ImmutableMap<Integer, ImmutableSet<Formula>>> pStoredValues,
+      ImmutableMap<ProgramCounter, ImmutableMap<Integer, SSAMap>> pStoredValues,
       ImmutableMap<ProgramCounter, Integer> pNumberOfIterations,
       ImmutableMap<ProgramCounter, PathFormula> pPathFormulaForIteration,
       Optional<PathFormula> pPathFormulaForPrefix,
       ImmutableMap<ProgramCounter, PathFormula> pPathFormulaAtLastVisit,
       ImmutableMap<ProgramCounter, PathFormula> pPathFormulaSinceLastVisit,
       Optional<PathFormula> pPathFormulaFull,
-      ImmutableList<CFANode> pPathSequence,
+      PathSequence pPathSequence,
       ImmutableList<LoopHeadVisit> pLoopHeadVisits,
       ImmutableSet<PartitionedRelationFormula> pTransitionInvariants,
       ImmutableSet<PartitionedRelationFormula> pAvailableTransitionPredicates) {
+    this(
+        pStoredValues,
+        pNumberOfIterations,
+        pPathFormulaForIteration,
+        pPathFormulaForPrefix,
+        pPathFormulaAtLastVisit,
+        pPathFormulaSinceLastVisit,
+        pPathFormulaFull,
+        pPathSequence,
+        pLoopHeadVisits,
+        pTransitionInvariants,
+        pAvailableTransitionPredicates,
+        /* pIsFixPoint= */ false);
+  }
+
+  /**
+   * Creates an abstract state whose transition invariants form a fix-point for its loop head if
+   * {@code pIsFixPoint} is true, see {@link #isFixPoint()}.
+   */
+  public TerminationToReachState(
+      ImmutableMap<ProgramCounter, ImmutableMap<Integer, SSAMap>> pStoredValues,
+      ImmutableMap<ProgramCounter, Integer> pNumberOfIterations,
+      ImmutableMap<ProgramCounter, PathFormula> pPathFormulaForIteration,
+      Optional<PathFormula> pPathFormulaForPrefix,
+      ImmutableMap<ProgramCounter, PathFormula> pPathFormulaAtLastVisit,
+      ImmutableMap<ProgramCounter, PathFormula> pPathFormulaSinceLastVisit,
+      Optional<PathFormula> pPathFormulaFull,
+      PathSequence pPathSequence,
+      ImmutableList<LoopHeadVisit> pLoopHeadVisits,
+      ImmutableSet<PartitionedRelationFormula> pTransitionInvariants,
+      ImmutableSet<PartitionedRelationFormula> pAvailableTransitionPredicates,
+      boolean pIsFixPoint) {
+    checkArgument(
+        !pIsFixPoint || !pTransitionInvariants.isEmpty(),
+        "A fix-point needs a transition invariant");
 
     storedValues = pStoredValues;
     numberOfIterations = pNumberOfIterations;
@@ -120,6 +165,7 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
     isTarget = false;
     transitionInvariants = pTransitionInvariants;
     transitionPredicates = pAvailableTransitionPredicates;
+    isFixPoint = pIsFixPoint;
     numberOfTargetStateVisitsBeforeInfiniteLoop = 0;
   }
 
@@ -131,11 +177,12 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
     pathFormulaAtLastVisit = ImmutableMap.of();
     pathFormulaSinceLastVisit = ImmutableMap.of();
     pathFormulaFull = Optional.empty();
-    pathSequence = ImmutableList.of();
+    pathSequence = PathSequence.empty();
     loopHeadVisits = ImmutableList.of();
     isTarget = false;
     transitionInvariants = ImmutableSet.of();
     transitionPredicates = ImmutableSet.of();
+    isFixPoint = false;
     numberOfTargetStateVisitsBeforeInfiniteLoop = pNumberOfTargetStateVisitsBeforeInfiniteLoop;
   }
 
@@ -150,8 +197,7 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
     return numberOfIterations;
   }
 
-  public ImmutableMap<ProgramCounter, ImmutableMap<Integer, ImmutableSet<Formula>>>
-      getStoredValues() {
+  public ImmutableMap<ProgramCounter, ImmutableMap<Integer, SSAMap>> getStoredValues() {
     return storedValues;
   }
 
@@ -175,8 +221,7 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
     return pathFormulaFull;
   }
 
-  // TODO: use PersistentStack for pathSequence
-  public ImmutableList<CFANode> getPathSequence() {
+  public PathSequence getPathSequence() {
     return pathSequence;
   }
 
@@ -191,16 +236,37 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
    * @param pathIndex the position of the loop head in the path sequence
    * @param block the path formula from the previous visit of any loop head to this visit
    * @param transitionInvariants the transition invariants of the abstract state of this visit
+   * @param cycleAutomatonStates the states at this visit of the automata that contain a cycle,
+   *     e.g., of a non-termination witness
    */
   public record LoopHeadVisit(
       ProgramCounter loopHead,
       int pathIndex,
       PathFormula block,
-      ImmutableSet<PartitionedRelationFormula> transitionInvariants) {
+      ImmutableSet<PartitionedRelationFormula> transitionInvariants,
+      ImmutableList<AutomatonState> cycleAutomatonStates) {
 
     LoopHeadVisit withTransitionInvariants(
         ImmutableSet<PartitionedRelationFormula> pTransitionInvariants) {
-      return new LoopHeadVisit(loopHead, pathIndex, block, pTransitionInvariants);
+      return new LoopHeadVisit(
+          loopHead, pathIndex, block, pTransitionInvariants, cycleAutomatonStates);
+    }
+
+    /**
+     * Whether a path from the given earlier visit to this visit goes around the cycle of every
+     * automaton with a cycle, such that it can be repeated forever along the cycles.
+     */
+    boolean completesAutomatonCyclesSince(LoopHeadVisit pEarlier) {
+      for (int i = 0; i < cycleAutomatonStates.size(); i++) {
+        AutomatonState earlier = pEarlier.cycleAutomatonStates.get(i);
+        AutomatonState current = cycleAutomatonStates.get(i);
+        // The automaton returns to a state with more transitions only along its cycle
+        if (!earlier.getInternalStateName().equals(current.getInternalStateName())
+            || earlier.getMatches() >= current.getMatches()) {
+          return false;
+        }
+      }
+      return true;
     }
   }
 
@@ -218,6 +284,14 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
 
   public ImmutableSet<PartitionedRelationFormula> getTransitionPredicates() {
     return transitionPredicates;
+  }
+
+  /**
+   * Returns whether the transition invariants of this abstract state were proven to be a fix-point
+   * for its loop head, such that this abstract state may cover the next visit of its loop head.
+   */
+  public boolean isFixPoint() {
+    return isFixPoint;
   }
 
   @Override
@@ -253,6 +327,7 @@ public class TerminationToReachState implements Graphable, AbstractQueryableStat
         && transitionInvariants.equals(other.getTransitionInvariants())
         && !transitionInvariants.isEmpty()
         && !other.getTransitionInvariants().isEmpty()
+        && isFixPoint == other.isFixPoint()
         && isTarget == other.isTarget();
   }
 

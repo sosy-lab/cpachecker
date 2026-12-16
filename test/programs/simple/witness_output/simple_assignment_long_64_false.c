@@ -7,7 +7,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 
-#include <assert.h>
+extern void abort(void);
+
+void reach_error(void) {}
+void __VERIFIER_error(void) {}
+
+void __VERIFIER_assert(int cond) {
+  if (!cond) {
+    // Calls the error functions of both unreach-call variants (SV-COMP and CPAchecker tests).
+    ERROR: { reach_error(); __VERIFIER_error(); abort(); }
+  }
+}
 
 
 extern long __VERIFIER_nondet_long(void);
@@ -26,9 +36,9 @@ int main() {
     return 0;
   }
 
-  assert(long_var != -9000000000000000001LL); // Safe
+  __VERIFIER_assert(long_var != -9000000000000000001LL); // Safe
  	
-  assert(long_var != -9000000000000000000LL); // Fails -> long_var == -9000000000000000000
+  __VERIFIER_assert(long_var != -9000000000000000000LL); // Fails -> long_var == -9000000000000000000
 
   return 0;
 }

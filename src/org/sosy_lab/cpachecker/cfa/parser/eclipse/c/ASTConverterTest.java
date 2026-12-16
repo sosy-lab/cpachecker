@@ -16,13 +16,23 @@ import com.google.common.collect.ImmutableList;
 import java.util.Locale;
 import org.junit.BeforeClass;
 import org.junit.Test;
+import org.sosy_lab.common.ShutdownNotifier;
+import org.sosy_lab.common.log.LogManager;
+import org.sosy_lab.cpachecker.cfa.CParser;
+import org.sosy_lab.cpachecker.cfa.CProgramScope;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
+import org.sosy_lab.cpachecker.cfa.ast.c.CExpressionStatement;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFloatLiteralExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CIntegerLiteralExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CLiteralExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.types.MachineModel;
 import org.sosy_lab.cpachecker.cfa.types.c.CNumericTypes;
+import org.sosy_lab.cpachecker.cfa.types.c.CStorageClass;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
+import org.sosy_lab.cpachecker.cfa.types.c.CTypeQualifiers;
+import org.sosy_lab.cpachecker.cfa.types.c.CTypedefType;
+import org.sosy_lab.cpachecker.util.CParserUtils;
 
 public class ASTConverterTest {
 
@@ -35,6 +45,48 @@ public class ASTConverterTest {
       new ASTLiteralConverter(MachineModel.LINUX32, ParseContext.dummy());
   private final ASTLiteralConverter converter64 =
       new ASTLiteralConverter(MachineModel.LINUX64, ParseContext.dummy());
+
+  private static final CType UNSIGNED_CHAR_TYPEDEF =
+      new CTypedefType(CTypeQualifiers.NONE, "SORT", CNumericTypes.UNSIGNED_CHAR);
+
+  /**
+   * Returns the type of the given expression over a variable x of the given type. The expression is
+   * parsed without the program, as a predicate of a witness is.
+   */
+  private static CType typeOfExpression(String pExpression, CType pTypeOfX) throws Exception {
+    CVariableDeclaration x =
+        new CVariableDeclaration(
+            FileLocation.DUMMY, true, CStorageClass.AUTO, pTypeOfX, "x", "x", "x", null, false);
+    CParser parser =
+        CParser.Factory.getParser(
+            LogManager.createTestLogManager(),
+            CParser.Factory.getDefaultOptions(),
+            MachineModel.LINUX64,
+            ShutdownNotifier.createDummy());
+    CExpressionStatement statement =
+        (CExpressionStatement)
+            CParserUtils.parseSingleStatement(
+                pExpression + ";",
+                parser,
+                CProgramScope.empty().withVariablesInScope(ImmutableList.of(x)));
+    return statement.getExpression().getExpressionType();
+  }
+
+  @Test
+  public void complementOfVariableHasItsPromotedType() throws Exception {
+    assertThat(typeOfExpression("~x", CNumericTypes.UNSIGNED_INT))
+        .isEqualTo(CNumericTypes.UNSIGNED_INT);
+  }
+
+  @Test
+  public void complementOfTypedefVariableHasItsPromotedType() throws Exception {
+    assertThat(typeOfExpression("~x", UNSIGNED_CHAR_TYPEDEF)).isEqualTo(CNumericTypes.SIGNED_INT);
+  }
+
+  @Test
+  public void negationOfTypedefVariableHasItsPromotedType() throws Exception {
+    assertThat(typeOfExpression("-x", UNSIGNED_CHAR_TYPEDEF)).isEqualTo(CNumericTypes.SIGNED_INT);
+  }
 
   @Test
   public final void testCharacterExpression() {
