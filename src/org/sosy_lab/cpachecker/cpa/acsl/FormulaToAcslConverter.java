@@ -33,12 +33,23 @@ public class FormulaToAcslConverter {
     return (AcslPredicate) visitor.getAcslExpressionForFormula(input);
   }
 
+  private static final int MAX_DEPTH = 100;
+
   public ImmutableList<AcslPredicate> flattenAnds(AcslPredicate p) {
+    return flattenAnds(p, 0);
+  }
+
+  private ImmutableList<AcslPredicate> flattenAnds(AcslPredicate p, int depth) {
+
+    if (depth > MAX_DEPTH) {
+      throw new IllegalArgumentException("Formula too deeply nested to flatten");
+    }
+
     if (p instanceof AcslBinaryPredicate and
         && and.getOperator() == AcslBinaryPredicate.AcslBinaryPredicateOperator.AND) {
       ImmutableList.Builder<AcslPredicate> builder = ImmutableList.builder();
-      builder.addAll(flattenAnds(and.getOperand1()));
-      builder.addAll(flattenAnds(and.getOperand2()));
+      builder.addAll(flattenAnds(and.getOperand1(), depth + 1));
+      builder.addAll(flattenAnds(and.getOperand2(), depth + 1));
       return builder.build();
     } else {
       return ImmutableList.of(p);

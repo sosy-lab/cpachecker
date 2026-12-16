@@ -86,13 +86,20 @@ class ArrayCopyDetector implements AcslLoopInvariantDetector {
     AcslPredicate acsl;
     try {
       acsl = formulaConverter.formulaToAcslExpression(formula);
-      logger.log(logLevel, "Formula in ACSL: " + acsl);
     } catch (Exception e) {
       logger.log(Level.WARNING, "Error converting formula to ACSL: " + e.getMessage());
       return Optional.empty();
     }
 
-    ImmutableList<AcslPredicate> conjunction = formulaConverter.flattenAnds(acsl);
+    ImmutableList<AcslPredicate> conjunction;
+    try {
+      conjunction = formulaConverter.flattenAnds(acsl);
+    } catch (IllegalArgumentException e) {
+      logger.log(
+          Level.WARNING,
+          "Aborting array copy detection on path formula because: " + e.getMessage());
+      return Optional.empty();
+    }
     Optional<ArrayStoreFromArray> store = Optional.empty();
     Optional<ScalarUpdate> update = Optional.empty();
     Optional<AcslPredicate> loopCondPredicate = Optional.empty();
