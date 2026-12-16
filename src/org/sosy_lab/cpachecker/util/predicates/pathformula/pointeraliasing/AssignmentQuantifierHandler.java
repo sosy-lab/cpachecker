@@ -16,6 +16,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ListMultimap;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -262,20 +263,6 @@ class AssignmentQuantifierHandler {
       final PartialAssignmentLhs lhs = entry.getKey();
       final ImmutableList<PartialAssignmentRhs> rhsList = ImmutableList.copyOf(entry.getValue());
 
-      // get the variables that we need to quantify (encode or unroll)
-      // each variable can be present at both sides, potentially even in multiple modifiers at each
-      // side, so we use a set to remove duplicates
-      // ImmutableSet also guarantees deterministic order of quantification, so there should not be
-      // problems with run-to-run variance due to different order of quantification between runs
-      final ImmutableSet.Builder<SliceVariable> variablesToQuantifyBuilder = ImmutableSet.builder();
-
-      variablesToQuantifyBuilder.addAll(lhs.actual().getPresentVariables());
-      for (PartialAssignmentRhs rhs : rhsList) {
-        if (rhs.actual().isPresent()) {
-          variablesToQuantifyBuilder.addAll(rhs.actual().orElseThrow().getPresentVariables());
-        }
-      }
-
       // hand over to recursive quantification
       // initially, the condition for assignment to actually occur is true
       final PartialAssignment assignment = new PartialAssignment(lhs, rhsList);
@@ -288,12 +275,48 @@ class AssignmentQuantifierHandler {
       // quantify assignments, there is no condition and we have no encoded quantifiers at start
       BooleanFormula assignmentResult =
           quantifyAssignments(
-              assignment, variablesToQuantifyBuilder.build().asList(), bfmgr.makeTrue(), false);
+              assignment, getVariablesToQuantify(lhs, rhsList), bfmgr.makeTrue(), false);
 
       // conjunct the assignment formulas
       result = bfmgr.and(result, assignmentResult);
     }
 
+    return result;
+  }
+
+  /**
+   * Returns the variables of an assignment that we need to quantify (encode or unroll).
+   *
+   * <p>Each variable can be present at both sides, potentially even in multiple modifiers at each
+   * side, so we use a set to remove duplicates. ImmutableSet also guarantees deterministic order of
+   * quantification, so there should not be problems with run-to-run variance due to different order
+   * of quantification between runs.
+   */
+  private static ImmutableList<SliceVariable> getVariablesToQuantify(
+      final PartialAssignmentLhs lhs, final Collection<PartialAssignmentRhs> rhsList) {
+    final ImmutableSet.Builder<SliceVariable> variablesToQuantify = ImmutableSet.builder();
+    variablesToQuantify.addAll(lhs.actual().getPresentVariables());
+    for (PartialAssignmentRhs rhs : rhsList) {
+      if (rhs.actual().isPresent()) {
+        variablesToQuantify.addAll(rhs.actual().orElseThrow().getPresentVariables());
+      }
+    }
+    return variablesToQuantify.build().asList();
+  }
+
+  /**
+   * Returns how often {@link #assignSimpleSlices(ListMultimap)} writes the given left-hand side,
+   * i.e., how many SSA indices it uses for it.
+   */
+  long getNumberOfWrites(
+      final PartialAssignmentLhs lhs, final Collection<PartialAssignmentRhs> rhsList) {
+    if (shouldEncode()) {
+      return 1;
+    }
+    long result = 1;
+    for (SliceVariable variable : getVariablesToQuantify(lhs, rhsList)) {
+      result = Math.multiplyExact(result, getUnrollingSize(variable));
+    }
     return result;
   }
 
@@ -526,39 +549,13 @@ class AssignmentQuantifierHandler {
 
     // the unrolled index should be of pointerAsUnsignedIntType
     final FormulaType<?> sizeFormulaType = conv.getFormulaTypeFromType(pointerAsUnsignedIntType);
-    final long unrollingSize;
-    final Optional<Formula> sliceSizeFormula;
+    final long unrollingSize = getUnrollingSize(variableToUnroll);
 
-    // if the expression is a literal, we can get the exact slice size
-    final CExpression sliceSize = variableToUnroll.getSliceSize();
-    if (sliceSize instanceof CIntegerLiteralExpression literalSliceSize) {
-      final long exactSliceSize = literalSliceSize.getValue().longValueExact();
-      // decide whether the literal size is not longer than reasonable for instances where
-      // we know the size exactly; note that the reasonable sizes may be different depending on
-      // whether the slice size is a literal or not
-      if (options.maxArrayLength() >= 0 && exactSliceSize > options.maxArrayLength()) {
-        // unreasonable exact slice size, limit and warn
-        unrollingSize = options.maxArrayLength();
-        // warn just once for all literal unrollings to avoid polluting the output
-        conv.logger.logfOnce(
-            Level.WARNING,
-            "Limiting unrolling of literal-length slice assignment to %s, soundness may be lost",
-            unrollingSize);
-      } else {
-        // reasonable exact slice size, soundness is guaranteed
-        unrollingSize = exactSliceSize;
-      }
-      sliceSizeFormula = Optional.empty();
-    } else {
-      // non-literal slice size expression, always potentially unsound
-      // warn just once for all non-literal unrollings to avoid polluting the output
-      unrollingSize = options.defaultArrayLength();
-      conv.logger.logfOnce(
-          Level.WARNING,
-          "Limiting unrolling of non-literal-length slice assignment to %s, soundness may be lost",
-          unrollingSize);
-      sliceSizeFormula = Optional.of(createSlizeSiceFormula(variableToUnroll));
-    }
+    // if the expression is not a literal, the unrolled assignments need to be conditional
+    final Optional<Formula> sliceSizeFormula =
+        variableToUnroll.getSliceSize() instanceof CIntegerLiteralExpression
+            ? Optional.empty()
+            : Optional.of(createSlizeSiceFormula(variableToUnroll));
 
     // the result will be a conjunction of unrolled assignment results
     BooleanFormula result = bfmgr.makeTrue();
@@ -595,6 +592,35 @@ class AssignmentQuantifierHandler {
     }
 
     return result;
+  }
+
+  /** Returns the number of values for which the given slice variable is unrolled. */
+  private long getUnrollingSize(final SliceVariable variableToUnroll) {
+    // if the expression is a literal, we can get the exact slice size
+    if (variableToUnroll.getSliceSize() instanceof CIntegerLiteralExpression literalSliceSize) {
+      final long exactSliceSize = literalSliceSize.getValue().longValueExact();
+      // decide whether the literal size is not longer than reasonable for instances where
+      // we know the size exactly; note that the reasonable sizes may be different depending on
+      // whether the slice size is a literal or not
+      if (options.maxArrayLength() >= 0 && exactSliceSize > options.maxArrayLength()) {
+        // unreasonable exact slice size, limit and warn
+        // warn just once for all literal unrollings to avoid polluting the output
+        conv.logger.logfOnce(
+            Level.WARNING,
+            "Limiting unrolling of literal-length slice assignment to %s, soundness may be lost",
+            options.maxArrayLength());
+        return options.maxArrayLength();
+      }
+      // reasonable exact slice size, soundness is guaranteed
+      return exactSliceSize;
+    }
+    // non-literal slice size expression, always potentially unsound
+    // warn just once for all non-literal unrollings to avoid polluting the output
+    conv.logger.logfOnce(
+        Level.WARNING,
+        "Limiting unrolling of non-literal-length slice assignment to %s, soundness may be lost",
+        options.defaultArrayLength());
+    return options.defaultArrayLength();
   }
 
   /**
@@ -703,6 +729,20 @@ class AssignmentQuantifierHandler {
         condition,
         haveEncodedQuantifiers,
         pattern);
+  }
+
+  /**
+   * Resolves a left-hand side with zero as value of all slice variables. This is sufficient for
+   * finding out which variable or memory region is written, because these do not depend on indices.
+   */
+  ResolvedSlice resolveLhsWithZeroIndices(final SliceExpression pLhs)
+      throws UnrecognizedCodeException {
+    final Formula zero = fmgr.makeNumber(conv.getFormulaTypeFromType(pointerAsUnsignedIntType), 0);
+    SliceExpression lhs = pLhs;
+    for (SliceVariable variable : pLhs.getPresentVariables()) {
+      lhs = lhs.resolveVariable(variable, zero);
+    }
+    return applySliceModifiersToResolvedBase(resolvedLhsBases.get(lhs.base()), lhs);
   }
 
   /**

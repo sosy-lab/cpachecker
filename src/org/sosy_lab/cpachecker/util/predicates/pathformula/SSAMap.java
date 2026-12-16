@@ -157,14 +157,30 @@ public final class SSAMap implements Serializable {
           variable, SSAMap.getIndex(variable, vars, ssa.defaultValue));
     }
 
-    /**
-     * The index one step below the current one. Backward analysis flips the direction in which SSA
-     * indices grow, so the value written by an assignment carries the index preceding the current
-     * one.
-     */
+    /** Returns the index below the current one, which has to exist. */
     public int getPreviousIndex(String variable) {
-      return SSAMap.getIndex(variable, vars, ssa.defaultValue)
-          - FreshValueProvider.DEFAULT_INCREMENT;
+      final int previousIndex = getIndex(variable) - FreshValueProvider.DEFAULT_INCREMENT;
+      Preconditions.checkState(
+          previousIndex > 0, "There is no index before the current one of variable %s", variable);
+      return previousIndex;
+    }
+
+    /**
+     * Sets the index of an existing variable to a lower one. Normally SSA indices only increase.
+     * This method is only intended for backward construction, where the writes of an edge are
+     * encoded from the highest to the lowest index. The caller is responsible for restoring the
+     * highest index afterwards.
+     */
+    public void decreaseIndex(String variable, int index) {
+      final Type type = varTypes.get(variable);
+      Preconditions.checkArgument(
+          index > 0 && index <= getIndex(variable),
+          "Cannot decrease index of variable %s from %s to %s",
+          variable,
+          getIndex(variable),
+          index);
+      deleteVariable(variable);
+      setIndex(variable, type, index);
     }
 
     @Nullable

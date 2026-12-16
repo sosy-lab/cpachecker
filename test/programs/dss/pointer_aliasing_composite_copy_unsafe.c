@@ -8,12 +8,9 @@
 //
 // Copying a composite through a pointer writes every element of its array member,
 // so one assignment writes the same memory region several times. Backward formula
-// construction cannot encode that yet and rejects the edge, which makes this an
-// UNKNOWN rather than the expected FALSE. The aws-c-common harnesses reach the
-// same shape through memcpy, which is why they are out of reach as well.
-//
-// Once the retention constraints of an assignment are emitted once, excluding
-// every cell any of its writes touches, this program has to come out FALSE.
+// construction needs a separate SSA index for each of these writes, otherwise the
+// later writes claim that the elements written before are unchanged. The
+// aws-c-common harnesses reach the same shape through memcpy.
 
 extern void abort(void);
 extern void __assert_fail(const char *, const char *, unsigned int, const char *)

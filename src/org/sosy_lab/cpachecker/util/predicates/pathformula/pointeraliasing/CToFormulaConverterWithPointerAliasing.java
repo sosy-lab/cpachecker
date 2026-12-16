@@ -451,7 +451,7 @@ public class CToFormulaConverterWithPointerAliasing extends CtoFormulaConverter 
    * @param var The variable declaration to check.
    * @return Whether the variable declaration is addressed or not.
    */
-  protected boolean isAddressedVariable(CDeclaration var) {
+  boolean isAddressedVariable(CDeclaration var) {
     return !variableClassification.isPresent()
         || variableClassification
             .orElseThrow()
@@ -1764,16 +1764,6 @@ public class CToFormulaConverterWithPointerAliasing extends CtoFormulaConverter 
         "Program contains calls to function %s, which is unsupported in backward direction, result"
             + " may be wrong.",
         pFunctionName);
-  }
-
-  /** {@inheritDoc} */
-  @Override
-  protected int getPreviousIndex(String pName, CType pType, SSAMapBuilder pSsa) {
-    if (TypeHandlerWithPointerAliasing.isPointerAccessSymbol(pName)) {
-      // Types of pointer-target variables in SSAMap need special treatment (cf. above).
-      pType = typeHandler.simplifyTypeForPointerAccess(pType).getCanonicalType();
-    }
-    return super.getPreviousIndex(pName, pType, pSsa);
   }
 
   /** {@inheritDoc} */

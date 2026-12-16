@@ -10,25 +10,26 @@ package org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing;
 
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkNotNull;
-import static org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.CToFormulaConverterWithPointerAliasing.getFieldAccessName;
+import static com.google.common.base.Preconditions.checkState;
 
+import com.google.common.collect.HashMultiset;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ListMultimap;
 import com.google.common.collect.Multimap;
 import com.google.common.collect.MultimapBuilder;
+import com.google.common.collect.Multiset;
 import com.google.common.collect.Range;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.Set;
 import java.util.logging.Level;
 import java.util.stream.Stream;
-import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.ast.c.CArraySubscriptExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CExpressionAssignmentStatement;
 import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
@@ -38,12 +39,9 @@ import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.types.c.CArrayType;
 import org.sosy_lab.cpachecker.cfa.types.c.CCompositeType;
 import org.sosy_lab.cpachecker.cfa.types.c.CCompositeType.CCompositeTypeMemberDeclaration;
-import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
 import org.sosy_lab.cpachecker.cfa.types.c.CTypes;
-import org.sosy_lab.cpachecker.core.AnalysisDirection;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
-import org.sosy_lab.cpachecker.exceptions.UnsupportedCodeException;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.ErrorConditions;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.SSAMap.SSAMapBuilder;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.ctoformula.Constraints;
@@ -56,6 +54,7 @@ import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Assig
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.AliasedLocation;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.Location;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.UnaliasedLocation;
+import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.Value;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.SliceExpression.ResolvedSlice;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.SliceExpression.SliceConstantIndexModifier;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.SliceExpression.SliceFieldAccessModifier;
@@ -138,6 +137,12 @@ class AssignmentHandler {
       checkNotNull(rhs);
     }
   }
+
+  /**
+   * The SSA indices of a variable or memory region that an assignment writes in backward direction,
+   * cf. {@link #advanceIndicesOfWrittenSymbols(ListMultimap, Map)}.
+   */
+  private record BackwardWrite(String symbol, int indexBeforeWrites, int indexAfterWrites) {}
 
   private final CFormulaEncodingWithPointerAliasingOptions options;
   private final CToFormulaConverterWithPointerAliasing conv;
@@ -226,7 +231,7 @@ class AssignmentHandler {
 
     final List<SliceAssignment> assignments = assignmentsStream.toList();
 
-    // resolve LHS and RHS bases here, before converting to simple slice assignments
+    // resolve LHS and RHS bases here, before handling the simple slice assignments
     // this is needed for two reasons:
     // 1. to avoid visiting LHS and RHS multiple times, which is especially important for
     // CFunctionCallExpression RHS as it may produce side effects
@@ -236,91 +241,37 @@ class AssignmentHandler {
     final Map<CRightHandSide, ResolvedSlice> rhsBaseResolutionMap = new HashMap<>();
     final List<CompositeField> rhsAddressedFields = new ArrayList<>();
 
-    // Backward construction advances the SSA index of everything these assignments write; the
-    // symbols advanced so far are tracked so that a symbol several of them write is advanced once.
-    final Set<String> advancedSymbols = new HashSet<>();
-    for (SliceAssignment assignment : assignments) {
-      resolveAssignmentBases(
-          assignment,
-          lhsBaseResolutionMap,
-          rhsBaseResolutionMap,
-          rhsAddressedFields,
-          advancedSymbols);
-    }
-
     // note that after resolving the slice bases, we can no longer modify them,
     // otherwise, we would lose the resolution mapping
 
-    // for better soundness, we want to assign not just to the LHS, but to fields that are unionized
-    // with it as well; for that reason, we will convert the assignments to partial assignments and
-    // move outward from trailing field accesses, so the LHS type of partial assignment is the
-    // coarsest possible ("progenitor")
-    final List<SingleRhsPartialAssignment> partialAssignments = new ArrayList<>();
-
-    for (SliceAssignment assignment : assignments) {
-      // to initialize the span size, we need to know the type after potential casting
-      // this is usually the type of LHS, but if pointer assignment is being forced, it must be
-      // adjusted to pointer
-      CType targetType = typeHandler.simplifyType(assignment.lhs.getFullExpressionType());
-      if (assignmentOptions.forcePointerAssignment()) {
-        targetType = CTypes.adjustFunctionOrArrayType(targetType);
-      }
-
-      // construct the partial assignment as if it is a full assignment from RHS (converted to
-      // target type) to LHS
-      final PartialAssignmentLhs partialLhs = new PartialAssignmentLhs(assignment.lhs, targetType);
-      final long targetBitSize = typeHandler.getApproximatedBitSizeof(targetType);
-      if (targetBitSize == 0) {
-        // e.g., zero-width bit field, ignore
-        continue;
-      }
-      final PartialAssignmentRhs partialRhs =
-          new PartialAssignmentRhs(new PartialSpan(0, 0, targetBitSize), assignment.rhs);
-      final SingleRhsPartialAssignment partialAssignment =
-          new SingleRhsPartialAssignment(partialLhs, partialRhs);
-
-      if (options.useByteArrayForHeap()) {
-        // we do not need to convert to progenitor if we are assigning to the byte array, as all
-        // types will read and write from the same array
-        // however, that does not apply to unaliased locations, so we need to make sure that there
-        // are no assignments to them if we want to skip the conversion to progenitor
-
-        boolean assignmentToUnaliasedExists = false;
-        for (ResolvedSlice lhsResolvedBase : lhsBaseResolutionMap.values()) {
-          assignmentToUnaliasedExists =
-              assignmentToUnaliasedExists || lhsResolvedBase.expression().isUnaliasedLocation();
+    final ListMultimap<PartialAssignmentLhs, PartialAssignmentRhs> simpleAssignmentMultimap;
+    final List<BackwardWrite> backwardWrites;
+    switch (conv.direction) {
+      case FORWARD -> {
+        for (SliceAssignment assignment : assignments) {
+          resolveAssignmentBases(
+              assignment, lhsBaseResolutionMap, rhsBaseResolutionMap, rhsAddressedFields);
         }
+        simpleAssignmentMultimap =
+            createSimplePartialAssignments(assignments, lhsBaseResolutionMap);
+        backwardWrites = ImmutableList.of();
+      }
+      case BACKWARD -> {
+        // Both sides have to be read from the state before the edge, so the SSA indices of
+        // everything that the assignments write need to be advanced before resolving the bases.
+        final Map<CRightHandSide, ResolvedSlice> lhsBaseLocations = new HashMap<>();
+        for (SliceAssignment assignment : assignments) {
+          lhsBaseLocations.put(assignment.lhs.base(), findLocationOfLhsBase(assignment.lhs.base()));
+        }
+        simpleAssignmentMultimap = createSimplePartialAssignments(assignments, lhsBaseLocations);
+        backwardWrites = advanceIndicesOfWrittenSymbols(simpleAssignmentMultimap, lhsBaseLocations);
 
-        if (!assignmentToUnaliasedExists) {
-          // we do not need to convert to progenitor, unions are resolved implicitly by the byte
-          // array
-          partialAssignments.add(partialAssignment);
-          continue;
+        for (SliceAssignment assignment : assignments) {
+          resolveAssignmentBases(
+              assignment, lhsBaseResolutionMap, rhsBaseResolutionMap, rhsAddressedFields);
         }
       }
-
-      // convert span assignment to progenitor; this will retain the meaning of the assignment,
-      // but the LHS type will be the coarsest possible
-      final SingleRhsPartialAssignment progenitorPartialAssignment =
-          convertPartialAssignmentToProgenitor(partialAssignment);
-
-      partialAssignments.add(progenitorPartialAssignment);
-    }
-
-    // generate simple slice assignments to resolve assignments to structures and arrays
-    // as we have converted to progenitors, this will recurse into unionized fields within
-    // the same coarsest type, and thus resolve these unionized assignments correctly
-    // note that one LHS can now correspond to multiple RHS, so we need a multimap
-    final ListMultimap<PartialAssignmentLhs, PartialAssignmentRhs> simpleAssignmentMultimap =
-        MultimapBuilder.linkedHashKeys().arrayListValues().build();
-
-    for (SingleRhsPartialAssignment partialAssignment : partialAssignments) {
-      if (assignmentOptions.forcePointerAssignment()) {
-        // actual assignment type is pointer, which is already simple
-        simpleAssignmentMultimap.put(partialAssignment.lhs(), partialAssignment.rhs());
-      } else {
-        generateSimplePartialAssignments(partialAssignment, simpleAssignmentMultimap);
-      }
+      default -> throw new AssertionError("Unexpected direction " + conv.direction);
     }
 
     // perform completely nondeterministic assignments first, so that deterministic assignments
@@ -330,6 +281,14 @@ class AssignmentHandler {
         simpleAssignmentMultimap.putAll(lhs, simpleAssignmentMultimap.removeAll(lhs));
       }
     }
+
+    // Old SSA indices are wrong if a declaration is executed again in a loop, because the old value
+    // still exists. So backward construction handles initializations like all other assignments.
+    final AssignmentOptions quantifierHandlerOptions =
+        switch (conv.direction) {
+          case FORWARD -> assignmentOptions;
+          case BACKWARD -> assignmentOptions.withoutOldSSAIndices();
+        };
 
     // hand over to quantifier handler
     final AssignmentQuantifierHandler assignmentQuantifierHandler =
@@ -342,11 +301,13 @@ class AssignmentHandler {
             constraints,
             errorConditions,
             regionMgr,
-            assignmentOptions,
+            quantifierHandlerOptions,
             lhsBaseResolutionMap,
             rhsBaseResolutionMap);
+    final Map<String, Integer> indicesBeforeEdge = goToFirstBackwardWrite(backwardWrites);
     final BooleanFormula result =
         assignmentQuantifierHandler.assignSimpleSlices(simpleAssignmentMultimap);
+    finishBackwardWrites(backwardWrites, indicesBeforeEdge);
 
     // add addressed fields of rhs to pointer-target set
     for (CompositeField field : rhsAddressedFields) {
@@ -387,164 +348,240 @@ class AssignmentHandler {
   }
 
   /**
-   * Advances the SSA indices of everything an assignment writes. Backward construction has to do
-   * this before the right-hand side is resolved, because the right-hand side has to read the index
-   * that precedes the write.
+   * Converts slice assignments to simple partial assignments, which have neither composite nor
+   * array types and include the assignments to unionized fields.
    *
-   * <p>An assignment writes the component the slice modifiers select, not the base: for {@code s->f
-   * = v} the write goes to the field, not to the whole struct. The modifier chain is followed here
-   * on names and types alone, without resolving the quantifiers of a slice assignment first. That
-   * is sound because the written symbol does not depend on the index a slice runs over: an aliased
-   * write goes to the pointer-access symbol of the target's memory region whatever the subscript
-   * evaluates to, and that region follows from the type. Resolving the quantifiers is not possible
-   * here anyway, as {@link AssignmentQuantifierHandler} resolves them only once all bases of all
-   * assignments are resolved.
-   *
-   * @param pResolvedBase The resolved base of the left-hand side.
-   * @param pLhs The left-hand side, whose modifiers select the written component of the base.
-   * @param pAdvancedSymbols The symbols advanced for this list of assignments so far.
+   * @param assignments The canonical slice assignments.
+   * @param lhsBases The resolved LHS base of each assignment. Only used for checking which of them
+   *     are unaliased.
+   * @return The simple partial assignments. One LHS can correspond to multiple RHS.
    */
-  private void advanceIndicesOfAssignedSlice(
-      final ResolvedSlice pResolvedBase,
-      final SliceExpression pLhs,
-      final Set<String> pAdvancedSymbols)
-      throws UnrecognizedCodeException {
+  private ListMultimap<PartialAssignmentLhs, PartialAssignmentRhs> createSimplePartialAssignments(
+      final List<SliceAssignment> assignments, final Map<CRightHandSide, ResolvedSlice> lhsBases) {
 
-    boolean aliased;
-    String name = null;
-    MemoryRegion region = null;
-    if (pResolvedBase.expression() instanceof UnaliasedLocation unaliased) {
-      aliased = false;
-      name = unaliased.getVariableName();
-    } else if (pResolvedBase.expression() instanceof AliasedLocation aliasedBase) {
-      aliased = true;
-      region = aliasedBase.getMemoryRegion();
-    } else {
-      // a value has no location to write to, e.g. a bit field the encoding does not track
-      return;
+    // for better soundness, we want to assign not just to the LHS, but to fields that are unionized
+    // with it as well; for that reason, we will convert the assignments to partial assignments and
+    // move outward from trailing field accesses, so the LHS type of partial assignment is the
+    // coarsest possible ("progenitor")
+    final List<SingleRhsPartialAssignment> partialAssignments = new ArrayList<>();
+
+    for (SliceAssignment assignment : assignments) {
+      // to initialize the span size, we need to know the type after potential casting
+      // this is usually the type of LHS, but if pointer assignment is being forced, it must be
+      // adjusted to pointer
+      CType targetType = typeHandler.simplifyType(assignment.lhs.getFullExpressionType());
+      if (assignmentOptions.forcePointerAssignment()) {
+        targetType = CTypes.adjustFunctionOrArrayType(targetType);
+      }
+
+      // construct the partial assignment as if it is a full assignment from RHS (converted to
+      // target type) to LHS
+      final PartialAssignmentLhs partialLhs = new PartialAssignmentLhs(assignment.lhs, targetType);
+      final long targetBitSize = typeHandler.getApproximatedBitSizeof(targetType);
+      if (targetBitSize == 0) {
+        // e.g., zero-width bit field, ignore
+        continue;
+      }
+      final PartialAssignmentRhs partialRhs =
+          new PartialAssignmentRhs(new PartialSpan(0, 0, targetBitSize), assignment.rhs);
+      final SingleRhsPartialAssignment partialAssignment =
+          new SingleRhsPartialAssignment(partialLhs, partialRhs);
+
+      if (options.useByteArrayForHeap()) {
+        // we do not need to convert to progenitor if we are assigning to the byte array, as all
+        // types will read and write from the same array
+        // however, that does not apply to unaliased locations, so we need to make sure that there
+        // are no assignments to them if we want to skip the conversion to progenitor
+
+        boolean assignmentToUnaliasedExists = false;
+        for (ResolvedSlice lhsResolvedBase : lhsBases.values()) {
+          assignmentToUnaliasedExists =
+              assignmentToUnaliasedExists || lhsResolvedBase.expression().isUnaliasedLocation();
+        }
+
+        if (!assignmentToUnaliasedExists) {
+          // we do not need to convert to progenitor, unions are resolved implicitly by the byte
+          // array
+          partialAssignments.add(partialAssignment);
+          continue;
+        }
+      }
+
+      // convert span assignment to progenitor; this will retain the meaning of the assignment,
+      // but the LHS type will be the coarsest possible
+      final SingleRhsPartialAssignment progenitorPartialAssignment =
+          convertPartialAssignmentToProgenitor(partialAssignment);
+
+      partialAssignments.add(progenitorPartialAssignment);
     }
 
-    CType type = pResolvedBase.type();
-    for (SliceModifier modifier : pLhs.modifiers()) {
-      if (modifier instanceof SliceFieldAccessModifier fieldAccess) {
-        final CCompositeTypeMemberDeclaration member = fieldAccess.field();
-        final CCompositeType owner = (CCompositeType) type;
-        if (aliased) {
-          if (typeHandler.getOffset(owner, member.getName()).isEmpty()) {
-            // a bit field without a byte offset resolves to a value, so nothing is written
-            return;
-          }
-          region = regionMgr.makeMemoryRegion(owner, member);
-        } else {
-          name = getFieldAccessName(name, member);
-        }
-        type = typeHandler.getSimplifiedType(member);
+    // generate simple slice assignments to resolve assignments to structures and arrays
+    // as we have converted to progenitors, this will recurse into unionized fields within
+    // the same coarsest type, and thus resolve these unionized assignments correctly
+    // note that one LHS can now correspond to multiple RHS, so we need a multimap
+    final ListMultimap<PartialAssignmentLhs, PartialAssignmentRhs> simpleAssignmentMultimap =
+        MultimapBuilder.linkedHashKeys().arrayListValues().build();
+
+    for (SingleRhsPartialAssignment partialAssignment : partialAssignments) {
+      if (assignmentOptions.forcePointerAssignment()) {
+        // actual assignment type is pointer, which is already simple
+        simpleAssignmentMultimap.put(partialAssignment.lhs(), partialAssignment.rhs());
       } else {
-        // A slice index stands for every element of a bulk assignment, so this writes as many
-        // cells of one region as the slice is long. Only a constant index selects a single element.
-        if (!(modifier instanceof SliceConstantIndexModifier)) {
-          rejectRepeatedBackwardWrite();
-        }
-        // Indexing always yields an aliased location: an array is always a pointer-target base, and
-        // indexing anything else dereferences it first. The region then follows from the element
-        // type alone.
-        aliased = true;
-        name = null;
-        region = null;
-        type =
-            typeHandler.simplifyType(
-                ((CPointerType) CTypes.adjustFunctionOrArrayType(type)).getType());
+        generateSimplePartialAssignments(partialAssignment, simpleAssignmentMultimap);
       }
     }
-    advanceIndicesOfAssignedTarget(aliased, name, region, type, pAdvancedSymbols);
+
+    return simpleAssignmentMultimap;
   }
 
   /**
-   * Advances the SSA index of one written target. A composite is written member by member, exactly
-   * as {@link AssignmentFormulaHandler} does it in the forward direction, so every member that the
-   * assignment can write gets its own index. Only the members the encoding tracks are relevant; the
-   * others are never read back.
-   *
-   * @param pAliased Whether the target is an aliased location, i.e., written through the
-   *     pointer-access symbol of {@code pRegion} rather than under its own name.
-   * @param pName The variable name of an unaliased target, {@code null} for an aliased one.
-   * @param pRegion The memory region of an aliased target, {@code null} to derive it from the type.
-   * @param pType The type of the target.
-   * @param pAdvancedSymbols The symbols advanced for this list of assignments so far. A symbol that
-   *     several writes of one edge share is advanced once, mirroring the forward direction, where
-   *     the writes belonging to one assignment also share a single fresh index.
+   * Returns the location of an LHS base before the SSA indices of the written symbols are advanced.
+   * Only the kind of the location, its name, and its type are meaningful, not the address: An
+   * address may depend on memory that the assignment overwrites, so it can only be computed later.
    */
-  private void advanceIndicesOfAssignedTarget(
-      final boolean pAliased,
-      final @Nullable String pName,
-      final @Nullable MemoryRegion pRegion,
-      final CType pType,
-      final Set<String> pAdvancedSymbols)
+  private ResolvedSlice findLocationOfLhsBase(final CRightHandSide pBase)
+      throws UnrecognizedCodeException {
+    final Expression location;
+    if (pBase instanceof CIdExpression) {
+      // This does not read any memory.
+      location =
+          pBase.accept(
+              new CExpressionVisitorWithPointerAliasing(
+                  conv, edge, function, ssa, constraints, errorConditions, pts, regionMgr));
+    } else {
+      // Trailing field accesses are not part of the base, so this is a dereference.
+      location = AliasedLocation.ofAddress(conv.nullPointer);
+    }
+    return adjustLhsBaseType(new ResolvedSlice(location, typeHandler.getSimplifiedType(pBase)));
+  }
+
+  /**
+   * Advances the SSA indices of all variables and memory regions that the given simple assignments
+   * write. Only used for backward construction.
+   *
+   * <p>In backward construction, higher SSA indices stand for earlier states. If an edge writes a
+   * symbol <i>n</i> times and its index was <i>k</i>, then <i>k + n</i> stands for the state before
+   * the edge and <i>k</i> for the state after it. As in forward direction, each write gets its own
+   * index: The first write reads <i>k + n</i> and writes <i>k + n - 1</i>, the last one writes
+   * <i>k</i>.
+   *
+   * <p>Aliased initializations with nondeterministic values are removed from the assignments. They
+   * do not change the memory, just like in forward direction.
+   *
+   * @param pAssignments The simple assignments.
+   * @param pLhsBaseLocations The locations of the LHS bases, cf. {@link
+   *     #findLocationOfLhsBase(CRightHandSide)}.
+   * @return The written symbols with their indices.
+   */
+  private List<BackwardWrite> advanceIndicesOfWrittenSymbols(
+      final ListMultimap<PartialAssignmentLhs, PartialAssignmentRhs> pAssignments,
+      final Map<CRightHandSide, ResolvedSlice> pLhsBaseLocations)
       throws UnrecognizedCodeException {
 
-    if (pAliased && pType instanceof CArrayType) {
-      // Every element of the array is a separate write into the same region.
-      rejectRepeatedBackwardWrite();
-    }
-    if (pType instanceof CCompositeType composite) {
-      for (CCompositeTypeMemberDeclaration member : composite.getMembers()) {
-        if (conv.isRelevantField(composite, member)) {
-          advanceIndicesOfAssignedTarget(
-              pAliased,
-              pAliased ? null : getFieldAccessName(pName, member),
-              pAliased ? regionMgr.makeMemoryRegion(composite, member) : null,
-              typeHandler.getSimplifiedType(member),
-              pAdvancedSymbols);
+    // The addresses are not meaningful here, so nothing may be recorded about them.
+    final AssignmentQuantifierHandler locationResolver =
+        new AssignmentQuantifierHandler(
+            conv,
+            edge,
+            function,
+            ssa,
+            pts,
+            new Constraints(conv.bfmgr),
+            ErrorConditions.dummyInstance(conv.bfmgr),
+            regionMgr,
+            assignmentOptions,
+            pLhsBaseLocations,
+            ImmutableMap.of());
+
+    // Find all symbols first, because advancing one of them must not influence the others.
+    final Map<String, CType> types = new LinkedHashMap<>();
+    final Multiset<String> numberOfWrites = HashMultiset.create();
+    for (PartialAssignmentLhs lhs : ImmutableList.copyOf(pAssignments.keySet())) {
+      final ResolvedSlice written = locationResolver.resolveLhsWithZeroIndices(lhs.actual());
+      final String symbol;
+      switch (written.expression()) {
+        case UnaliasedLocation unaliased -> {
+          symbol = unaliased.getVariableName();
+          types.put(symbol, written.type());
+        }
+        case AliasedLocation aliased -> {
+          if (assignmentOptions.useOldSSAIndicesIfAliased()
+              && isValueAssignedNondet(pAssignments.get(lhs))) {
+            pAssignments.removeAll(lhs);
+            continue;
+          }
+          final MemoryRegion region =
+              aliased.getMemoryRegion() == null
+                  ? regionMgr.makeMemoryRegion(written.type())
+                  : aliased.getMemoryRegion();
+          symbol = regionMgr.getPointerAccessName(region);
+          types.put(symbol, region.getType());
+        }
+        case Value _ -> {
+          // a bit field that is not supported, assignments to it are ignored
+          continue;
         }
       }
-      return;
+      numberOfWrites.add(
+          symbol, Math.toIntExact(locationResolver.getNumberOfWrites(lhs, pAssignments.get(lhs))));
     }
 
-    final String symbol;
-    final CType symbolType;
-    if (pAliased) {
-      final MemoryRegion region = pRegion == null ? regionMgr.makeMemoryRegion(pType) : pRegion;
-      symbol = regionMgr.getPointerAccessName(region);
-      symbolType = pType;
-    } else {
-      symbol = pName;
-      symbolType = CTypes.adjustFunctionOrArrayType(pType);
+    final ImmutableList.Builder<BackwardWrite> result = ImmutableList.builder();
+    for (Map.Entry<String, CType> entry : types.entrySet()) {
+      final String symbol = entry.getKey();
+      final CType type = entry.getValue();
+      final int indexAfterWrites = conv.getExistingOrNewIndex(symbol, type, ssa);
+      for (int i = 0; i < numberOfWrites.count(symbol); i++) {
+        conv.makeFreshIndex(symbol, type, ssa);
+      }
+      result.add(new BackwardWrite(symbol, ssa.getIndex(symbol), indexAfterWrites));
     }
-    if (!pAdvancedSymbols.add(symbol)) {
-      // Two writes of one edge into the same region, e.g. two members of a composite that share it.
-      rejectRepeatedBackwardWrite();
-      return;
-    }
-    conv.makeFreshIndex(symbol, symbolType, ssa);
+    return result.build();
   }
 
   /**
-   * Rejects an assignment that writes the same memory region more than once, which backward
-   * construction cannot encode yet.
+   * Prepares the SSA map for encoding the given writes, i.e., sets the indices that the first write
+   * of each symbol reads. These can be lower than the current indices if resolving the right-hand
+   * side wrote to the same symbol, e.g., in {@code s.next = memcpy(...)}.
    *
-   * <p>Backward construction advances the SSA index of everything an assignment writes once, before
-   * the right-hand side reads it, so all writes of the assignment share the pair of indices that
-   * stands for the states before and after the edge. The forward direction gives each write its own
-   * index instead, and the retention constraints that keep unwritten cells unchanged are built per
-   * write against that pair. With a shared pair, the retention of the second write claims the cell
-   * the first one wrote is unchanged, which makes the assignment say that the state before the edge
-   * already held the written values. That is a strictly stronger condition than the assignment, so
-   * a violation condition built from it can miss violations. Failing here turns that into an honest
-   * unknown result.
-   *
-   * <p>Encoding this properly needs the retention constraints of one assignment to be emitted once,
-   * excluding every cell any of its writes touches, rather than once per write.
+   * @return The current indices, which stand for the state before the edge.
    */
-  private void rejectRepeatedBackwardWrite() throws UnrecognizedCodeException {
-    if (assignmentOptions.useOldSSAIndicesIfAliased()) {
-      // An initialization assignment writes under the index the reads already use and emits no
-      // retention constraints at all, so sharing the index between its writes is harmless.
-      return;
+  private Map<String, Integer> goToFirstBackwardWrite(final List<BackwardWrite> pWrites) {
+    final Map<String, Integer> indicesBeforeEdge = new HashMap<>();
+    for (BackwardWrite write : pWrites) {
+      indicesBeforeEdge.put(write.symbol(), ssa.getIndex(write.symbol()));
+      ssa.decreaseIndex(write.symbol(), write.indexBeforeWrites());
     }
-    throw new UnsupportedCodeException(
-        "Backward formula construction with pointer aliasing cannot encode an assignment that"
-            + " writes one memory region more than once",
-        edge);
+    return indicesBeforeEdge;
+  }
+
+  /**
+   * Checks that the given writes were encoded completely and sets the SSA indices to those that
+   * stand for the state before the edge.
+   */
+  private void finishBackwardWrites(
+      final List<BackwardWrite> pWrites, final Map<String, Integer> pIndicesBeforeEdge) {
+    for (BackwardWrite write : pWrites) {
+      // Otherwise the assignment would not be connected to the state after the edge, or it would
+      // change a later state.
+      checkState(
+          ssa.getIndex(write.symbol()) == write.indexAfterWrites(),
+          "Unexpected number of writes to %s in backward direction",
+          write.symbol());
+      ssa.setIndex(
+          write.symbol(), ssa.getType(write.symbol()), pIndicesBeforeEdge.get(write.symbol()));
+    }
+  }
+
+  /**
+   * Returns the given LHS base with the type that is used for the assignment. If a pointer
+   * assignment is forced, the base may have array type but must be interpreted as pointer instead.
+   */
+  private ResolvedSlice adjustLhsBaseType(final ResolvedSlice pLhsBase) {
+    return assignmentOptions.forcePointerAssignment()
+        ? new ResolvedSlice(
+            pLhsBase.expression(), CTypes.adjustFunctionOrArrayType(pLhsBase.type()))
+        : pLhsBase;
   }
 
   /**
@@ -566,32 +603,19 @@ class AssignmentHandler {
       SliceAssignment assignment,
       Map<CRightHandSide, ResolvedSlice> lhsBaseResolutionMap,
       Map<CRightHandSide, ResolvedSlice> rhsBaseResolutionMap,
-      List<CompositeField> rhsAddressedFields,
-      final Set<String> pAdvancedSymbols)
+      List<CompositeField> rhsAddressedFields)
       throws UnrecognizedCodeException, InterruptedException {
     // resolve LHS base using visitor
     final CExpressionVisitorWithPointerAliasing lhsBaseVisitor =
         new CExpressionVisitorWithPointerAliasing(
             conv, edge, function, ssa, constraints, errorConditions, pts, regionMgr);
     final CRightHandSide lhsBase = assignment.lhs.base();
-    ResolvedSlice resolvedLhsBase = resolveBase(lhsBase, lhsBaseVisitor);
-
-    // In backward analysis, update the SSA indices at this point
-    // to ensure that the right indices are given to the RHS of the assignment
-    if (conv.direction == AnalysisDirection.BACKWARD) {
-      advanceIndicesOfAssignedSlice(resolvedLhsBase, assignment.lhs, pAdvancedSymbols);
-    }
+    final ResolvedSlice resolvedLhsBase = adjustLhsBaseType(resolveBase(lhsBase, lhsBaseVisitor));
 
     // add initialized and used fields of LHS base to pointer-target set as essential
     // this is only needed for UF heap
     pts.addEssentialFields(lhsBaseVisitor.getInitializedFields());
     pts.addEssentialFields(lhsBaseVisitor.getUsedFields());
-
-    if (assignmentOptions.forcePointerAssignment()) {
-      // resolved LHS now may have array type, but it must be interpreted as pointer instead
-      final CType lhsPointerType = CTypes.adjustFunctionOrArrayType(resolvedLhsBase.type());
-      resolvedLhsBase = new ResolvedSlice(resolvedLhsBase.expression(), lhsPointerType);
-    }
 
     // add LHS to resolution map
     lhsBaseResolutionMap.put(lhsBase, resolvedLhsBase);

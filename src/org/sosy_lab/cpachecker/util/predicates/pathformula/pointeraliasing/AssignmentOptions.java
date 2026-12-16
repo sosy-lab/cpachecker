@@ -163,6 +163,12 @@ record AssignmentOptions(
     }
   }
 
+  /** Returns the same options, but with new SSA indices for all assignments. */
+  AssignmentOptions withoutOldSSAIndices() {
+    return new AssignmentOptions(
+        conversionType, false, forceEncodingQuantifiers, forcePointerAssignment);
+  }
+
   /**
    * Constructs the assignment options using a builder.
    *

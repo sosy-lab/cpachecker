@@ -45,7 +45,6 @@ import org.sosy_lab.cpachecker.cfa.types.c.CFunctionType;
 import org.sosy_lab.cpachecker.cfa.types.c.CNumericTypes;
 import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
-import org.sosy_lab.cpachecker.core.AnalysisDirection;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.ErrorConditions;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.SSAMap.SSAMapBuilder;
@@ -668,38 +667,42 @@ class AssignmentFormulaHandler {
   /**
    * Updates the SSA map for memory UFs.
    *
-   * <p>Only the forward direction advances the index here. Backward construction advanced it in
-   * {@link AssignmentHandler} already, before the right-hand side read it, and the index it left
-   * behind is the one that stands for the state before this edge — which is what the preceding edge
-   * has to read. Advancing it a second time would leave the heap this assignment wrote behind, as
-   * nothing would ever read the index it was written under.
-   *
    * @param regions A set of regions that should be added to the SSA map.
    * @param pSsa The current SSA map.
    */
   private void updateSSA(final Set<MemoryRegion> regions, final SSAMapBuilder pSsa) {
-    if (conv.direction == AnalysisDirection.BACKWARD) {
-      return;
-    }
     for (final MemoryRegion region : regions) {
       final String ufName = regionMgr.getPointerAccessName(region);
-      conv.makeFreshIndex(ufName, region.getType(), pSsa);
+      switch (conv.direction) {
+        case FORWARD -> conv.makeFreshIndex(ufName, region.getType(), pSsa);
+        case BACKWARD -> pSsa.decreaseIndex(ufName, pSsa.getPreviousIndex(ufName));
+      }
     }
   }
 
   /**
-   * The index an assignment writes for {@code pName}, given that {@code conv.getExistingOrNewIndex}
-   * gives the index it reads.
+   * Returns the index that a write to the given variable or memory region gets, without updating
+   * the SSA map. The current index is the one that the write reads.
    *
-   * <p>Forward construction reads the current index and writes the next one. Backward construction
-   * reads the index that stands for the state before the edge — which {@link AssignmentHandler}
-   * advanced to before the right-hand side was resolved — and writes the one below it, which stands
-   * for the state after the edge.
+   * <p>In forward direction this is a fresh index. In backward direction, {@link AssignmentHandler}
+   * has already advanced the index once for each write, so this is the next lower index.
    */
   private int getWrittenIndex(final String pName, final CType pType) {
     return switch (conv.direction) {
       case FORWARD -> conv.getFreshIndex(pName, pType, ssa);
-      case BACKWARD -> conv.getPreviousIndex(pName, pType, ssa);
+      case BACKWARD -> ssa.getPreviousIndex(pName);
+    };
+  }
+
+  /** Like {@link #getWrittenIndex(String, CType)}, but also updates the SSA map. */
+  private int makeWrittenIndex(final String pName, final CType pType) {
+    return switch (conv.direction) {
+      case FORWARD -> conv.makeFreshIndex(pName, pType, ssa);
+      case BACKWARD -> {
+        final int index = ssa.getPreviousIndex(pName);
+        ssa.decreaseIndex(pName, index);
+        yield index;
+      }
     };
   }
 
@@ -991,11 +994,7 @@ class AssignmentFormulaHandler {
       assert !useOldSSAIndices;
 
       final String targetName = lvalue.asUnaliased().getVariableName();
-      final int newIndex =
-          switch (conv.direction) {
-            case FORWARD -> conv.makeFreshIndex(targetName, lvalueType, ssa);
-            case BACKWARD -> conv.getPreviousIndex(targetName, lvalueType, ssa);
-          };
+      final int newIndex = makeWrittenIndex(targetName, lvalueType);
 
       if (rhs != null) {
         Formula newVariable = fmgr.makeVariable(targetType, targetName, newIndex);
@@ -1005,8 +1004,7 @@ class AssignmentFormulaHandler {
       }
 
       // This check is in principle redundant, but is required in order to avoid #1102.
-      // Backward construction writes the preceding index, so there is no older value to copy.
-      if (!bfmgr.isTrue(condition) && conv.direction == AnalysisDirection.FORWARD) {
+      if (!bfmgr.isTrue(condition)) {
         // add the condition
         // either the condition holds and the assignment should be done,
         // or the condition does not hold and the previous value should be copied
@@ -1030,10 +1028,8 @@ class AssignmentFormulaHandler {
       final int newIndex;
       if (useOldSSAIndices) {
         assert updatedRegions == null : "Returning updated regions is only for new indices";
-        newIndex =
-            conv.direction == AnalysisDirection.FORWARD
-                ? oldIndex
-                : conv.getPreviousIndex(targetName, lvalueType, ssa);
+        newIndex = oldIndex;
+
       } else if (options.useArraysForHeap()) {
         assert updatedRegions == null : "Return updated regions is only for UF encoding";
         if (rhs == null) {
@@ -1043,11 +1039,7 @@ class AssignmentFormulaHandler {
           rhs = conv.makeNondet(nondetName, rvalueType, ssa, constraints);
           rhs = conv.makeCast(rvalueType, lvalueType, rhs, constraints, edge);
         }
-        newIndex =
-            switch (conv.direction) {
-              case FORWARD -> conv.makeFreshIndex(targetName, lvalueType, ssa);
-              case BACKWARD -> conv.getPreviousIndex(targetName, lvalueType, ssa);
-            };
+        newIndex = makeWrittenIndex(targetName, lvalueType);
 
       } else {
         assert updatedRegions != null : "UF encoding needs to update regions for new indices";

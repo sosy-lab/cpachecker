@@ -60,7 +60,10 @@ class PointerTargetPattern implements Serializable, Predicate<PointerTarget> {
       throws UnrecognizedCodeException {
     LvalueToPointerTargetPatternVisitor v =
         new LvalueToPointerTargetPatternVisitor(pTypeHandler, pCfaEdge, pPts);
-    return lhs.accept(v).build();
+    final PointerTargetPatternBuilder pattern = lhs.accept(v);
+    // Backward construction treats all addressed variables as aliased, even if the pointer-target
+    // set does not contain them because their address is not taken on the current path.
+    return pattern == null ? any() : pattern.build();
   }
 
   Predicate<PointerTarget> withRange(final long size) {
