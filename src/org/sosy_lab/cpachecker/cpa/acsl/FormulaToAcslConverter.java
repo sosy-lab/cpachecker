@@ -8,6 +8,8 @@
 
 package org.sosy_lab.cpachecker.cpa.acsl;
 
+import static com.google.common.base.Preconditions.checkArgument;
+
 import com.google.common.collect.ImmutableList;
 import org.sosy_lab.cpachecker.cfa.ast.acsl.AcslBinaryPredicate;
 import org.sosy_lab.cpachecker.cfa.ast.acsl.AcslPredicate;
@@ -41,9 +43,7 @@ public class FormulaToAcslConverter {
 
   private ImmutableList<AcslPredicate> flattenAnds(AcslPredicate p, int depth) {
 
-    if (depth > MAX_DEPTH) {
-      throw new IllegalArgumentException("Formula too deeply nested to flatten");
-    }
+    checkArgument(depth <= MAX_DEPTH, "Formula too deeply nested to flatten");
 
     if (p instanceof AcslBinaryPredicate and
         && and.getOperator() == AcslBinaryPredicate.AcslBinaryPredicateOperator.AND) {

@@ -24,8 +24,9 @@ int main() {
     }
 
     if ((A[10]!=42)){
-        __assert_fail("0", "array_init.c", 27, "main");
+        ERROR: return 1;
     }
+    return 0;
 }
 
 //Current Verification result: UNKNOWN with 900s limit (TRUE if size is quite small)
