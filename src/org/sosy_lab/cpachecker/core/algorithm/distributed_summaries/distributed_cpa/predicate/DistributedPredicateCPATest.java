@@ -437,13 +437,10 @@ public class DistributedPredicateCPATest {
   @Test
   public void testAbstractionStateWithPointerTargetSetSerialization() throws Exception {
 
-    // The DSS default config disables the SMT aliasing memory model
-    // (cpa.predicate.handlePointerAliasing=false in dss-block-analysis.properties), so the
-    // PointerTargetSet stays empty in every other test in this class. Enable it explicitly here to
-    // exercise the PointerTargetSet's own (de)serialization, which goes through a raw
-    // Java-serialization blob (see SerializePredicateStateOperator.PTS_KEY) and is therefore the
-    // most fragile part of the wire format.
-    // Kept so when pointerAliasing is supported in the future, we do not get any surprises
+    // The PointerTargetSet stays empty in every other test in this class. Use a program with
+    // pointers here to exercise the PointerTargetSet's own (de)serialization, which goes through a
+    // raw Java-serialization blob (see SerializePredicateStateOperator.PTS_KEY) and is therefore
+    // the most fragile part of the wire format.
     CFA cfa = TestCfaUtils.makeCfaFromFile("test/programs/dss/predicate_pointer_write.c");
     PredicateCPA cpa =
         createPredicateCpa(cfa, ImmutableMap.of("cpa.predicate.handlePointerAliasing", "true"));

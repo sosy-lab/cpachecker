@@ -8,9 +8,7 @@
 
 package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.predicate;
 
-import com.google.common.base.Splitter;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.OptionalInt;
@@ -157,9 +155,8 @@ public class PredicateOperatorUtil {
     }
 
     for (String symbol : symbols) {
-      List<String> nameAndIndex =
-          Splitter.on(FormulaManagerView.INDEX_SEPARATOR).limit(2).splitToList(symbol);
-      if (nameAndIndex.size() < 2 || nameAndIndex.get(1).isEmpty()) {
+      Pair<String, OptionalInt> nameAndIndex = FormulaManagerView.parseName(symbol);
+      if (nameAndIndex.getSecond().isEmpty()) {
         renaming.put(symbol, pUniqueIndexProvider.extend(symbol));
         continue;
       }
@@ -168,11 +165,12 @@ public class PredicateOperatorUtil {
         // block that uses the condition fails to instantiate it.
         renaming.put(
             symbol,
-            pUniqueIndexProvider.extend(nameAndIndex.getFirst() + "!" + nameAndIndex.get(1)));
+            pUniqueIndexProvider.extend(
+                nameAndIndex.getFirst() + "!" + nameAndIndex.getSecond().orElseThrow()));
         continue;
       }
       String name = nameAndIndex.getFirst();
-      int index = Integer.parseInt(nameAndIndex.get(1));
+      int index = nameAndIndex.getSecond().orElseThrow();
       int highestIndex = ssaMap.getIndex(name);
       if (index != highestIndex) {
         // Mark intermediate values as private on this and every subsequent use. A stable
@@ -196,9 +194,7 @@ public class PredicateOperatorUtil {
 
   /** Whether a symbol name carries an SSA index, i.e., whether it is instantiated. */
   private static boolean hasIndex(String pSymbol) {
-    List<String> nameAndIndex =
-        Splitter.on(FormulaManagerView.INDEX_SEPARATOR).limit(2).splitToList(pSymbol);
-    return nameAndIndex.size() == 2 && !nameAndIndex.get(1).isEmpty();
+    return FormulaManagerView.parseName(pSymbol).getSecond().isPresent();
   }
 
   public record SubstitutedBooleanFormula(BooleanFormula booleanFormula, SSAMap ssaMap) {}
