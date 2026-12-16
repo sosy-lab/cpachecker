@@ -2267,6 +2267,8 @@ public class SMGCPABuiltins {
   }
 
   /**
+   * Handle a function that we do not know, depending on configuration.
+   *
    * @param cfaEdge for logging/debugging.
    * @param funCallExpr the {@link CFunctionCallExpression} that lead to this function call.
    * @param functionName The name of the function to be called.

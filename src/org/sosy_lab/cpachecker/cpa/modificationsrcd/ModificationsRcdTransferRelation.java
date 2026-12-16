@@ -15,6 +15,7 @@ import com.google.common.collect.ImmutableSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -72,7 +73,7 @@ public class ModificationsRcdTransferRelation extends SingleEdgeTransferRelation
   }
 
   @Override
-  public Collection<? extends AbstractState> getAbstractSuccessorsForEdge(
+  public ImmutableSet<? extends AbstractState> getAbstractSuccessorsForEdge(
       AbstractState pState, Precision pPrecision, CFAEdge pCfaEdge)
       throws CPATransferException, InterruptedException {
 
@@ -86,7 +87,7 @@ public class ModificationsRcdTransferRelation extends SingleEdgeTransferRelation
       if (nodeInGiven.getLeavingEdges().contains(pCfaEdge)) {
         // possible successor adheres to control-flow
         CFANode succInGiven = pCfaEdge.getSuccessor();
-        Collection<ModificationsRcdState> successors = new HashSet<>();
+        Collection<ModificationsRcdState> successors = new LinkedHashSet<>();
 
         Optional<ModificationsRcdState> potSucc;
         for (CFAEdge edgeInOriginal : nodeInOriginal.getLeavingEdges()) {
@@ -120,7 +121,7 @@ public class ModificationsRcdTransferRelation extends SingleEdgeTransferRelation
         assert !successors.isEmpty()
             : "List of successors should never be empty if previous state represents no"
                 + " modification";
-        return successors;
+        return ImmutableSet.copyOf(successors);
       }
     }
 

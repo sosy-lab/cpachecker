@@ -36,6 +36,7 @@ import org.sosy_lab.cpachecker.util.graph.dominance.DomTree;
 
 public class TestTargetReductionMinimumKernel_UnconstraintEdges {
 
+  @SuppressWarnings("MixedMutabilityReturnType") // immutable set returned only if empty
   public Set<CFAEdge> reduceTargets(
       final Set<CFAEdge> pTargets, final CFA pCfa, final boolean computeMinimumKernel) {
     Preconditions.checkNotNull(pTargets);

@@ -138,6 +138,17 @@ public class IntegrationTestRunner {
    */
   public static IntegrationTestResult run(
       Configuration config, String pSourceCodeFilePath, Level logLevel) throws Exception {
+    @SuppressWarnings("deprecation")
+    String usePreprocessor = config.getProperty(TestUtils.PREPROCESSOR_OPTION);
+    if (usePreprocessor == null) {
+      config = TestUtils.disablePreprocessor(Configuration.builder().copyFrom(config)).build();
+    } else if (!usePreprocessor.equals("false")) {
+      throw new AssertionError(
+          "JUnit tests should not rely on the preprocessor, "
+              + "this breaks test execution on other OS "
+              + "and makes them depend on the system headers");
+    }
+
     StringBuildingLogHandler stringLogHandler = new StringBuildingLogHandler();
     stringLogHandler.setLevel(logLevel);
     stringLogHandler.setFormatter(ConsoleLogFormatter.withoutColors());

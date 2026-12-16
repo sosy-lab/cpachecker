@@ -1299,12 +1299,17 @@ public class OrderingConsistencyTransferRelation implements TransferRelation {
     // symbols that occur in no formula (replaced dereferences and their pointers, address
     // constants) are indexed via trivial assume edges in a throwaway resolution context
     PathFormula resolution = pathFormulaManager.makeEmptyPathFormulaWithContextFrom(pEdgeFormula);
+    // addresses use the values before the edge, which may assign their pointer (p = p->next)
+    PathFormula addressResolution =
+        pathFormulaManager.makeEmptyPathFormulaWithContextFrom(pState.getPathFormula());
     for (PendingAccess access : pRenamer.accesses) {
       if (!resolution.getSsa().containsVariable(access.cssaName)) {
         resolution = indexSymbol(resolution, access.cssaName, access.type, pEdge);
       }
-      if (access.addressName != null && !resolution.getSsa().containsVariable(access.addressName)) {
-        resolution = indexSymbol(resolution, access.addressName, access.addressType, pEdge);
+      if (access.addressName != null
+          && !addressResolution.getSsa().containsVariable(access.addressName)) {
+        addressResolution =
+            indexSymbol(addressResolution, access.addressName, access.addressType, pEdge);
       }
     }
     for (PendingBase base : pRenamer.mintedBases) {
@@ -1393,9 +1398,9 @@ public class OrderingConsistencyTransferRelation implements TransferRelation {
         Formula addressTerm =
             access.addressName == null
                 ? null
-                : resolve(resolution, access.addressName, access.addressType, pEdge);
+                : resolve(addressResolution, access.addressName, access.addressType, pEdge);
         Formula offsetTerm =
-            access.regionId == null ? null : offsetTermOf(access, resolution, pEdge);
+            access.regionId == null ? null : offsetTermOf(access, addressResolution, pEdge);
         MemoryEvent event =
             registry.addEvent(
                 pState.getInstanceId(),

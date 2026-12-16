@@ -754,17 +754,17 @@ class ASTConverter {
     while (resultType instanceof CTypedefType typedefType) {
       resultType = typedefType.getRealType();
     }
-    if (resultType instanceof CArrayType arrayType) {
-      resultType = arrayType.getType();
-    } else if (resultType instanceof CPointerType pointerType) {
-      resultType = pointerType.getType();
-    } else if (resultType instanceof CProblemType) {
-      // TODO probably we should throw exception,
-      // but for now we delegate to Eclipse CDT and see whether it knows better than we do
-      resultType = typeConverter.convert(e.getExpressionType());
-    } else {
-      throw parseContext.parseError("Array subscript for non-array type " + resultType, e);
-    }
+    resultType =
+        switch (resultType) {
+          case CArrayType arrayType -> arrayType.getType();
+          case CPointerType pointerType -> pointerType.getType();
+          case CProblemType _ ->
+              // TODO probably we should throw exception,
+              // but for now we delegate to Eclipse CDT and see whether it knows better than we do
+              typeConverter.convert(e.getExpressionType());
+          default ->
+              throw parseContext.parseError("Array subscript for non-array type " + resultType, e);
+        };
 
     return new CArraySubscriptExpression(getLocation(e), resultType, arrayExpr, subscriptExpr);
   }
@@ -1227,48 +1227,51 @@ class ASTConverter {
 
     final CFieldReference fullFieldReference;
     List<Pair<String, CType>> wayToInnerField = ImmutableList.of();
-    if (ownerType instanceof CElaboratedType) {
-      assert ((CElaboratedType) ownerType).getRealType()
-          == null; // otherwise getCanonicalType is broken
-      throw parseContext.parseError(
-          "Cannot access the field "
-              + fieldName
-              + " in type "
-              + ownerType
-              + " which does not have a definition",
-          e);
-    } else if (ownerType instanceof CProblemType) {
-      fullFieldReference =
-          new CFieldReference(
-              loc,
-              typeConverter.convert(e.getExpressionType()),
-              fieldName,
-              owner,
-              isPointerDereference);
-    } else if (ownerType instanceof CCompositeType compositeType) {
-      wayToInnerField =
-          PositionInComposite.getWayToInnerField(compositeType, fieldName, new ArrayList<>());
-      if (!wayToInnerField.isEmpty()) {
-        CExpression current = owner;
-        for (Pair<String, CType> field : wayToInnerField) {
-          current =
-              new CFieldReference(
-                  loc, field.getSecond(), field.getFirst(), current, isPointerDereference);
-          isPointerDereference = false;
-        }
-        fullFieldReference = (CFieldReference) current;
-      } else {
+    switch (ownerType) {
+      case CElaboratedType _ -> {
+        assert ((CElaboratedType) ownerType).getRealType()
+            == null; // otherwise getCanonicalType is broken
         throw parseContext.parseError(
-            "Accessing unknown field " + fieldName + " in type " + ownerType, e);
+            "Cannot access the field "
+                + fieldName
+                + " in type "
+                + ownerType
+                + " which does not have a definition",
+            e);
       }
-    } else {
-      throw parseContext.parseError(
-          "Cannot access field "
-              + fieldName
-              + " in type "
-              + ownerType
-              + " which is not a composite type",
-          e);
+      case CProblemType _ ->
+          fullFieldReference =
+              new CFieldReference(
+                  loc,
+                  typeConverter.convert(e.getExpressionType()),
+                  fieldName,
+                  owner,
+                  isPointerDereference);
+      case CCompositeType compositeType -> {
+        wayToInnerField =
+            PositionInComposite.getWayToInnerField(compositeType, fieldName, new ArrayList<>());
+        if (!wayToInnerField.isEmpty()) {
+          CExpression current = owner;
+          for (Pair<String, CType> field : wayToInnerField) {
+            current =
+                new CFieldReference(
+                    loc, field.getSecond(), field.getFirst(), current, isPointerDereference);
+            isPointerDereference = false;
+          }
+          fullFieldReference = (CFieldReference) current;
+        } else {
+          throw parseContext.parseError(
+              "Accessing unknown field " + fieldName + " in type " + ownerType, e);
+        }
+      }
+      default ->
+          throw parseContext.parseError(
+              "Cannot access field "
+                  + fieldName
+                  + " in type "
+                  + ownerType
+                  + " which is not a composite type",
+              e);
     }
 
     // FOLLOWING IF CLAUSE WILL ONLY BE EVALUATED WHEN THE OPTION cfa.simplifyPointerExpressions IS
@@ -1819,12 +1822,14 @@ class ASTConverter {
             || e.getOperator() == IASTUnaryExpression.op_sizeof) {
           // C11 §6.5.3.4 (5) type is always size_t (CDT has wrong type for _Alignof)
           type = CNumericTypes.SIZE_T;
-        } else if (e.getOperator() == IASTUnaryExpression.op_minus
-            && operand.getExpressionType() instanceof CSimpleType innerType) {
+        } else if ((e.getOperator() == IASTUnaryExpression.op_minus
+                || e.getOperator() == IASTUnaryExpression.op_tilde)
+            && operandType.getCanonicalType() instanceof CSimpleType innerType) {
           // CDT parser might get the type wrong in this case, e.g.:
           // literals that should be of type long would still be int instead of long,
           // because CDT only makes the operand long if there is a 'L' at the end
           // => we cannot use e.getExpressionType() here!
+          // Without the program, e.g., for an expression of a witness, CDT has no type at all.
 
           // now do not forget: operand should get promoted to int if its type is smaller than int:
           type =
@@ -2782,14 +2787,12 @@ class ASTConverter {
   }
 
   private boolean isSafeAsArrayLength(CExpression lengthExp) {
-    if (lengthExp == null) {
-      return true;
-    } else if (lengthExp instanceof CIntegerLiteralExpression) {
-      return true;
-    } else if (lengthExp instanceof CIdExpression idExp) {
-      return idExp.getExpressionType().isConst();
-    }
-    return false;
+    return switch (lengthExp) {
+      case CIntegerLiteralExpression _ -> true;
+      case CIdExpression idExp -> idExp.getExpressionType().isConst();
+      case null -> true;
+      default -> false;
+    };
   }
 
   private Declarator convert(IASTFunctionDeclarator d, CType returnType, boolean isStaticFunction) {

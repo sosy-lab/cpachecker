@@ -157,19 +157,17 @@ public class SymbolicValueAssigner implements MemoryLocationValueHandler {
 
     final CType canonicalType = pVarType.getCanonicalType();
 
-    if (canonicalType instanceof CCompositeType cCompositeType) {
-      fillStructWithSymbolicIdentifiers(pState, pVarLocation, cCompositeType, pValueVisitor);
-
-    } else if (canonicalType instanceof CArrayType cArrayType) {
-      fillArrayWithSymbolicIdentifiers(pState, pVarLocation, cArrayType, pValueVisitor);
-
-    } else if (canonicalType instanceof CElaboratedType) {
-      // undefined enum, struct or union
-      pState.forget(pVarLocation);
-
-    } else {
-      // use original type for symbolic identifier, not canonical type
-      assignSymbolicIdentifier(pState, pVarLocation, pVarType);
+    switch (canonicalType) {
+      case CCompositeType cCompositeType ->
+          fillStructWithSymbolicIdentifiers(pState, pVarLocation, cCompositeType, pValueVisitor);
+      case CArrayType cArrayType ->
+          fillArrayWithSymbolicIdentifiers(pState, pVarLocation, cArrayType, pValueVisitor);
+      case CElaboratedType _ ->
+          // undefined enum, struct or union
+          pState.forget(pVarLocation);
+      default ->
+          // use original type for symbolic identifier, not canonical type
+          assignSymbolicIdentifier(pState, pVarLocation, pVarType);
     }
   }
 

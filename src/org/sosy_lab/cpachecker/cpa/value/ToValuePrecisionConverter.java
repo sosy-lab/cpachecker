@@ -9,6 +9,7 @@
 package org.sosy_lab.cpachecker.cpa.value;
 
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ArrayListMultimap;
 import com.google.common.collect.FluentIterable;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.ImmutableList;
@@ -229,7 +230,7 @@ public class ToValuePrecisionConverter implements Statistics {
       logger.logUserException(
           Level.WARNING, e, "Could not read witness from file named " + pWitnessFile);
     }
-    return ImmutableListMultimap.of();
+    return ArrayListMultimap.create();
   }
 
   private Iterable<MemoryLocation> extractMemoryLocationsFromLeaves(
