@@ -781,17 +781,7 @@ public class SymbolicProgramConfiguration {
       SMGMergeStatus pStatus, MergePolicy pMaxAllowedPrecisionLoss) {
     checkArgument(
         pMaxAllowedPrecisionLoss != MergePolicy.SEP, "Merge should not have been started at all");
-    return switch (pStatus) {
-      case SMGMergeStatus.EQUAL -> false;
-      case SMGMergeStatus.LEFT_ENTAILED_IN_RIGHT ->
-          pMaxAllowedPrecisionLoss == MergePolicy.ISOMORPHISM_ONLY;
-      case SMGMergeStatus.RIGHT_ENTAILED_IN_LEFT ->
-          pMaxAllowedPrecisionLoss == MergePolicy.ISOMORPHISM_ONLY;
-      case SMGMergeStatus.INCOMPARABLE ->
-          pMaxAllowedPrecisionLoss == MergePolicy.ISOMORPHISM_ONLY
-              || pMaxAllowedPrecisionLoss == MergePolicy.ENTAILMENT_ONLY
-              || pMaxAllowedPrecisionLoss == MergePolicy.ENTAILMENT_WITH_ABSTRACTION;
-    };
+    return !pMaxAllowedPrecisionLoss.allowsMergeStatus(pStatus);
   }
 
   private static Optional<MergedSPCAndMergeStatusWithMergingSPCsAndMappingAndValue> mergeValues(

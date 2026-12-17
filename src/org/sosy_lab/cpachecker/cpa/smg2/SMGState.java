@@ -1362,8 +1362,12 @@ public class SMGState
     }
 
     EitherMergedStateAndMergeStatusOrFailureInfo maybeMergedStateAndStatus =
-        pStateFromTransfer.mergeStatesWithPreconditionChecks(
-            pStateFromReached, maxAllowedPrecisionLoss, pTimeForMergeWithoutPreprocessingAndChecks);
+        rejectMergeNotAllowedByPolicy(
+            pStateFromTransfer.mergeStatesWithPreconditionChecks(
+                pStateFromReached,
+                maxAllowedPrecisionLoss,
+                pTimeForMergeWithoutPreprocessingAndChecks),
+            maxAllowedPrecisionLoss);
 
     if (!usedInStopOperator
         && maybeMergedStateAndStatus.failedDueToPrecisionLoss()
@@ -1380,10 +1384,12 @@ public class SMGState
       if (abstractedStateFromTransfer != pStateFromTransfer
           || abstractedStateFromReached != pStateFromReached) {
         maybeMergedStateAndStatus =
-            abstractedStateFromTransfer.mergeStatesWithPreconditionChecks(
-                abstractedStateFromReached,
-                MergePolicy.ENTAILMENT_ONLY, // TODO: use with abstraction?
-                pTimeForMergeWithoutPreprocessingAndChecks);
+            rejectMergeNotAllowedByPolicy(
+                abstractedStateFromTransfer.mergeStatesWithPreconditionChecks(
+                    abstractedStateFromReached,
+                    MergePolicy.ENTAILMENT,
+                    pTimeForMergeWithoutPreprocessingAndChecks),
+                maxAllowedPrecisionLoss);
       }
     }
 
@@ -1410,6 +1416,20 @@ public class SMGState
       // used in stopOp would be too great.
       return maybeMergedStateAndStatus;
     }
+  }
+
+  /**
+   * Returns the given merge result, unless it is a successful merge whose merge status is not
+   * allowed by the given policy. Such a merge is treated as failed due to precision loss.
+   */
+  private static EitherMergedStateAndMergeStatusOrFailureInfo rejectMergeNotAllowedByPolicy(
+      EitherMergedStateAndMergeStatusOrFailureInfo pMergeResult, MergePolicy pMergePolicy) {
+    if (pMergeResult.isMergedSuccessfully()
+        && !pMergePolicy.allowsMergeStatus(
+            pMergeResult.getMergedStateAndMergeStatus().getMergeStatus())) {
+      return EitherMergedStateAndMergeStatusOrFailureInfo.ofFailedMergeDueToPrecisionLoss();
+    }
+    return pMergeResult;
   }
 
   private static SMGState tryToAbstractStateForMerge(SMGState mergedState) throws SMGException {
@@ -1757,11 +1777,7 @@ public class SMGState
         // Merge, if allowed, and return the result
         EitherMergedStateAndMergeStatusOrFailureInfo mergeRes =
             mergeStatesWithPostProcessing(
-                this,
-                possiblyEntailingState,
-                MergePolicy.ENTAILMENT_ONLY, // TODO: use with abstraction?
-                true,
-                Optional.empty());
+                this, possiblyEntailingState, MergePolicy.ENTAILMENT, true, Optional.empty());
         if (mergeRes.isMergedSuccessfully()) {
           possiblyEntailingState = mergeRes.getMergedStateAndMergeStatus().getMergedSMGState();
         }
@@ -2653,10 +2669,7 @@ public class SMGState
       // but we only check this if previously no merge was used in stop
       try {
         Optional<MergedSPCAndMergeStatus> mergeRes =
-            this.memoryModel.merge(
-                otherState.memoryModel,
-                MergePolicy.ENTAILMENT_ONLY, // TODO: use with abstraction?
-                machineModel);
+            this.memoryModel.merge(otherState.memoryModel, MergePolicy.ENTAILMENT, machineModel);
         return mergeRes.isPresent()
             && (mergeRes.orElseThrow().getMergeStatus() == EQUAL
                 || (!trueEqualityCheck

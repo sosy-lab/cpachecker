@@ -3943,8 +3943,7 @@ cpa.smg2.merge.exclusivelyWithAbstractionPresent = false
 # 'cpa.smg2.merge.policyOnFunctionExit' and 'cpa.smg2.merge.policyOnLoopHead'
 # to SEP, switches this CPA to use MERGE-SEP exclusivly.
 cpa.smg2.merge.generalPolicy = SEP
-  enum:     [SEP, ISOMORPHISM_ONLY, ENTAILMENT_ONLY, ENTAILMENT_WITH_ABSTRACTION,
-             MERGE_WITHOUT_ABSTRACTION, MERGE_WITH_ABSTRACTION]
+  enum:     [SEP, ISOMORPHISM_ONLY, ENTAILMENT, MERGE]
 
 # When true, concrete values can be overapproximated when merging, e.g. when
 # merged with a symbolic value, or another, but distinct concrete value.
@@ -3958,22 +3957,19 @@ cpa.smg2.merge.overapproximateSymbolicConstraints = false
 # policy set by option 'cpa.smg2.merge.generalPolicy' at function exits if
 # not empty. For Merge-SEP see option 'cpa.smg2.merge.generalPolicy'.
 cpa.smg2.merge.policyOnFunctionExit = no default value
-  enum:     [SEP, ISOMORPHISM_ONLY, ENTAILMENT_ONLY, ENTAILMENT_WITH_ABSTRACTION,
-             MERGE_WITHOUT_ABSTRACTION, MERGE_WITH_ABSTRACTION]
+  enum:     [SEP, ISOMORPHISM_ONLY, ENTAILMENT, MERGE]
 
 # Which merge policy to apply when leaving a loop. This overrides the policy
 # set by option 'cpa.smg2.merge.generalPolicy' at loop-leaving locations if
 # not empty. For Merge-SEP see option 'cpa.smg2.merge.generalPolicy'.
 cpa.smg2.merge.policyOnLoopClosing = no default value
-  enum:     [SEP, ISOMORPHISM_ONLY, ENTAILMENT_ONLY, ENTAILMENT_WITH_ABSTRACTION,
-             MERGE_WITHOUT_ABSTRACTION, MERGE_WITH_ABSTRACTION]
+  enum:     [SEP, ISOMORPHISM_ONLY, ENTAILMENT, MERGE]
 
 # Which merge policy to apply on loop-heads. This overrides the policy set by
 # option 'cpa.smg2.merge.generalPolicy' at loop-heads if not empty. For
 # Merge-SEP see option 'cpa.smg2.merge.generalPolicy'.
 cpa.smg2.merge.policyOnLoopHead = no default value
-  enum:     [SEP, ISOMORPHISM_ONLY, ENTAILMENT_ONLY, ENTAILMENT_WITH_ABSTRACTION,
-             MERGE_WITHOUT_ABSTRACTION, MERGE_WITH_ABSTRACTION]
+  enum:     [SEP, ISOMORPHISM_ONLY, ENTAILMENT, MERGE]
 
 # Whether to perform SAT checks only for the last added constraint
 cpa.smg2.minimalSatCheck = true
@@ -4068,8 +4064,8 @@ cpa.smg2.satCheckStrategy = AT_ASSUME
 cpa.smg2.stop = "SEP"
   allowed values: [SEP, NEVER, END_BLOCK]
 
-# Which stop policy (this always checks MergePolicy ENTAILMENT_ONLY) to apply
-# when deciding stop in the stop-operator:
+# Which stop policy (this always checks MergePolicy ENTAILMENT) to apply when
+# deciding stop in the stop-operator:
 # NO_MERGE: Tries to argue about stop by comparing the 2 states for
 # entailment without using the merge procedure and the merge-status.
 # TRY_MERGE_FOR_SHAPE_ABSTRACTION_ONLY (default): Equal to NO_MERGE, except

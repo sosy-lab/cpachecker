@@ -32,6 +32,7 @@ import org.sosy_lab.cpachecker.cfa.model.FunctionExitNode;
 import org.sosy_lab.cpachecker.cpa.location.LocationState;
 import org.sosy_lab.cpachecker.cpa.smg2.util.SMGException;
 import org.sosy_lab.cpachecker.util.LoopStructure.Loop;
+import org.sosy_lab.cpachecker.util.smg.join.SMGMergeStatus;
 
 @SuppressWarnings("all")
 @Options(prefix = "cpa.smg2")
@@ -944,7 +945,7 @@ public class SMGOptions {
         secure = true,
         name = "stopOperatorPolicy",
         description =
-            "Which stop policy (this always checks MergePolicy ENTAILMENT_ONLY) to apply when"
+            "Which stop policy (this always checks MergePolicy ENTAILMENT) to apply when"
                 + " deciding stop in the stop-operator:\n"
                 + "NO_MERGE: Tries to argue about stop by comparing the 2 states for entailment"
                 + " without using the merge procedure and the merge-status.\n"
@@ -983,27 +984,26 @@ public class SMGOptions {
       /** We merge states only if they are isomorph. No abstraction is ever performed. */
       ISOMORPHISM_ONLY,
       /**
-       * We merge states only if they are isomorph, or one entails the other. No abstraction is ever
-       * performed.
-       */
-      ENTAILMENT_ONLY,
-      /**
        * We merge states only if they are isomorph, or one entails the other. Abstraction is allowed
        * within the bounds of entailment.
        */
-      ENTAILMENT_WITH_ABSTRACTION,
-      /**
-       * We try to merge states (s1 and s2) irregardless of entailment or isomorphism, i.e. states
-       * that are semantically incomparable in the form: s1 ⊆ merge_result ⊇ s2 ∧ s1 ⊉ s2 ∧ s1 ⊈ s2.
-       * Merging may still fail to preserve soundness. No abstraction is performed while merging.
-       */
-      MERGE_WITHOUT_ABSTRACTION,
+      ENTAILMENT,
       /**
        * We try to merge states (s1 and s2) irregardless of entailment or isomorphism, i.e. states
        * that are semantically incomparable in the form: s1 ⊆ merge_result ⊇ s2 ∧ s1 ⊉ s2 ∧ s1 ⊈ s2.
        * Merging may still fail to preserve soundness. This includes abstraction while merging.
        */
-      MERGE_WITH_ABSTRACTION
+      MERGE;
+
+      /** Returns true if this policy allows a merge that resulted in the given merge status. */
+      public boolean allowsMergeStatus(SMGMergeStatus pMergeStatus) {
+        return switch (this) {
+          case SEP -> false;
+          case ISOMORPHISM_ONLY -> pMergeStatus == SMGMergeStatus.EQUAL;
+          case ENTAILMENT -> pMergeStatus != SMGMergeStatus.INCOMPARABLE;
+          case MERGE -> true;
+        };
+      }
     }
 
     boolean isMergeSep() throws InvalidConfigurationException {
