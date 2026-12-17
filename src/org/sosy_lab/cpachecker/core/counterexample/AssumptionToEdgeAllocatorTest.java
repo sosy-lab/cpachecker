@@ -34,12 +34,12 @@ public class AssumptionToEdgeAllocatorTest {
   private ConcreteState full;
   private static final String MEMORYNAME = "Test_Heap";
 
-  private MemoryName memoryName = pExp -> MEMORYNAME;
+  private MemoryName memoryName = _ -> MEMORYNAME;
 
   @Before
   public void setUp() throws Exception {
     cfa =
-        TestCfaUtils.makeCFA(
+        TestCfaUtils.makeCfaFromString(
             """
             typedef struct dataNode {
               int h;

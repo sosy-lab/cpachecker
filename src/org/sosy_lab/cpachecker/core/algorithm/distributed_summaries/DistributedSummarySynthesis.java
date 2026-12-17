@@ -45,6 +45,7 @@ import org.sosy_lab.cpachecker.core.interfaces.StatisticsProvider;
 import org.sosy_lab.cpachecker.core.reachedset.ReachedSet;
 import org.sosy_lab.cpachecker.core.specification.Specification;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
+import org.sosy_lab.cpachecker.util.automaton.TargetLocationProviderImpl;
 import org.sosy_lab.java_smt.api.SolverException;
 
 /**
@@ -110,13 +111,22 @@ public class DistributedSummarySynthesis implements Algorithm, StatisticsProvide
   @Option(description = "Decomposition type to use for the block analysis.", secure = true)
   private ExecutorType executorType = ExecutorType.DSS;
 
+  @Option(
+      description =
+          "Report UNKNOWN instead of FALSE if the analysis that replays the violation path for the"
+              + " violation witness does not reach a property violation.",
+      secure = true)
+  private boolean requireConfirmedViolation = true;
+
   private enum ExecutorType {
     DSS,
     SINGLE_WORKER,
     SEQUENTIAL
   }
 
-  // Cache is static because it is shared between different instances of DistributedSummarySynthesis
+  // Cache is static because it is shared between different instances of
+  // DistributedSummarySynthesis: node ids in the messages between blocks only match if all
+  // instances use the same instrumented copy of the CFA.
   private static final Map<CFA, Modification> modifiedBlockGraphCache = new HashMap<>();
 
   public DistributedSummarySynthesis(
@@ -134,6 +144,14 @@ public class DistributedSummarySynthesis implements Algorithm, StatisticsProvide
     dssStats = new DistributedSummarySynthesisStatistics(configuration);
 
     logger = pLogger;
+    DssAnalysisOptions analysisOptions = new DssAnalysisOptions(configuration);
+    if (analysisOptions.isDebugModeEnabled() && analysisOptions.compressMessages()) {
+      // contrib/worker-visualization reads the message logs of debug mode, but cannot decode them.
+      logger.log(
+          Level.WARNING,
+          "Debug mode writes dictionary-encoded messages, which the worker visualization cannot"
+              + " display. Set distributedSummaries.compressMessages=false to inspect them.");
+    }
     initialCFA = pInitialCFA;
     shutdownManager = pShutdownManager;
     executor = getExecutor(pSpecification);
@@ -160,6 +178,22 @@ public class DistributedSummarySynthesis implements Algorithm, StatisticsProvide
     dssStats.getDecompositionTimer().stop();
     blockGraph.checkConsistency(shutdownManager.getNotifier());
     return blockGraph;
+  }
+
+  private ImmutableSet<CFANode> findTargetLocations() {
+    return new TargetLocationProviderImpl(shutdownManager.getNotifier(), logger, initialCFA)
+        .tryGetAutomatonTargetLocations(initialCFA.getMainFunction(), spec);
+  }
+
+  private void logTargetBlocks(BlockGraph pBlockGraph, ImmutableSet<CFANode> pTargetLocations) {
+    long targetBlocks =
+        pBlockGraph.getNodes().stream().filter(b -> b.containsTarget(pTargetLocations)).count();
+    logger.logf(
+        Level.INFO,
+        "%d of %d blocks contain one of %d target locations.",
+        targetBlocks,
+        pBlockGraph.getNodes().size(),
+        pTargetLocations.size());
   }
 
   private Modification modifyBlockGraph(BlockGraph blockGraph) {
@@ -194,8 +228,18 @@ public class DistributedSummarySynthesis implements Algorithm, StatisticsProvide
       StatusAndResult statusAndResult, ReachedSet reachedSet, Modification pModification)
       throws CPAException, InterruptedException, InvalidConfigurationException {
 
-    witnessExporter.export(statusAndResult.result(), reachedSet, pModification);
+    boolean violationReplayed =
+        witnessExporter.export(statusAndResult.result(), reachedSet, pModification);
 
+    if (!violationReplayed && requireConfirmedViolation) {
+      // The reached set still contains a dummy target state, so an imprecise status makes
+      // CPAchecker report UNKNOWN instead of FALSE.
+      logger.log(
+          Level.WARNING,
+          "Reporting UNKNOWN because the violation found by the block analysis could not be"
+              + " confirmed by the violation witness check.");
+      return statusAndResult.status().withPrecise(false);
+    }
     return statusAndResult.status();
   }
 
@@ -208,8 +252,11 @@ public class DistributedSummarySynthesis implements Algorithm, StatisticsProvide
       BlockGraph blockGraph;
       if (decompositionOptions.generateBlockGraphOnly()) {
         blockGraph = decompose(decompositionOptions.getConfiguredDecomposition());
+        ImmutableSet<CFANode> targetLocations = findTargetLocations();
+        logTargetBlocks(blockGraph, targetLocations);
         JSON.writeJSONString(
-            blockGraph.getExportData(initialCFA), decompositionOptions.getBlockCFAFile());
+            blockGraph.getExportData(initialCFA, targetLocations),
+            decompositionOptions.getBlockCFAFile());
         logger.logf(
             Level.INFO, "Block graph exported to %s.", decompositionOptions.getBlockCFAFile());
         return AlgorithmStatus.NO_PROPERTY_CHECKED;

@@ -12,7 +12,6 @@ package org.sosy_lab.cpachecker.cpa.policyiteration;
 import static com.google.common.collect.ImmutableSet.toImmutableSet;
 
 import com.google.common.base.Preconditions;
-import com.google.common.collect.Iterables;
 import com.google.common.collect.Sets;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -227,7 +226,7 @@ public class PolicyInterpolationRefiner implements Refiner {
   /** Return all instantiated variables mentioned in templates associated with {@code pState}. */
   private Set<String> getRelevantInstantiatedVars(PolicyAbstractedState pState) {
     return pState.getAbstraction().keySet().stream()
-        .flatMap(t -> t.getLinearExpression().getMap().keySet().stream())
+        .flatMap(t -> t.linearExpression().getMap().keySet().stream())
         .map(id -> id.getDeclaration().getQualifiedName())
         .map(var -> FormulaManagerView.instantiateVariableName(var, pState.getSSA()))
         .collect(toImmutableSet());
@@ -288,9 +287,6 @@ public class PolicyInterpolationRefiner implements Refiner {
   }
 
   private void forceRestart(ReachedSet reached) throws InterruptedException {
-    ARGState firstChild =
-        Iterables.getOnlyElement(((ARGState) reached.getFirstState()).getChildren());
-
-    new ARGReachedSet(reached).removeSubtree(firstChild);
+    new ARGReachedSet(reached).removeAllExceptFirstState();
   }
 }

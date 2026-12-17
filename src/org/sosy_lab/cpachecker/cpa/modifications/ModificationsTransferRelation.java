@@ -11,7 +11,7 @@ package org.sosy_lab.cpachecker.cpa.modifications;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -46,7 +46,7 @@ public class ModificationsTransferRelation extends SingleEdgeTransferRelation {
   }
 
   @Override
-  public Collection<? extends AbstractState> getAbstractSuccessorsForEdge(
+  public ImmutableSet<? extends AbstractState> getAbstractSuccessorsForEdge(
       AbstractState pState, Precision pPrecision, CFAEdge pCfaEdge)
       throws CPATransferException, InterruptedException {
 
@@ -59,7 +59,7 @@ public class ModificationsTransferRelation extends SingleEdgeTransferRelation {
       if (nodeInGiven.getLeavingEdges().contains(pCfaEdge)) {
         // possible successor adheres to control-flow
         CFANode succInGiven = pCfaEdge.getSuccessor();
-        Collection<ModificationsState> successors = new HashSet<>();
+        Collection<ModificationsState> successors = new LinkedHashSet<>();
 
         Optional<ModificationsState> potSucc;
         for (CFAEdge edgeInOriginal : nodeInOriginal.getLeavingEdges()) {
@@ -84,7 +84,7 @@ public class ModificationsTransferRelation extends SingleEdgeTransferRelation {
         assert !successors.isEmpty()
             : "List of successors should never be empty if previous state represents no"
                 + " modification";
-        return successors;
+        return ImmutableSet.copyOf(successors);
       }
     }
 

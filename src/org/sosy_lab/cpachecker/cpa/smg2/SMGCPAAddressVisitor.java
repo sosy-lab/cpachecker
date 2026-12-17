@@ -14,7 +14,7 @@ import java.math.BigInteger;
 import java.util.List;
 import java.util.Optional;
 import java.util.logging.Level;
-import org.sosy_lab.common.log.LogManagerWithoutDuplicates;
+import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.ast.c.CArraySubscriptExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CCastExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CExpression;
@@ -40,6 +40,7 @@ import org.sosy_lab.cpachecker.cpa.value.symbolic.type.SymbolicValue;
 import org.sosy_lab.cpachecker.cpa.value.type.NumericValue;
 import org.sosy_lab.cpachecker.cpa.value.type.Value;
 import org.sosy_lab.cpachecker.exceptions.CPATransferException;
+import org.sosy_lab.cpachecker.exceptions.UnsupportedCodeException;
 import org.sosy_lab.cpachecker.util.smg.graph.SMGObject;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
 
@@ -61,7 +62,7 @@ public class SMGCPAAddressVisitor
 
   private final SMGState state;
 
-  private final LogManagerWithoutDuplicates logger;
+  private final LogManager logger;
 
   /** This edge is only to be used for debugging/logging! */
   private final CFAEdge cfaEdge;
@@ -72,13 +73,12 @@ public class SMGCPAAddressVisitor
       SMGCPAExpressionEvaluator pEvaluator,
       SMGState currentState,
       CFAEdge edge,
-      LogManagerWithoutDuplicates pLogger,
-      SMGOptions pOptions) {
+      LogManager pLogger) {
     evaluator = pEvaluator;
     state = currentState;
     cfaEdge = edge;
     logger = pLogger;
-    options = pOptions;
+    options = currentState.getOptions();
   }
 
   @Override
@@ -154,7 +154,7 @@ public class SMGCPAAddressVisitor
         ImmutableList.builder();
 
     for (ValueAndSMGState arrayValueAndState :
-        arrayExpr.accept(new SMGCPAValueVisitor(evaluator, state, cfaEdge, logger, options))) {
+        arrayExpr.accept(new SMGCPAValueVisitor(evaluator, state, cfaEdge, logger))) {
       Value arrayValue = arrayValueAndState.getValue();
       SMGState currentState = arrayValueAndState.getState();
 
@@ -165,8 +165,7 @@ public class SMGCPAAddressVisitor
 
       // Evaluate the subscript as far as possible
       for (ValueAndSMGState subscriptValueAndState :
-          subscriptExpr.accept(
-              new SMGCPAValueVisitor(evaluator, currentState, cfaEdge, logger, options))) {
+          subscriptExpr.accept(new SMGCPAValueVisitor(evaluator, currentState, cfaEdge, logger))) {
 
         Value subscriptValue = subscriptValueAndState.getValue();
         currentState = subscriptValueAndState.getState();
@@ -298,8 +297,8 @@ public class SMGCPAAddressVisitor
 
       if (finalOffset instanceof SymbolicValue symOffset) {
         if (!options.trackPredicates()) {
-          throw new UnsupportedOperationException(
-              "Symbolic array subscript access not supported by this analysis.");
+          throw new UnsupportedCodeException(
+              "Symbolic array subscript access not supported by this analysis", cfaEdge, expr);
         } else if (options.isFindConcreteValuesForSymbolicOffsets()) {
           // Assign concrete values for the offset
           if (pCurrentState.isConcreteAssignmentFeasible(symOffset)) {
@@ -309,9 +308,11 @@ public class SMGCPAAddressVisitor
           // Fallthrough for no constraints or no assignment possible
 
         } else {
-          throw new UnsupportedOperationException(
-              "Missing case in SMGCPAAddressVisitor. Report to CPAchecker issue tracker for SMG2"
-                  + " analysis. Missing symbolic handling of an array subscript expression");
+          throw new UnsupportedCodeException(
+              "Symbolic array subscript access without option"
+                  + " cpa.smg2.findConcreteValuesForSymbolicOffsets",
+              cfaEdge,
+              expr);
         }
       }
 
@@ -406,8 +407,7 @@ public class SMGCPAAddressVisitor
     ImmutableList.Builder<SMGStateAndOptionalSMGObjectAndOffset> resultBuilder =
         ImmutableList.builder();
     for (ValueAndSMGState structValuesAndState :
-        ownerExpression.accept(
-            new SMGCPAValueVisitor(evaluator, state, cfaEdge, logger, options))) {
+        ownerExpression.accept(new SMGCPAValueVisitor(evaluator, state, cfaEdge, logger))) {
       // This value is either an AddressValue for pointers i.e. (*struct).field or a general
       // SymbolicValue
       Value structValue = structValuesAndState.getValue();
@@ -501,7 +501,7 @@ public class SMGCPAAddressVisitor
     ImmutableList.Builder<SMGStateAndOptionalSMGObjectAndOffset> resultBuilder =
         ImmutableList.builder();
     for (ValueAndSMGState evaluatedSubExpr :
-        expr.accept(new SMGCPAValueVisitor(evaluator, state, cfaEdge, logger, options))) {
+        expr.accept(new SMGCPAValueVisitor(evaluator, state, cfaEdge, logger))) {
       SMGState currentState = evaluatedSubExpr.getState();
       // Try to disassemble the values (AddressExpression)
       Value value = evaluatedSubExpr.getValue();

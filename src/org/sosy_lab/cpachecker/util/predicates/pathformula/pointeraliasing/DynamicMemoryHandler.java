@@ -12,7 +12,6 @@ import static com.google.common.collect.FluentIterable.from;
 import static org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.CTypeUtils.checkIsSimplified;
 
 import java.math.BigInteger;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -51,7 +50,7 @@ import org.sosy_lab.cpachecker.util.Pair;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.ErrorConditions;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.SSAMap.SSAMapBuilder;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.ctoformula.Constraints;
-import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.Location.AliasedLocation;
+import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.AliasedLocation;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.pointeraliasing.Expression.Value;
 import org.sosy_lab.cpachecker.util.predicates.smt.FormulaManagerView;
 import org.sosy_lab.java_smt.api.BooleanFormula;
@@ -67,6 +66,8 @@ public final class DynamicMemoryHandler {
   private static final String CALLOC_FUNCTION = "calloc";
 
   private static final char MALLOC_INDEX_SEPARATOR = '#';
+
+  private static final String SIZE_PREFIX = "__SIZE_OF_";
 
   private final CToFormulaConverterWithPointerAliasing conv;
   private final TypeHandlerWithPointerAliasing typeHandler;
@@ -124,15 +125,8 @@ public final class DynamicMemoryHandler {
       final CExpressionVisitorWithPointerAliasing expressionVisitor)
       throws UnrecognizedCodeException, InterruptedException {
 
-    if ((conv.options.isSuccessfulAllocFunctionName(functionName)
-        || conv.options.isSuccessfulZallocFunctionName(functionName))) {
-      return Value.ofValue(
-          handleSuccessfulMemoryAllocation(functionName, e.getParameterExpressions(), e));
-
-    } else if ((conv.options.isMemoryAllocationFunction(functionName)
-        || conv.options.isMemoryAllocationFunctionWithZeroing(functionName))) {
+    if (conv.options.isMemoryAllocationFunction(functionName)) {
       return Value.ofValue(handleMemoryAllocation(e, functionName));
-
     } else if (conv.options.isMemoryFreeFunction(functionName)) {
       return handleMemoryFree(e, expressionVisitor);
     } else if (conv.options.isMemoryReallocFunction(functionName)) {
@@ -143,8 +137,8 @@ public final class DynamicMemoryHandler {
   }
 
   /**
-   * Handle memory allocation functions that may fail (i.e., return null) and that may or may not
-   * zero the memory.
+   * Handle memory allocation functions, which may or may not fail (i.e., return nulland which may
+   * or may not zero the memory.
    *
    * @param e The function call expression.
    * @param functionName The name of the allocation function.
@@ -154,49 +148,15 @@ public final class DynamicMemoryHandler {
    */
   private Formula handleMemoryAllocation(final CFunctionCallExpression e, final String functionName)
       throws UnrecognizedCodeException, InterruptedException {
-    final boolean isZeroing = conv.options.isMemoryAllocationFunctionWithZeroing(functionName);
     List<CExpression> parameters = e.getParameterExpressions();
 
+    final CExpression allocationSize;
     if (functionName.equals(CALLOC_FUNCTION) && parameters.size() == 2) {
-      CExpression param0 = parameters.getFirst();
-      CExpression param1 = parameters.get(1);
+      allocationSize = evaluateCallocParameters(parameters.getFirst(), parameters.getLast());
 
-      // Build expression for param0 * param1 as new parameter.
-      CBinaryExpressionBuilder builder =
-          new CBinaryExpressionBuilder(conv.machineModel, conv.logger);
-      CBinaryExpression multiplication =
-          builder.buildBinaryExpression(param0, param1, BinaryOperator.MULTIPLY);
-
-      // Try to evaluate the multiplication if possible.
-      Long value0 = tryEvaluateExpression(param0);
-      Long value1 = tryEvaluateExpression(param1);
-      if (value0 != null && value1 != null) {
-        long result =
-            ((NumericValue)
-                    AbstractExpressionValueVisitor.calculateBinaryOperation(
-                        new NumericValue(value0),
-                        new NumericValue(value1),
-                        multiplication,
-                        conv.machineModel,
-                        conv.logger))
-                .asLong(multiplication.getExpressionType())
-                .orElseThrow();
-
-        CExpression newParam =
-            new CIntegerLiteralExpression(
-                param0.getFileLocation(),
-                multiplication.getExpressionType(),
-                BigInteger.valueOf(result));
-        parameters = Collections.singletonList(newParam);
-
-      } else {
-        parameters = Collections.singletonList(multiplication);
-      }
-
-    } else if (parameters.size() != 1) {
-      if (parameters.size() > 1 && conv.options.hasSuperfluousParameters(functionName)) {
-        parameters = Collections.singletonList(parameters.getFirst());
-      } else {
+    } else {
+      if (parameters.size() < 1
+          || (parameters.size() > 1 && !conv.options.hasSuperfluousParameters(functionName))) {
         throw new UnrecognizedCodeException(
             String.format(
                 "Memory allocation function %s() called with %d parameters instead of 1",
@@ -204,22 +164,27 @@ public final class DynamicMemoryHandler {
             edge,
             e);
       }
+      allocationSize = parameters.getFirst();
     }
 
     final String delegateFunctionName =
-        !isZeroing
-            ? conv.options.getSuccessfulAllocFunctionName()
-            : conv.options.getSuccessfulZallocFunctionName();
+        conv.options.isMemoryAllocationFunctionWithZeroing(functionName)
+            ? conv.options.getSuccessfulZallocFunctionName()
+            : conv.options.getSuccessfulAllocFunctionName();
 
-    if (!conv.options.makeMemoryAllocationsAlwaysSucceed()) {
+    Formula successfulAllocation =
+        handleSuccessfulMemoryAllocation(delegateFunctionName, allocationSize, e);
+
+    if (conv.options.memoryAllocationFunctionSucceeds(functionName)) {
+      return successfulAllocation;
+
+    } else {
       final Formula nondet =
           conv.makeFreshVariable(functionName, CPointerType.POINTER_TO_VOID, ssa);
       return conv.bfmgr.ifThenElse(
           conv.bfmgr.not(conv.fmgr.makeEqual(nondet, conv.nullPointer)),
-          handleSuccessfulMemoryAllocation(delegateFunctionName, parameters, e),
+          successfulAllocation,
           conv.nullPointer);
-    } else {
-      return handleSuccessfulMemoryAllocation(delegateFunctionName, parameters, e);
     }
   }
 
@@ -228,31 +193,18 @@ public final class DynamicMemoryHandler {
    * the memory.
    *
    * @param functionName The name of the memory allocation function.
-   * @param parameters The list of function parameters.
+   * @param parameter The one parameter with the allocation size.
    * @param e The function call expression.
    * @return A formula for the function call.
    * @throws UnrecognizedCodeException If the C code was unrecognizable.
    * @throws InterruptedException If the execution was interrupted.
    */
   private Formula handleSuccessfulMemoryAllocation(
-      final String functionName, List<CExpression> parameters, final CFunctionCallExpression e)
+      final String functionName, final CExpression parameter, final CFunctionCallExpression e)
       throws UnrecognizedCodeException, InterruptedException {
     // e.getFunctionNameExpression() should not be used
     // as it might refer to another function if this method is called from handleMemoryAllocation()
-    if (parameters.size() != 1) {
-      if (parameters.size() > 1 && conv.options.hasSuperfluousParameters(functionName)) {
-        parameters = Collections.singletonList(parameters.getFirst());
-      } else {
-        throw new UnrecognizedCodeException(
-            String.format(
-                "Memory allocation function %s() called with %d parameters instead of 1",
-                functionName, parameters.size()),
-            edge,
-            e);
-      }
-    }
 
-    final CExpression parameter = parameters.getFirst();
     Long size = null;
     final CType newType;
     if (isSizeof(parameter)) {
@@ -302,28 +254,23 @@ public final class DynamicMemoryHandler {
                 errorConditions),
             constraints,
             edge);
+    final boolean isZeroing = conv.options.getSuccessfulZallocFunctionName().equals(functionName);
+    final PointerBase newBase;
     Formula address;
     if (newType != null) {
-      final PointerBase newBase = makeAllocBase(functionName, newType, pts.getFreshAllocationId());
-      address =
-          makeAllocation(
-              conv.options.isSuccessfulZallocFunctionName(functionName),
-              newType,
-              newBase,
-              Optional.of(sizeExp));
+      newBase = makeAllocBase(functionName, newType, pts.getFreshAllocationId());
+      address = makeAllocation(isZeroing, newType, newBase, Optional.of(sizeExp));
     } else {
-      final PointerBase newBase =
-          makeAllocBase(functionName, CVoidType.VOID, pts.getFreshAllocationId());
+      newBase = makeAllocBase(functionName, CVoidType.VOID, pts.getFreshAllocationId());
       pts.addNextBaseAddressConstraints(newBase, null, sizeExp, true, constraints);
       pts.addTemporaryDeferredAllocation(
-          conv.options.isSuccessfulZallocFunctionName(functionName),
+          isZeroing,
           Optional.ofNullable(size)
-              .map(
-                  s ->
-                      new CIntegerLiteralExpression(
-                          parameter.getFileLocation(),
-                          parameter.getExpressionType(),
-                          BigInteger.valueOf(s))),
+              .map(s ->
+                  new CIntegerLiteralExpression(
+                      parameter.getFileLocation(),
+                      parameter.getExpressionType(),
+                      BigInteger.valueOf(s))),
           newBase);
       address = conv.makeConstant(newBase.formulaEncoding(), CPointerType.POINTER_TO_VOID);
       constraints.addConstraint(
@@ -335,7 +282,68 @@ public final class DynamicMemoryHandler {
       // Constraint is only necessary for correct error conditions
       constraints.addConstraint(conv.fmgr.makeEqual(conv.makeBaseAddressOfTerm(address), address));
     }
+
+    // The byte-level heap is shared by all types, so it needs no facts.
+    if (isZeroing
+        && conv.options.maxTrackedZeroedBlocks() > 0
+        && !conv.options.useQuantifiersOnArrays()
+        && !conv.options.useByteArrayForHeap()) {
+      addZeroedMemoryFact(newBase, address, sizeExp);
+    }
     return address;
+  }
+
+  /**
+   * Records that the newly allocated block is zero, which the zeroing in {@link #makeAllocation}
+   * does only for reads with the type of the allocation.
+   */
+  private void addZeroedMemoryFact(
+      final PointerBase base, final Formula address, final Formula size) {
+    // The variable is fresh and unique for the base, so it is unconstrained on paths without this
+    // allocation even after they are merged with this one.
+    final Formula sizeVariable =
+        conv.makeFreshVariable(SIZE_PREFIX + base.name(), conv.machineModel.getSizeType(), ssa);
+    constraints.addConstraint(conv.fmgr.assignment(sizeVariable, size));
+    pts.setZeroedMemoryFacts(
+        ZeroedMemoryFact.add(
+            pts.getZeroedMemoryFacts(),
+            address,
+            sizeVariable,
+            conv.options.maxTrackedZeroedBlocks()));
+  }
+
+  /**
+   * Convert the two parameters of a "calloc" call into a single expression by multiplying them, if
+   * possible concretely, else symbolically.
+   */
+  private CExpression evaluateCallocParameters(CExpression param0, CExpression param1)
+      throws UnrecognizedCodeException {
+    // Build expression for param0 * param1 as new parameter.
+    CBinaryExpressionBuilder builder = new CBinaryExpressionBuilder(conv.machineModel, conv.logger);
+    CBinaryExpression multiplication =
+        builder.buildBinaryExpression(param0, param1, BinaryOperator.MULTIPLY);
+
+    // Try to evaluate the multiplication if possible.
+    Long value0 = tryEvaluateExpression(param0);
+    Long value1 = tryEvaluateExpression(param1);
+    if (value0 != null && value1 != null) {
+      long result =
+          ((NumericValue)
+                  AbstractExpressionValueVisitor.calculateBinaryOperation(
+                      new NumericValue(value0),
+                      new NumericValue(value1),
+                      multiplication,
+                      conv.machineModel,
+                      conv.logger))
+              .asLong(multiplication.getExpressionType())
+              .orElseThrow();
+
+      return new CIntegerLiteralExpression(
+          param0.getFileLocation(), multiplication.getExpressionType(), BigInteger.valueOf(result));
+
+    } else {
+      return multiplication;
+    }
   }
 
   /**
@@ -683,15 +691,14 @@ public final class DynamicMemoryHandler {
                 // We can defer the allocation and start tracking the variable in the LHS
                 final Optional<PointerBase> lhsPointer =
                     lhs.accept(new PointerApproximatingVisitor(typeHandler, edge));
-                lhsPointer.ifPresent(
-                    s -> {
-                      pts.removeDeferredAllocationPointer(s)
-                          .forEach(d -> handleDeferredAllocationPointerRemoval(s));
-                      pts.addDeferredAllocationPointer(s, variable); // Now we track the LHS
-                      // And not the RHS, it was a dummy, not a code pointer approximation
-                      pts.removeDeferredAllocationPointer(variable)
-                          .forEach(d -> handleDeferredAllocationPointerRemoval(variable));
-                    });
+                lhsPointer.ifPresent(s -> {
+                  pts.removeDeferredAllocationPointer(s)
+                      .forEach(_ -> handleDeferredAllocationPointerRemoval(s));
+                  pts.addDeferredAllocationPointer(s, variable); // Now we track the LHS
+                  // And not the RHS, it was a dummy, not a code pointer approximation
+                  pts.removeDeferredAllocationPointer(variable)
+                      .forEach(_ -> handleDeferredAllocationPointerRemoval(variable));
+                });
                 if (!lhsPointer.isPresent()) {
                   conv.logger.logfOnce(
                       Level.WARNING,
@@ -700,7 +707,7 @@ public final class DynamicMemoryHandler {
                       lhs,
                       edge);
                   pts.removeDeferredAllocationPointer(variable)
-                      .forEach(d -> handleDeferredAllocationPointerRemoval(variable));
+                      .forEach(_ -> handleDeferredAllocationPointerRemoval(variable));
                 }
               }
               isAllocation = true;
@@ -789,7 +796,7 @@ public final class DynamicMemoryHandler {
     if (lhs instanceof CIdExpression cIdExpression) {
       // If LHS is a variable, remove previous points-to bindings containing it
       pts.removeDeferredAllocationPointer(new PointerBase(cIdExpression.getDeclaration()))
-          .forEach(d -> handleDeferredAllocationPointerRemoval(lhs));
+          .forEach(_ -> handleDeferredAllocationPointerRemoval(lhs));
     } else {
       // Else try to remove bindings and only actually remove if no dangling objects arises
       Optional<PointerBase> lhsPointer = lhs.accept(pointerApproximatingVisitor);

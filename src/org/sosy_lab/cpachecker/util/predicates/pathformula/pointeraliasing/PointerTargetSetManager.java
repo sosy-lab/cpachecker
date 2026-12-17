@@ -385,9 +385,7 @@ class PointerTargetSetManager {
     } else {
       mergedTargets =
           merge(
-              pts1.getTargets(),
-              pts2.getTargets(),
-              (key, list1, list2) -> mergeLists(list1, list2));
+              pts1.getTargets(), pts2.getTargets(), (_, list1, list2) -> mergeLists(list1, list2));
     }
     shutdownNotifier.shutdownIfNecessary();
 
@@ -422,7 +420,16 @@ class PointerTargetSetManager {
             mergedDeferredAllocations,
             mergedTargets,
             highestAllocatedAddresses,
-            allocationCount);
+            allocationCount,
+            // facts about equal strings are only kept if they are the same on both paths
+            pts1.getStringFacts().equals(pts2.getStringFacts())
+                ? pts1.getStringFacts()
+                : PersistentLinkedList.of(),
+            ZeroedMemoryFact.merge(
+                pts1.getZeroedMemoryFacts(),
+                pts2.getZeroedMemoryFacts(),
+                options.maxTrackedZeroedBlocks(),
+                options.maxWritesToZeroedBlock()));
 
     // Handle value-import constraints
 
@@ -645,6 +652,10 @@ class PointerTargetSetManager {
 
     // Add alignment constraint
     // For incomplete types, better not add constraints (imprecise) than a wrong one (unsound).
+    // Note: pType is always a simplified type here (qualifiers removed, cf.
+    // TypeHandlerWithPointerAliasing#simplifyType), so if the original (unsimplified) type was
+    // atomic, the stricter alignment required by C11 for some atomic types (see
+    // MachineModel#getAlignof) is not reflected in this constraint. This is a known imprecision.
     int alignment = 0;
     if (pIsDynamicAllocation) {
       alignment = conv.machineModel.getAlignofMalloc();
@@ -788,7 +799,7 @@ class PointerTargetSetManager {
       for (final CCompositeTypeMemberDeclaration memberDeclaration : compositeType.getMembers()) {
         final OptionalLong offset = typeHandler.getOffset(compositeType, memberDeclaration);
         if (!offset.isPresent()) {
-          continue; // TODO this looses values of bit fields
+          continue; // TODO this loses values of bit fields that do not fit into a cell
         }
         if (fields.containsKey(CompositeField.of(compositeType, memberDeclaration))) {
           MemoryRegion newRegion = regionMgr.makeMemoryRegion(compositeType, memberDeclaration);

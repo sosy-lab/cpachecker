@@ -21,7 +21,6 @@ import java.util.Set;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
 import org.sosy_lab.cpachecker.cfa.CFACreator;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.MPOROptions;
-import org.sosy_lab.cpachecker.core.algorithm.mpor.MPORUtil;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.SeqThreadStatement;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.SeqThreadStatementBlock;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.SeqThreadStatementClause;
@@ -52,7 +51,7 @@ public class SequentializationValidator {
       try {
         // validate that the program can be parsed and a cfa can be created
         CFACreator cfaCreator =
-            MPORUtil.buildTestCfaCreator(pUtils.logger(), pUtils.shutdownNotifier());
+            new CFACreator(pOptions.getConfig(), pUtils.logger(), pUtils.shutdownNotifier());
         Verify.verify(cfaCreator.parseSourceAndCreateCFA(pSequentialization) != null);
       } catch (ParserException | InterruptedException | InvalidConfigurationException e) {
         throw new IllegalArgumentException(

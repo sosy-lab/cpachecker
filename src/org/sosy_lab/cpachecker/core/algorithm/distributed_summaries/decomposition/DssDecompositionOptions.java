@@ -27,6 +27,7 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decompositio
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.ImportedBlock;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.inlining.InliningDecomposition;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.linear_decomposition.LinearBlockNodeDecomposition;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.worker.DssAnalysisOptions;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
 import org.sosy_lab.cpachecker.util.predicates.BlockOperator;
 
@@ -83,19 +84,29 @@ public class DssDecompositionOptions {
   @FileOption(Type.OPTIONAL_INPUT_FILE)
   private Path importDecomposition = null;
 
+  @Option(
+      secure = true,
+      description = "Merge acyclic branch boundaries, duplicating shared prefixes or suffixes.")
+  private boolean mergeBranchBoundaries = false;
+
   private final BlockOperator blockOperator;
+  private final boolean debugMode;
 
   public DssDecompositionOptions(Configuration pConfiguration, CFA pCFA)
       throws InvalidConfigurationException {
     pConfiguration.inject(this);
     blockOperator = new BlockOperator();
-    pConfiguration.inject(blockOperator);
+    // Decomposition boundaries need not also be abstraction points in witness replay.
+    // The prefixed configuration falls back to the existing unprefixed options.
+    Configuration.copyWithNewPrefix(pConfiguration, "distributedSummaries.decomposition")
+        .inject(blockOperator);
     try {
       blockOperator.setCFA(pCFA);
     } catch (CPAException e) {
       // if blockOperator.setCFA throws a CPAexception, this is because of an invalid configuration
       throw new InvalidConfigurationException("Initialization of block operator failed", e);
     }
+    debugMode = new DssAnalysisOptions(pConfiguration).isDebugModeEnabled();
   }
 
   public DssBlockDecomposition getConfiguredDecomposition() throws IOException {
@@ -106,26 +117,29 @@ public class DssDecompositionOptions {
       return new ImportDecomposition(importData);
     }
     Predicate<CFANode> isBlockEnd = n -> blockOperator.isBlockEnd(n, -1);
-    return switch (decompositionType) {
-      case LINEAR_DECOMPOSITION -> new LinearBlockNodeDecomposition(isBlockEnd);
-      case MERGE_DECOMPOSITION ->
-          new MergeBlockNodesDecomposition(
-              new LinearBlockNodeDecomposition(isBlockEnd),
-              2,
-              largestHorizontalMerge,
-              Comparator.comparing(BlockNodeWithoutGraphInformation::getId),
-              allowSingleBlockDecompositionWhenMerging,
-              true);
-      case INLINING_DECOMPOSITION ->
-          new MergeBlockNodesDecomposition(
-              new InliningDecomposition(new LinearBlockNodeDecomposition(isBlockEnd)),
-              2,
-              largestHorizontalMerge,
-              Comparator.comparing(BlockNodeWithoutGraphInformation::getId),
-              allowSingleBlockDecompositionWhenMerging,
-              true);
-      case NO_DECOMPOSITION -> new SingleBlockDecomposition();
-    };
+    DssBlockDecomposition result =
+        switch (decompositionType) {
+          case LINEAR_DECOMPOSITION -> new LinearBlockNodeDecomposition(isBlockEnd);
+          case MERGE_DECOMPOSITION ->
+              new MergeBlockNodesDecomposition(
+                  new LinearBlockNodeDecomposition(isBlockEnd),
+                  2,
+                  largestHorizontalMerge,
+                  Comparator.comparing(BlockNodeWithoutGraphInformation::getId),
+                  allowSingleBlockDecompositionWhenMerging,
+                  true);
+          case INLINING_DECOMPOSITION ->
+              new MergeBlockNodesDecomposition(
+                  new InliningDecomposition(
+                      new LinearBlockNodeDecomposition(isBlockEnd), debugMode),
+                  2,
+                  largestHorizontalMerge,
+                  Comparator.comparing(BlockNodeWithoutGraphInformation::getId),
+                  allowSingleBlockDecompositionWhenMerging,
+                  true);
+          case NO_DECOMPOSITION -> new SingleBlockDecomposition();
+        };
+    return mergeBranchBoundaries ? new BranchBoundaryMergeDecomposition(result) : result;
   }
 
   public Path getBlockCFAFile() {

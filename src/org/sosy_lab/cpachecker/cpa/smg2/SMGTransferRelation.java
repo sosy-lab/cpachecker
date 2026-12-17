@@ -9,9 +9,11 @@
 package org.sosy_lab.cpachecker.cpa.smg2;
 
 import static com.google.common.base.Preconditions.checkState;
+import static org.sosy_lab.common.collect.Collections3.listAndElement;
 import static org.sosy_lab.common.collect.Collections3.transformedImmutableListCopy;
 import static org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpression.BinaryOperator.LESS_EQUAL;
 import static org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpression.BinaryOperator.LESS_THAN;
+import static org.sosy_lab.cpachecker.cpa.smg2.SMGCPABuiltins.getFunctionNameFrom;
 import static org.sosy_lab.cpachecker.util.StandardFunctions.isMemoryAllocatingFunction;
 
 import com.google.common.base.Preconditions;
@@ -113,6 +115,7 @@ import org.sosy_lab.cpachecker.util.predicates.smt.Solver;
 import org.sosy_lab.cpachecker.util.smg.datastructures.PersistentStack;
 import org.sosy_lab.cpachecker.util.smg.graph.SMGObject;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
+import org.sosy_lab.cpachecker.util.test.TestUtils;
 import org.sosy_lab.java_smt.api.SolverException;
 
 public class SMGTransferRelation
@@ -203,12 +206,11 @@ public class SMGTransferRelation
     constraintsStrengthenOperator = pConstraintsStrengthenOperator;
     stats = null;
 
-    Solver smtSolver =
-        Solver.create(
-            Configuration.defaultConfiguration(), pLogger, ShutdownNotifier.createDummy());
+    Configuration config = TestUtils.configurationForTest().build();
+    Solver smtSolver = Solver.create(config, pLogger, ShutdownNotifier.createDummy());
     FormulaManagerView formulaManager = smtSolver.getFormulaManager();
     CFormulaEncodingWithPointerAliasingOptions formulaOptions =
-        new CFormulaEncodingWithPointerAliasingOptions(Configuration.defaultConfiguration());
+        new CFormulaEncodingWithPointerAliasingOptions(config);
     TypeHandlerWithPointerAliasing typeHandler =
         new TypeHandlerWithPointerAliasing(logger, pMachineModel, formulaOptions);
 
@@ -225,7 +227,7 @@ public class SMGTransferRelation
 
     solver =
         new ConstraintsSolver(
-            Configuration.defaultConfiguration(),
+            config,
             pMachineModel,
             smtSolver,
             formulaManager,
@@ -320,7 +322,7 @@ public class SMGTransferRelation
         rightHandSideType = returnAssignment.orElseThrow().getRightHandSide().getExpressionType();
       }
 
-      SMGCPAValueVisitor vv = new SMGCPAValueVisitor(evaluator, state, returnEdge, logger, options);
+      SMGCPAValueVisitor vv = new SMGCPAValueVisitor(evaluator, state, returnEdge, logger);
       for (ValueAndSMGState returnValueAndState : vv.evaluate(returnExp, retType)) {
         // We get the size per state as it could theoretically change per state (abstraction)
         Value sizeInBits = evaluator.getBitSizeof(state, retType, returnEdge);
@@ -468,7 +470,7 @@ public class SMGTransferRelation
           SMGState currentState = readValueAndState.getState().dropStackFrame();
           // The memory on the left hand side might not exist because of CEGAR
           for (SMGState stateWithNewVar :
-              createVariableOnTheSpot(leftValue, currentState, functionReturnEdge)) {
+              createVariableOnTheSpot(leftValue, currentState, functionReturnEdge, evaluator)) {
             stateBuilder.addAll(
                 evaluator.writeValueToExpression(
                     summaryEdge, leftValue, readValueAndState.getValue(), stateWithNewVar));
@@ -493,7 +495,8 @@ public class SMGTransferRelation
 
     // Create variable on the stack below
     ImmutableList.Builder<SMGState> returnListBuilder = ImmutableList.builder();
-    for (SMGState stateWVar : createVariableOnTheSpot(leftHandSideExpr, tempState, pEdge)) {
+    for (SMGState stateWVar :
+        createVariableOnTheSpot(leftHandSideExpr, tempState, pEdge, evaluator)) {
       // Restore the stack
       PersistentStack<StackFrame> incompleteStack = stateWVar.getMemoryModel().getStackFrames();
       PersistentStack<StackFrame> newCompleteStack = incompleteStack.pushAndCopy(topStackframe);
@@ -514,8 +517,12 @@ public class SMGTransferRelation
    * @return a new SMGState with the variable added.
    * @throws CPATransferException for errors and unhandled cases
    */
-  private List<SMGState> createVariableOnTheSpot(
-      CExpression leftHandSideExpr, SMGState pState, CFAEdge pEdge) throws CPATransferException {
+  private static List<SMGState> createVariableOnTheSpot(
+      CExpression leftHandSideExpr,
+      SMGState pState,
+      CFAEdge pEdge,
+      SMGCPAExpressionEvaluator evaluator)
+      throws CPATransferException {
     return switch (leftHandSideExpr) {
       case CIdExpression leftCIdExpr -> {
         CSimpleDeclaration decl = leftCIdExpr.getDeclaration();
@@ -538,19 +545,20 @@ public class SMGTransferRelation
         yield ImmutableList.of(pState);
       }
       case CArraySubscriptExpression cArraySubscriptExpression ->
-          createVariableOnTheSpot(cArraySubscriptExpression.getArrayExpression(), pState, pEdge);
+          createVariableOnTheSpot(
+              cArraySubscriptExpression.getArrayExpression(), pState, pEdge, evaluator);
 
       case CFieldReference cFieldReference ->
-          createVariableOnTheSpot(cFieldReference.getFieldOwner(), pState, pEdge);
+          createVariableOnTheSpot(cFieldReference.getFieldOwner(), pState, pEdge, evaluator);
 
       case CPointerExpression cPointerExpression ->
-          createVariableOnTheSpot(cPointerExpression.getOperand(), pState, pEdge);
+          createVariableOnTheSpot(cPointerExpression.getOperand(), pState, pEdge, evaluator);
 
       case CUnaryExpression cUnaryExpression ->
-          createVariableOnTheSpot(cUnaryExpression.getOperand(), pState, pEdge);
+          createVariableOnTheSpot(cUnaryExpression.getOperand(), pState, pEdge, evaluator);
 
       case CCastExpression cCastExpression ->
-          createVariableOnTheSpot(cCastExpression.getOperand(), pState, pEdge);
+          createVariableOnTheSpot(cCastExpression.getOperand(), pState, pEdge, evaluator);
 
       case null /*TODO check if null is necessary*/, default -> ImmutableList.of(pState);
     };
@@ -573,7 +581,7 @@ public class SMGTransferRelation
       }
     }
 
-    return ImmutableList.of(handleFunctionCall(state, callEdge, arguments, paramDecl));
+    return handleFunctionCall(state, callEdge, arguments, paramDecl);
   }
 
   /**
@@ -586,11 +594,11 @@ public class SMGTransferRelation
    * @param callEdge the edge of the function call.
    * @param arguments the function call arguments {@link CExpression}s.
    * @param paramDecl the {@link CParameterDeclaration} for the arguments.
-   * @return a state with a new stack frame and all parameters evaluated to values and assigned to
-   *     new local variables.
+   * @return the states with a new stack frame and all parameters evaluated to values and assigned
+   *     to new local variables. The evaluation of an argument may split the state.
    * @throws CPATransferException in case of a critical error.
    */
-  private SMGState handleFunctionCall(
+  private List<SMGState> handleFunctionCall(
       SMGState initialState,
       CFunctionCallEdge callEdge,
       List<CExpression> arguments,
@@ -599,9 +607,11 @@ public class SMGTransferRelation
     // Create a variable for each parameter, then evaluate all given parameters and assign them to
     // their variables
     // TODO: check if the FunctionPointerCPA would be a better option instead of doing it myself
-    SMGState currentState = initialState;
-    ImmutableList.Builder<Value> readValuesInOrderBuilder = ImmutableList.builder();
-    BigInteger overallVarArgsSizeInBits = BigInteger.ZERO;
+    // Each state with the values of the arguments read so far.
+    // Evaluating an argument may split the state. Each following argument is then evaluated
+    // in every resulting state, so that every successor has its own complete list of values.
+    List<Pair<SMGState, ImmutableList<Value>>> statesAndReadValues =
+        ImmutableList.of(Pair.of(initialState, ImmutableList.of()));
     CType parameterType = null;
 
     for (int i = 0; i < arguments.size(); i++) {
@@ -612,58 +622,72 @@ public class SMGTransferRelation
       if (paramDecl.size() > i) {
         // The last type is the type for the following arguments
         parameterType = SMGCPAExpressionEvaluator.getCanonicalType(paramDecl.get(i));
-      } else {
-        // Remember overall size of varArgs
-        Value typeSizeInBits = evaluator.getBitSizeof(currentState, cParamExp, callEdge);
-        checkState(typeSizeInBits.isNumericValue());
-        overallVarArgsSizeInBits =
-            overallVarArgsSizeInBits.add(typeSizeInBits.asNumericValue().bigIntegerValue());
       }
 
-      ValueAndSMGState valueAndState;
-      if (parameterType instanceof CPointerType && argumentType instanceof CArrayType) {
-        if (cParamExp instanceof CStringLiteralExpression stringExpr) {
-          // For example: print("string"); does not create a String constant beforehand
-          String stringName = currentState.getCStringLiteralExpressionVariableName(stringExpr);
-          if (!currentState.isLocalOrGlobalVariablePresent(stringName)) {
-            // If s String literal is part of varArgs, we don't have a variable decl
-            List<SMGState> statesWithString =
-                evaluator.handleStringInitializer(
-                    currentState,
-                    paramDecl.size() > i ? paramDecl.get(i).asVariableDeclaration() : null,
-                    callEdge,
-                    stringName,
-                    new NumericValue(BigInteger.ZERO),
-                    parameterType,
-                    callEdge.getFileLocation(),
-                    stringExpr);
-            Preconditions.checkArgument(statesWithString.size() == 1);
-            currentState = statesWithString.getFirst();
+      ImmutableList.Builder<Pair<SMGState, ImmutableList<Value>>> newStatesAndReadValues =
+          ImmutableList.builder();
+      for (Pair<SMGState, ImmutableList<Value>> stateAndReadValues : statesAndReadValues) {
+        SMGState currentState = stateAndReadValues.getFirst();
+        List<ValueAndSMGState> valuesAndStates;
+        if (parameterType instanceof CPointerType && argumentType instanceof CArrayType) {
+          if (cParamExp instanceof CStringLiteralExpression stringExpr) {
+            // For example: print("string"); does not create a String constant beforehand
+            String stringName = currentState.getCStringLiteralExpressionVariableName(stringExpr);
+            if (!currentState.isLocalOrGlobalVariablePresent(stringName)) {
+              // If s String literal is part of varArgs, we don't have a variable decl
+              List<SMGState> statesWithString =
+                  evaluator.handleStringInitializer(
+                      currentState,
+                      paramDecl.size() > i ? paramDecl.get(i).asVariableDeclaration() : null,
+                      callEdge,
+                      stringName,
+                      new NumericValue(BigInteger.ZERO),
+                      parameterType,
+                      callEdge.getFileLocation(),
+                      stringExpr);
+              Preconditions.checkArgument(statesWithString.size() == 1);
+              currentState = statesWithString.getFirst();
+            }
           }
+          // Implicit & on the array expr
+          valuesAndStates = evaluator.createAddress(cParamExp, currentState, callEdge);
+        } else {
+          // Evaluate the CExpr into a Value
+          // Note: this evaluates local arrays into pointers!!!!!
+          valuesAndStates =
+              cParamExp.accept(new SMGCPAValueVisitor(evaluator, currentState, callEdge, logger));
         }
-        // Implicit & on the array expr
-        List<ValueAndSMGState> addressesAndStates =
-            evaluator.createAddress(cParamExp, currentState, callEdge);
-
-        Preconditions.checkArgument(addressesAndStates.size() == 1);
-        valueAndState = addressesAndStates.getFirst();
-      } else {
-        // Evaluate the CExpr into a Value
-        // Note: this evaluates local arrays into pointers!!!!!
-        List<ValueAndSMGState> valuesAndStates =
-            cParamExp.accept(
-                new SMGCPAValueVisitor(evaluator, currentState, callEdge, logger, options));
-
-        // If this ever fails; we need to take all states/values into account, meaning we would need
-        // to proceed from this point onwards with all of them with all following operations
-        Preconditions.checkArgument(valuesAndStates.size() == 1);
-        valueAndState = valuesAndStates.getFirst();
+        for (ValueAndSMGState valueAndState : valuesAndStates) {
+          newStatesAndReadValues.add(
+              Pair.of(
+                  valueAndState.getState(),
+                  listAndElement(stateAndReadValues.getSecond(), valueAndState.getValue())));
+        }
       }
-      readValuesInOrderBuilder.add(valueAndState.getValue());
-      currentState = valueAndState.getState();
+      statesAndReadValues = newStatesAndReadValues.build();
     }
 
-    ImmutableList<Value> readValuesInOrder = readValuesInOrderBuilder.build();
+    ImmutableList.Builder<SMGState> resultStates = ImmutableList.builder();
+    for (Pair<SMGState, ImmutableList<Value>> stateAndReadValues : statesAndReadValues) {
+      resultStates.add(
+          addStackFrameAndAssignParameters(
+              stateAndReadValues.getFirst(),
+              stateAndReadValues.getSecond(),
+              callEdge,
+              arguments,
+              paramDecl));
+    }
+    return resultStates.build();
+  }
+
+  private SMGState addStackFrameAndAssignParameters(
+      SMGState pCurrentState,
+      ImmutableList<Value> readValuesInOrder,
+      CFunctionCallEdge callEdge,
+      List<CExpression> arguments,
+      List<CParameterDeclaration> paramDecl)
+      throws CPATransferException {
+    SMGState currentState = pCurrentState;
     // Add the new stack frame based on the function def, but only after we read the values from the
     // old stack frame
     CFunctionDeclaration funcDecl = callEdge.getSuccessor().getFunctionDefinition();
@@ -894,7 +918,7 @@ public class SMGTransferRelation
 
     ImmutableList.Builder<SMGState> resultStateBuilder = ImmutableList.builder();
     // Get the value of the expression (either true[1L], false[0L], or unknown[null])
-    SMGCPAValueVisitor vv = new SMGCPAValueVisitor(evaluator, state, cfaEdge, logger, options);
+    SMGCPAValueVisitor vv = new SMGCPAValueVisitor(evaluator, state, cfaEdge, logger);
     for (ValueAndSMGState valueAndState :
         vv.evaluate(
             cExpression, SMGCPAExpressionEvaluator.getCanonicalType((CExpression) expression))) {
@@ -918,7 +942,6 @@ public class SMGTransferRelation
                 cfaEdge,
                 logger,
                 truthValue,
-                options,
                 booleanVariables,
                 functionName);
         try {
@@ -980,38 +1003,49 @@ public class SMGTransferRelation
   protected Collection<SMGState> handleStatementEdge(CStatementEdge pCfaEdge, CStatement cStmt)
       throws CPATransferException {
     // Either assignments a = b; or function calls foo(..);
+    return handleStatement(cStmt, pCfaEdge, state, evaluator, logger);
+  }
+
+  private static ImmutableList<SMGState> handleStatement(
+      CStatement cStmt,
+      CStatementEdge pCfaEdge,
+      final SMGState initialState,
+      SMGCPAExpressionEvaluator evaluator,
+      LogManager logger)
+      throws CPATransferException {
     if (cStmt instanceof CAssignment cAssignment) {
       // Assignments, evaluate the right hand side value using the value visitor and write it into
       // the address returned by the address evaluator for the left hand side.
       CExpression lValue = cAssignment.getLeftHandSide();
       CRightHandSide rValue = cAssignment.getRightHandSide();
       ImmutableList.Builder<SMGState> stateBuilder = ImmutableList.builder();
-      for (SMGState currentState : createVariableOnTheSpot(lValue, state, pCfaEdge)) {
-        stateBuilder.addAll(handleAssignment(currentState, pCfaEdge, lValue, rValue));
+      for (SMGState currentState :
+          createVariableOnTheSpot(lValue, initialState, pCfaEdge, evaluator)) {
+        stateBuilder.addAll(
+            handleAssignment(currentState, pCfaEdge, lValue, rValue, evaluator, logger));
       }
       return stateBuilder.build();
 
     } else if (cStmt instanceof CFunctionCallStatement cFCall) {
       // Check the arguments for the function, then simply execute the function
       CFunctionCallExpression cFCExpression = cFCall.getFunctionCallExpression();
-      CExpression fileNameExpression = cFCExpression.getFunctionNameExpression();
-      String calledFunctionName = fileNameExpression.toASTString();
 
       List<ValueAndSMGState> handledFunReturn =
           evaluator
               .getBuiltinFunctionHandler()
-              .handleFunctionCallWithoutBody(cFCExpression, calledFunctionName, state, pCfaEdge);
+              .handleFunctionCallWithoutBody(cFCExpression, initialState, pCfaEdge);
 
       // Memory allocating function calls that need to be freed without remembering the pointer
       // leads to memory-leaks. Speed up this process.
       handledFunReturn =
-          postprocessBuiltinCFunctionWithoutReturn(handledFunReturn, pCfaEdge, calledFunctionName);
+          postprocessBuiltinCFunctionWithoutReturn(
+              handledFunReturn, pCfaEdge, getFunctionNameFrom(cFCExpression), logger);
 
       return transformedImmutableListCopy(handledFunReturn, ValueAndSMGState::getState);
 
     } else {
       // Fall through for unneeded cases
-      return ImmutableList.of(state);
+      return ImmutableList.of(initialState);
     }
   }
 
@@ -1021,10 +1055,11 @@ public class SMGTransferRelation
    * freed. Other function calls are handled normally. Expects the input states to already have the
    * functions handled, and the values being the return values of the functions.
    */
-  private List<ValueAndSMGState> postprocessBuiltinCFunctionWithoutReturn(
+  private static List<ValueAndSMGState> postprocessBuiltinCFunctionWithoutReturn(
       List<ValueAndSMGState> statesWithHandledFunctions,
       CStatementEdge pCfaEdge,
-      String calledFunctionName)
+      String calledFunctionName,
+      LogManager logger)
       throws CPATransferException {
 
     if (isMemoryAllocatingFunction(calledFunctionName)) {
@@ -1063,7 +1098,7 @@ public class SMGTransferRelation
               "Error: unexpected return value "
                   + funReturn
                   + " encountered in post-processing of function call to "
-                  + functionName
+                  + calledFunctionName
                   + "() without assigning the functions return value at "
                   + pCfaEdge);
         }
@@ -1202,13 +1237,18 @@ public class SMGTransferRelation
     return Objects.requireNonNullElseGet(newStates, ImmutableList::of);
   }
 
-  /*
-   * Handles any form of assignments a = b; a = foo();.
-   * The lValue is transformed into its memory (SMG) counterpart in which the rValue,
-   * evaluated by the value visitor, is then saved.
+  /**
+   * Handles any form of assignments, e.g. lValue = rValue; or, if rValue is a function call foo(),
+   * lValue = foo();. The left value lValue is transformed into its memory (SMG) counterpart in
+   * which the rValue, evaluated by the value-visitor, is then saved.
    */
-  private List<SMGState> handleAssignment(
-      SMGState pState, CFAEdge cfaEdge, CExpression lValue, CRightHandSide rValue)
+  private static List<SMGState> handleAssignment(
+      SMGState pState,
+      CFAEdge cfaEdge,
+      CExpression lValue,
+      CRightHandSide rValue,
+      SMGCPAExpressionEvaluator evaluator,
+      LogManager logger)
       throws CPATransferException {
 
     CType rightHandSideType = SMGCPAExpressionEvaluator.getCanonicalType(rValue);
@@ -1217,16 +1257,14 @@ public class SMGTransferRelation
     ImmutableList.Builder<SMGState> returnStateBuilder = ImmutableList.builder();
     SMGState currentState = pState;
     for (SMGStateAndOptionalSMGObjectAndOffset targetAndOffsetAndState :
-        lValue.accept(
-            new SMGCPAAddressVisitor(evaluator, currentState, cfaEdge, logger, options))) {
+        lValue.accept(new SMGCPAAddressVisitor(evaluator, currentState, cfaEdge, logger))) {
       currentState = targetAndOffsetAndState.getSMGState();
 
       if (!targetAndOffsetAndState.hasSMGObjectAndOffset()) {
         // No memory for the left hand side found -> UNKNOWN
         // We still evaluate the right hand side to find errors though
         List<ValueAndSMGState> listOfStates =
-            rValue.accept(
-                new SMGCPAValueVisitor(evaluator, currentState, cfaEdge, logger, options));
+            rValue.accept(new SMGCPAValueVisitor(evaluator, currentState, cfaEdge, logger));
         returnStateBuilder.addAll(Lists.transform(listOfStates, ValueAndSMGState::getState));
         continue;
       }
@@ -1276,8 +1314,7 @@ public class SMGTransferRelation
       // The right hand side either returns Values representing values or an AddressExpression. In
       // the later case this means the entire structure behind it needs to be copied as C is
       // pass-by-value.
-      SMGCPAValueVisitor vv =
-          new SMGCPAValueVisitor(evaluator, currentState, cfaEdge, logger, options);
+      SMGCPAValueVisitor vv = new SMGCPAValueVisitor(evaluator, currentState, cfaEdge, logger);
       for (ValueAndSMGState valueAndState : vv.evaluate(rValue, leftHandSideType)) {
         returnStateBuilder.addAll(
             handleAssignmentOfValueTo(
@@ -1289,7 +1326,8 @@ public class SMGTransferRelation
                 rightHandSideType,
                 rValue,
                 valueAndState.getState(),
-                cfaEdge));
+                cfaEdge,
+                evaluator));
       }
     }
 
@@ -1299,7 +1337,7 @@ public class SMGTransferRelation
   /*
    * Handles the concrete assignment of the value to its destination based on the types given.
    */
-  private List<SMGState> handleAssignmentOfValueTo(
+  private static List<SMGState> handleAssignmentOfValueTo(
       Value valueToWrite,
       CType leftHandSideType,
       CExpression lValueExpr,
@@ -1308,10 +1346,12 @@ public class SMGTransferRelation
       CType rightHandSideType,
       CRightHandSide rValueExpr,
       SMGState pCurrentState,
-      CFAEdge edge)
+      CFAEdge edge,
+      SMGCPAExpressionEvaluator evaluator)
       throws CPATransferException {
 
     SMGState currentState = pCurrentState;
+    SMGOptions options = currentState.getOptions();
 
     // Size of the left hand side as vv.evaluate() casts automatically to this type
     Value sizeInBits = evaluator.getBitSizeof(currentState, leftHandSideType, edge);
