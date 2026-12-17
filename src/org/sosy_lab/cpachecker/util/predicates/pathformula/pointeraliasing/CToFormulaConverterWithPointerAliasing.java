@@ -446,12 +446,33 @@ public class CToFormulaConverterWithPointerAliasing extends CtoFormulaConverter 
   }
 
   /**
+   * Whether a variable is always encoded via its address, even if the pointer-target set does not
+   * contain its base.
+   *
+   * <p>Backward construction reaches the uses of a variable before the place where its address is
+   * taken, so the pointer-target set need not know the base yet. Writes through a pointer would
+   * then not affect the variable. Always using the aliased location of an addressed variable avoids
+   * this.
+   */
+  boolean isAlwaysAliased(CSimpleDeclaration pDeclaration) {
+    if (direction != AnalysisDirection.BACKWARD) {
+      return false;
+    }
+    return switch (pDeclaration) {
+      case CDeclaration declaration -> isAddressedVariable(declaration);
+      case CParameterDeclaration parameter ->
+          isAddressedVariable(parameter.asVariableDeclaration());
+      default -> false;
+    };
+  }
+
+  /**
    * Checks, whether a variable declaration is addressed or not.
    *
    * @param var The variable declaration to check.
    * @return Whether the variable declaration is addressed or not.
    */
-  boolean isAddressedVariable(CDeclaration var) {
+  private boolean isAddressedVariable(CDeclaration var) {
     return !variableClassification.isPresent()
         || variableClassification
             .orElseThrow()

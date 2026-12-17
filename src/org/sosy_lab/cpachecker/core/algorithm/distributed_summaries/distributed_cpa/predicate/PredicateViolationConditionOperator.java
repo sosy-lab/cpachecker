@@ -89,9 +89,8 @@ public class PredicateViolationConditionOperator
     }
     // Walking backwards has to know the memory layout that the forward analysis of this block
     // discovered up to the state the walk starts from. Starting from an empty pointer-target set
-    // loses the bases and the tracked fields, so a write through a pointer to a field of a
-    // composite cannot be encoded and the condition comes out unsatisfiable even though the path
-    // is feasible. The forward state carries that layout, so seed the walk with it.
+    // loses the bases and the tracked fields. The forward state carries that layout, so seed the
+    // walk with it.
     return withPointerTargetSetOf(pTarget, result);
   }
 

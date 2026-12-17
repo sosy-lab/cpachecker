@@ -30,7 +30,9 @@ class BaseVisitor extends DefaultCExpressionVisitor<Variable, UnrecognizedCodeEx
   BaseVisitor(
       final CFAEdge cfaEdge,
       final PointerTargetSetBuilder pts,
-      final TypeHandlerWithPointerAliasing pTypeHandler) {
+      final TypeHandlerWithPointerAliasing pTypeHandler,
+      final CToFormulaConverterWithPointerAliasing pConv) {
+    conv = pConv;
     this.cfaEdge = cfaEdge;
     this.pts = pts;
     typeHandler = pTypeHandler;
@@ -75,6 +77,9 @@ class BaseVisitor extends DefaultCExpressionVisitor<Variable, UnrecognizedCodeEx
 
   @Override
   public Variable visit(final CIdExpression e) throws UnrecognizedCodeException {
+    if (conv.isAlwaysAliased(e.getDeclaration())) {
+      return null;
+    }
     CType type = typeHandler.getSimplifiedType(e);
     PointerBase base = new PointerBase(e.getDeclaration());
     if (!pts.isActualBase(base) && !CTypeUtils.containsArray(type, e.getDeclaration())) {
@@ -99,6 +104,7 @@ class BaseVisitor extends DefaultCExpressionVisitor<Variable, UnrecognizedCodeEx
     return lastBase;
   }
 
+  private final CToFormulaConverterWithPointerAliasing conv;
   private final PointerTargetSetBuilder pts;
   private final TypeHandlerWithPointerAliasing typeHandler;
   private final CFAEdge cfaEdge;

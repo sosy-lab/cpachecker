@@ -90,7 +90,7 @@ public class PathFormulaManagerImplTest extends SolverViewBasedTest0 {
             .copyFrom(config)
             .setOption(
                 "cpa.predicate.handlePointerAliasing",
-                "false") // not yet supported by the backwards analysis
+                "false") // this test is only about the encoding without pointer aliasing
             .build();
 
     pfmgrFwd =

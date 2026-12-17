@@ -30,7 +30,6 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CArraySubscriptExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpression.BinaryOperator;
 import org.sosy_lab.cpachecker.cfa.ast.c.CCastExpression;
-import org.sosy_lab.cpachecker.cfa.ast.c.CDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CEnumerator;
 import org.sosy_lab.cpachecker.cfa.ast.c.CExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CFieldReference;
@@ -318,7 +317,7 @@ class CExpressionVisitorWithPointerAliasing
     e = e.withExplicitPointerDereference();
 
     // try to express as an unaliased location through a variable first
-    BaseVisitor baseVisitor = new BaseVisitor(edge, pts, typeHandler);
+    BaseVisitor baseVisitor = new BaseVisitor(edge, pts, typeHandler, conv);
     final Variable variable = e.accept(baseVisitor);
     if (variable != null) {
       // return the unaliased location corresponding to variable
@@ -415,12 +414,7 @@ class CExpressionVisitorWithPointerAliasing
 
     final String variableName = e.getDeclaration().getQualifiedName();
     final PointerBase base = new PointerBase(e.getDeclaration());
-    // Backward construction reaches a variable's uses before its declaration, so the pointer-target
-    // set need not know the base yet. Always resolving an addressed variable to its aliased
-    // location avoids converting between the direct and the address encoding.
-    if (conv.direction == AnalysisDirection.BACKWARD
-        && e.getDeclaration() instanceof CDeclaration declaration
-        && conv.isAddressedVariable(declaration)) {
+    if (conv.isAlwaysAliased(e.getDeclaration())) {
       return AliasedLocation.ofAddress(conv.makeBaseAddress(base, resultType));
     }
     if (!pts.isActualBase(base) && !CTypeUtils.containsArray(resultType, e.getDeclaration())) {
@@ -447,7 +441,7 @@ class CExpressionVisitorWithPointerAliasing
     if (e.getOperator() == UnaryOperator.AMPER) {
       final CExpression operand = e.getOperand();
 
-      BaseVisitor baseVisitor = new BaseVisitor(edge, pts, typeHandler);
+      BaseVisitor baseVisitor = new BaseVisitor(edge, pts, typeHandler, conv);
       final Variable baseVariable = operand.accept(baseVisitor);
       // Whether the addressed location was previously aliased (tracked with UFs)
       // If it was, there was no base variable/prefix used to hold its value, and we simply return
