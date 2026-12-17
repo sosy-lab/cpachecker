@@ -34,7 +34,6 @@ import org.sosy_lab.cpachecker.cpa.smg2.util.SMGException;
 import org.sosy_lab.cpachecker.util.LoopStructure.Loop;
 import org.sosy_lab.cpachecker.util.smg.join.SMGMergeStatus;
 
-@SuppressWarnings("all")
 @Options(prefix = "cpa.smg2")
 public class SMGOptions {
 
@@ -640,18 +639,18 @@ public class SMGOptions {
     if (cfa != null && cfa.getAllLoopHeads().isPresent()) {
       loopHeads = cfa.getAllLoopHeads().orElseThrow();
     }
-    ImmutableSet<CFANode> loopLeavingEdges = ImmutableSet.of();
+    ImmutableSet<CFANode> loopExitLocations = ImmutableSet.of();
     if (cfa != null && cfa.getLoopStructure().isPresent()) {
-      ImmutableSet.Builder<CFANode> loopLeavingEdgesBuilder = ImmutableSet.builder();
+      ImmutableSet.Builder<CFANode> loopExitLocationsBuilder = ImmutableSet.builder();
       for (Loop loop : cfa.getLoopStructure().orElseThrow().getAllLoops()) {
         for (CFAEdge outgoingEdge : loop.getOutgoingEdges()) {
-          loopLeavingEdgesBuilder.add(outgoingEdge.getSuccessor());
+          loopExitLocationsBuilder.add(outgoingEdge.getSuccessor());
         }
       }
-      loopLeavingEdges = loopLeavingEdgesBuilder.build();
+      loopExitLocations = loopExitLocationsBuilder.build();
     }
-    abstractionOptions = new SMGAbstractionOptions(config, cfa, loopHeads);
-    mergeOptions = new SMGMergeOptions(config, loopHeads, loopLeavingEdges);
+    abstractionOptions = new SMGAbstractionOptions(config, loopHeads);
+    mergeOptions = new SMGMergeOptions(config, loopHeads, loopExitLocations);
     stopOptions = new SMGStopOptions(config);
   }
 
@@ -1012,8 +1011,7 @@ public class SMGOptions {
             "Option cpa.smg2.merge.generalPolicy may not be empty!");
       }
       return generalMergePolicy == MergePolicy.SEP
-          && (mergePolicyOnLoopClosingEdges == null
-              || mergePolicyOnLoopClosingEdges == MergePolicy.SEP)
+          && (mergePolicyOnLoopExit == null || mergePolicyOnLoopExit == MergePolicy.SEP)
           && (mergePolicyOnLoopHead == null || mergePolicyOnLoopHead == MergePolicy.SEP)
           && (mergePolicyOnFunctionExit == null || mergePolicyOnFunctionExit == MergePolicy.SEP);
     }
@@ -1024,21 +1022,24 @@ public class SMGOptions {
         description =
             "Which merge policy to apply. This option sets a default policy that is applied on each"
                 + " location. This is overridden by the following options at their specified"
-                + " locations:  'cpa.smg2.merge.policyOnLoopClosing',"
+                + " locations:  'cpa.smg2.merge.policyOnLoopExit',"
                 + " 'cpa.smg2.merge.policyOnFunctionExit', 'cpa.smg2.merge.policyOnLoopHead'."
-                + " Setting this option, as well as 'cpa.smg2.merge.policyOnLoopClosing',"
+                + " Setting this option, as well as 'cpa.smg2.merge.policyOnLoopExit',"
                 + " 'cpa.smg2.merge.policyOnFunctionExit' and 'cpa.smg2.merge.policyOnLoopHead' to"
                 + " SEP, switches this CPA to use MERGE-SEP exclusivly.")
     private MergePolicy generalMergePolicy = MergePolicy.SEP;
 
     @Option(
         secure = true,
-        name = "policyOnLoopClosing",
+        name = "policyOnLoopExit",
         description =
-            "Which merge policy to apply when leaving a loop. This overrides the policy set by"
-                + " option 'cpa.smg2.merge.generalPolicy' at loop-leaving locations if not empty."
-                + " For Merge-SEP see option 'cpa.smg2.merge.generalPolicy'.")
-    private MergePolicy mergePolicyOnLoopClosingEdges;
+            "Which merge policy to apply at loop exits, i.e. at the locations directly behind the"
+                + " edges that leave a loop (loop condition not fulfilled, or a branch that leaves"
+                + " the loop via break, return, or goto). Loop heads are not loop exits, see"
+                + " option 'cpa.smg2.merge.policyOnLoopHead' for them. This overrides the policy"
+                + " set by option 'cpa.smg2.merge.generalPolicy' at loop exits if not empty. For"
+                + " Merge-SEP see option 'cpa.smg2.merge.generalPolicy'.")
+    private MergePolicy mergePolicyOnLoopExit;
 
     @Option(
         secure = true,
@@ -1057,14 +1058,6 @@ public class SMGOptions {
                 + " option 'cpa.smg2.merge.generalPolicy' at function exits if not empty. For"
                 + " Merge-SEP see option 'cpa.smg2.merge.generalPolicy'.")
     private MergePolicy mergePolicyOnFunctionExit;
-
-    @Option(
-        secure = true,
-        name = "exclusivelyEqualLocations",
-        description =
-            "Apply merge operator only on equal code block ends if true. Only applied if"
-                + " exclusivelyBlockEnds=true.")
-    private boolean mergeOnlyEqualBlockEnds = false;
 
     @Option(
         secure = true,
@@ -1090,23 +1083,23 @@ public class SMGOptions {
     private boolean overapproximateConcreteValues = false;
 
     private final ImmutableSet<CFANode> loopHeads;
-    private final ImmutableSet<CFANode> loopLeavingEdges;
+    private final ImmutableSet<CFANode> loopExitLocations;
 
     public SMGMergeOptions(
         Configuration config,
         ImmutableSet<CFANode> pLoopHeads,
-        ImmutableSet<CFANode> pLoopLeavingEdges)
+        ImmutableSet<CFANode> pLoopExitLocations)
         throws InvalidConfigurationException {
       config.inject(this);
       loopHeads = pLoopHeads;
-      loopLeavingEdges = pLoopLeavingEdges;
+      loopExitLocations = pLoopExitLocations;
     }
 
     public MergePolicy getMergePolicyForLocation(LocationState location) {
       if (mergePolicyOnLoopHead != null && loopHeads.contains(location.getLocationNode())) {
         return mergePolicyOnLoopHead;
-      } else if (mergePolicyOnLoopClosingEdges != null && isLoopLeavingLocation(location)) {
-        return mergePolicyOnLoopClosingEdges;
+      } else if (mergePolicyOnLoopExit != null && isLoopExitLocation(location)) {
+        return mergePolicyOnLoopExit;
       } else if (mergePolicyOnFunctionExit != null && isFunctionExitLocation(location)) {
         return mergePolicyOnFunctionExit;
       }
@@ -1115,9 +1108,9 @@ public class SMGOptions {
       return generalMergePolicy;
     }
 
-    private boolean isLoopLeavingLocation(LocationState location) {
-      // TODO: check whether this contains all of these edges!
-      return loopLeavingEdges.contains(location);
+    /** Returns true for the successor locations of all CFA edges that leave a loop. */
+    private boolean isLoopExitLocation(LocationState location) {
+      return loopExitLocations.contains(location.getLocationNode());
     }
 
     static boolean isFunctionExitLocation(LocationState location) {
@@ -1282,7 +1275,7 @@ public class SMGOptions {
             "Abstraction of all detected linked lists of minimum length set by option"
                 + " 'listAbstractionMinimumLengthThreshold' at all locations set to abstract. This"
                 + " is independent of (list-)abstraction via merging.")
-    private boolean abstractLinkedListsInPrecAdjustment = true;
+    private boolean abstractLinkedLists = true;
 
     @Option(
         secure = true,
@@ -1320,8 +1313,7 @@ public class SMGOptions {
 
     private final ImmutableSet<CFANode> loopHeads;
 
-    public SMGAbstractionOptions(
-        Configuration config, @Nullable CFA pCfa, ImmutableSet<CFANode> pLoopHeads)
+    public SMGAbstractionOptions(Configuration config, ImmutableSet<CFANode> pLoopHeads)
         throws InvalidConfigurationException {
       config.inject(this);
       loopHeads = pLoopHeads;
@@ -1337,6 +1329,10 @@ public class SMGOptions {
 
     public boolean abstractProgramVariables() {
       return abstractProgramVariables;
+    }
+
+    public boolean abstractLinkedLists() {
+      return abstractLinkedLists;
     }
 
     public boolean checkAbstractLinkedListsInPrecisionAdjustmentFor(

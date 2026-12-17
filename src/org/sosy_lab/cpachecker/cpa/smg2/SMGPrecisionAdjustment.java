@@ -147,6 +147,10 @@ public class SMGPrecisionAdjustment implements PrecisionAdjustment {
       LocationState location,
       UniqueAssignmentsInPathConditionState assignments)
       throws SMGException {
+    // The merge policy of a state is only valid for the location that it was chosen for. The
+    // transfer relation may return the state object of the previous location unchanged (e.g., for
+    // blank edges), and this object still carries the policy of the previous location.
+    pState.setMergePolicy(MergePolicy.SEP);
     SMGState resultState = pState;
 
     if ((abstractionOptions.doLivenessAbstraction()
@@ -179,8 +183,9 @@ public class SMGPrecisionAdjustment implements PrecisionAdjustment {
               resultState, abstractionOptions.getAbstractConcreteValuesAboveThreshold());
     }
 
-    if (abstractionOptions.checkAbstractLinkedListsInPrecisionAdjustmentFor(
-        location, resultState)) {
+    if (abstractionOptions.abstractLinkedLists()
+        && abstractionOptions.checkAbstractLinkedListsInPrecisionAdjustmentFor(
+            location, resultState)) {
       // Abstract Lists at loop heads
       try {
         resultState =

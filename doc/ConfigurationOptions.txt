@@ -3927,19 +3927,15 @@ cpa.smg2.memoryArrayAllocationFunctionsNumParameter = 0
 # Determines if memory errors are target states
 cpa.smg2.memoryErrors = false
 
-# Apply merge operator only on equal code block ends if true. Only applied if
-# exclusivelyBlockEnds=true.
-cpa.smg2.merge.exclusivelyEqualLocations = false
-
 # Apply merge operator only on states with at least one input state including
 # an abstracted list.
 cpa.smg2.merge.exclusivelyWithAbstractionPresent = false
 
 # Which merge policy to apply. This option sets a default policy that is
 # applied on each location. This is overridden by the following options at
-# their specified locations:  'cpa.smg2.merge.policyOnLoopClosing',
+# their specified locations:  'cpa.smg2.merge.policyOnLoopExit',
 # 'cpa.smg2.merge.policyOnFunctionExit', 'cpa.smg2.merge.policyOnLoopHead'.
-# Setting this option, as well as 'cpa.smg2.merge.policyOnLoopClosing',
+# Setting this option, as well as 'cpa.smg2.merge.policyOnLoopExit',
 # 'cpa.smg2.merge.policyOnFunctionExit' and 'cpa.smg2.merge.policyOnLoopHead'
 # to SEP, switches this CPA to use MERGE-SEP exclusivly.
 cpa.smg2.merge.generalPolicy = SEP
@@ -3959,10 +3955,14 @@ cpa.smg2.merge.overapproximateSymbolicConstraints = false
 cpa.smg2.merge.policyOnFunctionExit = no default value
   enum:     [SEP, ISOMORPHISM_ONLY, ENTAILMENT, MERGE]
 
-# Which merge policy to apply when leaving a loop. This overrides the policy
-# set by option 'cpa.smg2.merge.generalPolicy' at loop-leaving locations if
-# not empty. For Merge-SEP see option 'cpa.smg2.merge.generalPolicy'.
-cpa.smg2.merge.policyOnLoopClosing = no default value
+# Which merge policy to apply at loop exits, i.e. at the locations directly
+# behind the edges that leave a loop (loop condition not fulfilled, or a
+# branch that leaves the loop via break, return, or goto). Loop heads are not
+# loop exits, see option 'cpa.smg2.merge.policyOnLoopHead' for them. This
+# overrides the policy set by option 'cpa.smg2.merge.generalPolicy' at loop
+# exits if not empty. For Merge-SEP see option
+# 'cpa.smg2.merge.generalPolicy'.
+cpa.smg2.merge.policyOnLoopExit = no default value
   enum:     [SEP, ISOMORPHISM_ONLY, ENTAILMENT, MERGE]
 
 # Which merge policy to apply on loop-heads. This overrides the policy set by
