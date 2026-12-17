@@ -33,6 +33,7 @@ import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
 import org.sosy_lab.cpachecker.core.AnalysisDirection;
 import org.sosy_lab.cpachecker.cpa.constraints.ConstraintsStatistics;
 import org.sosy_lab.cpachecker.cpa.constraints.domain.ConstraintsSolver;
+import org.sosy_lab.cpachecker.cpa.smg2.SMGOptions.SMGMergeOptions.MergePolicy;
 import org.sosy_lab.cpachecker.cpa.smg2.abstraction.SMGCPAMaterializer;
 import org.sosy_lab.cpachecker.cpa.smg2.util.SMGException;
 import org.sosy_lab.cpachecker.cpa.smg2.util.SMGObjectAndSMGState;
@@ -144,6 +145,15 @@ public class SMGCPATest0 {
         SMGState.of(machineModel, logger, smgOptions, evaluator, new SMGCPAStatistics());
     newState = newState.copyAndAddDummyStackFrame();
     return newState;
+  }
+
+  /**
+   * Sets the merge policy of the given state. In an analysis, precision adjustment chooses the
+   * policy based on the location of the state. Without it, states are never merged by the merge
+   * operator.
+   */
+  protected static void setMergePolicy(SMGState pState, MergePolicy pMergePolicy) {
+    pState.setMergePolicy(pMergePolicy);
   }
 
   // Resets state and visitor to an empty state

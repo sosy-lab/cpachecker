@@ -27,6 +27,7 @@ import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
 import org.sosy_lab.cpachecker.cpa.smg2.SMGCPAStatistics;
 import org.sosy_lab.cpachecker.cpa.smg2.SMGCPATest0;
+import org.sosy_lab.cpachecker.cpa.smg2.SMGOptions.SMGMergeOptions.MergePolicy;
 import org.sosy_lab.cpachecker.cpa.smg2.SMGState;
 import org.sosy_lab.cpachecker.cpa.smg2.SymbolicProgramConfiguration;
 import org.sosy_lab.cpachecker.cpa.smg2.abstraction.SMGCPAAbstractionManager.SMGCandidate;
@@ -246,6 +247,8 @@ public class SMGCPAAbstractionTest extends SMGCPATest0 {
     // Now merge
     stateLeft = stateLeft.withBlockEnd(CFANode.newDummyCFANode());
     stateRight = stateRight.withBlockEnd(CFANode.newDummyCFANode());
+    // The merge operator merges only if the new state allows it
+    setMergePolicy(stateLeft, MergePolicy.MERGE);
     SMGState mergedState = (SMGState) mergeOp.merge(stateLeft, stateRight, null);
     assertThat(mergedState).isNotEqualTo(stateLeft);
     // merge returns right for failing
