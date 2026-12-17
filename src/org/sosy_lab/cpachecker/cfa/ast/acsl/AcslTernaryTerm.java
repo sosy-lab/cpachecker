@@ -29,9 +29,10 @@ public final class AcslTernaryTerm implements AcslTerm {
       AcslPredicate pCondition,
       AcslTerm pResultIfTrue,
       AcslTerm pResultIfFalse) {
-    // Currently we do not allow the return types to be different.
-    // This will likely be relaxed once we have polymorphic types.
-    assert pResultIfFalse.getExpressionType() == pResultIfTrue.getExpressionType();
+    // Return types have to be compatible but not exactly the same.
+    // This will likely need to be fixed once we have polymorphic types.
+    assert AcslType.canBeCastAnyDirection(
+        pResultIfTrue.getExpressionType(), pResultIfFalse.getExpressionType());
     condition = pCondition;
     resultIfTrue = pResultIfTrue;
     resultIfFalse = pResultIfFalse;

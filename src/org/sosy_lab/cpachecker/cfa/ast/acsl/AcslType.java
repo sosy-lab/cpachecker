@@ -91,4 +91,13 @@ public sealed interface AcslType extends Type
     throw new AssertionError(
         "finding the most general type is not implemented for " + pType1 + " and " + pType2);
   }
+
+  static boolean canBeCastAnyDirection(AcslType type1, AcslType type2) {
+    try {
+      mostGeneralType(type1, type2);
+      return true;
+    } catch (AssertionError e) {
+      return false;
+    }
+  }
 }
