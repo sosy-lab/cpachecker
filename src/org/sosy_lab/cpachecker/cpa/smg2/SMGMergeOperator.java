@@ -66,14 +66,19 @@ public class SMGMergeOperator implements MergeOperator {
             false,
             Optional.of(timeForMergeWithoutPreprocessingAndChecks));
 
-    if (mergeResult.failedDueToPrecisionLoss()) {
-      statistics.incrementFailedMergesDueToPrecisionLoss();
-    } else if (mergeResult.isMergedSuccessfully()) {
-      statistics.incrementNumberOfSuccessfulMerges();
-    }
-
     timeForMergeWithoutPreprocessingAndChecks.stopIfRunning();
     statistics.getTotalMergeOperatorTime().stop();
+
+    if (mergeResult.isMergedSuccessfully()) {
+      // The merge is within the bounds of the merge policy, so the merged state replaces the state
+      // from the reached-set.
+      statistics.incrementNumberOfSuccessfulMerges();
+      return mergeResult.getMergedStateAndMergeStatus().getMergedSMGState();
+    }
+
+    if (mergeResult.failedDueToPrecisionLoss()) {
+      statistics.incrementFailedMergesDueToPrecisionLoss();
+    }
     return stateFromReached;
   }
 
@@ -86,11 +91,7 @@ public class SMGMergeOperator implements MergeOperator {
 
     EitherMergedStateAndMergeStatusOrFailureInfo mergeRes =
         SMGState.mergeStatesWithPostProcessing(
-            newSuccessorState,
-            stateFromReached,
-            MergePolicy.MERGE_WITH_ABSTRACTION,
-            false,
-            Optional.empty());
+            newSuccessorState, stateFromReached, MergePolicy.MERGE, false, Optional.empty());
 
     if (mergeRes.isMergedSuccessfully()) {
       return Optional.of(mergeRes.getMergedStateAndMergeStatus());
