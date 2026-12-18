@@ -31,6 +31,7 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.cfa.types.c.CArrayType;
 import org.sosy_lab.cpachecker.cfa.types.c.CBasicType;
+import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
 import org.sosy_lab.cpachecker.cfa.types.c.CSimpleType;
 import org.sosy_lab.cpachecker.cfa.types.c.CStorageClass;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
@@ -76,6 +77,14 @@ public record ArrayCopy(
       pLogger.log(
           Level.WARNING,
           "Could not create ACSL invariant, because an array does not exist in CProgram Scope.");
+      return null;
+    }
+    if (sourceArrayDecl.getType() instanceof CPointerType
+        || destArrayDecl.getType() instanceof CPointerType) {
+      pLogger.log(
+          Level.WARNING,
+          "Could not create ACSL invariant, because array is a pointer type. Pointer types are not"
+              + " yet supported.");
       return null;
     }
     CType destArrayElementType = ((CArrayType) destArrayDecl.getType()).getType();
