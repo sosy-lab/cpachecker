@@ -31,7 +31,7 @@ import org.sosy_lab.cpachecker.cfa.model.CFANode;
  * special handling of thread-cloned nodes, and is not thread-safe.
  */
 @Options(prefix = "cpa.location")
-public final class DssLocationStateFactory implements LocationStateProvider {
+public final class LazyLocationStateFactory implements LocationStateProvider {
 
   private final ImmutableSortedSet<CFANode> nodes;
   private final Map<CFANode, LocationState> states = new HashMap<>();
@@ -44,7 +44,7 @@ public final class DssLocationStateFactory implements LocationStateProvider {
               + " without following function calls (in this case FunctionSummaryEdges are used)")
   private boolean followFunctionCalls = true;
 
-  public DssLocationStateFactory(CFA pCfa, Configuration pConfig)
+  public LazyLocationStateFactory(CFA pCfa, Configuration pConfig)
       throws InvalidConfigurationException {
     pConfig.inject(this);
     nodes = ImmutableSortedSet.copyOf(pCfa.nodes());

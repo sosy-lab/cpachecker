@@ -25,7 +25,7 @@ import org.sosy_lab.cpachecker.core.interfaces.TransferRelation;
  * each of them would allocate a {@link LocationState} for every node of the whole program in its
  * {@link LocationStateFactory}, so memory grows with the number of blocks times the number of CFA
  * nodes, although a block analysis only visits the nodes of its block. This CPA uses a {@link
- * DssLocationStateFactory} instead. Its states and transfer relation are the same as those of a
+ * LazyLocationStateFactory} instead. Its states and transfer relation are the same as those of a
  * forward {@link LocationCPA}, but it does not support BAM or proof checking.
  */
 public final class DssLocationCPA extends AbstractCPA {
@@ -39,7 +39,7 @@ public final class DssLocationCPA extends AbstractCPA {
 
   private DssLocationCPA(CFA pCfa, Configuration pConfig) throws InvalidConfigurationException {
     super("sep", "sep", null);
-    stateProvider = new DssLocationStateFactory(pCfa, pConfig);
+    stateProvider = new LazyLocationStateFactory(pCfa, pConfig);
     transferRelation = new LocationTransferRelation(stateProvider);
   }
 

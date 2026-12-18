@@ -43,7 +43,7 @@ public class DssLocationCPATest {
                   .setConfiguration(config)
                   .set(cfa, CFA.class)
                   .createInstance();
-      assertThat(lazy.getStateProvider()).isInstanceOf(DssLocationStateFactory.class);
+      assertThat(lazy.getStateProvider()).isInstanceOf(LazyLocationStateFactory.class);
       LocationTransferRelationBackwards backwards =
           new LocationTransferRelationBackwards(lazy.getStateProvider());
       for (CFANode node : cfa.nodes()) {
@@ -97,7 +97,7 @@ public class DssLocationCPATest {
     // Copying gives the CFA new IDs, leaving the original main node below its maximum ID.
     Configuration config = TestUtils.configurationForTest().build();
     LocationStateFactory eager = new LocationStateFactory(cfa, AnalysisDirection.FORWARD, config);
-    LocationStateProvider lazy = new DssLocationStateFactory(cfa, config);
+    LocationStateProvider lazy = new LazyLocationStateFactory(cfa, config);
     CFANode missing = original.getMainFunction();
     assertThrows(NullPointerException.class, () -> eager.getState(missing));
     assertThrows(NullPointerException.class, () -> lazy.getState(missing));
@@ -108,7 +108,7 @@ public class DssLocationCPATest {
     CFA cfa = TestCfaUtils.makeCfaFromString("int main(void) { return 0; }");
     Configuration config = TestUtils.configurationForTest().build();
     LocationStateFactory eager = new LocationStateFactory(cfa, AnalysisDirection.FORWARD, config);
-    LocationStateProvider lazy = new DssLocationStateFactory(cfa, config);
+    LocationStateProvider lazy = new LazyLocationStateFactory(cfa, config);
     CFANode added = new CFANode(cfa.getMainFunction().getFunction());
     assertThat(lazy.getState(added).getLocationNode()).isSameInstanceAs(added);
     assertThat(eager.getState(added).getLocationNode()).isSameInstanceAs(added);
