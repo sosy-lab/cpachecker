@@ -3542,6 +3542,11 @@ cpa.reachdef.stop = "SEP"
 # incomplete analysis with no counterexample checking.
 cpa.reportFalseAsUnknown = false
 
+# Do not report 'True' result, return UNKNOWN instead. Useful for analyses
+# that do not explore the full state space, e.g., bounded analyses that are
+# only used for finding property violations.
+cpa.reportTrueAsUnknown = false
+
 # which merge operator to use for SignCPA
 cpa.sign.merge = "JOIN"
   allowed values: [SEP, JOIN]
