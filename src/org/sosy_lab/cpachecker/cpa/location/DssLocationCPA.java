@@ -18,7 +18,16 @@ import org.sosy_lab.cpachecker.core.interfaces.CPAFactory;
 import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
 import org.sosy_lab.cpachecker.core.interfaces.TransferRelation;
 
-/** Forward location CPA with a lazy state cache for DSS block analyses. */
+/**
+ * Forward location CPA for DSS block analyses that creates its location states on demand.
+ *
+ * <p>DSS creates a separate CPA for every block of the decomposition. With {@link LocationCPA},
+ * each of them would allocate a {@link LocationState} for every node of the whole program in its
+ * {@link LocationStateFactory}, so memory grows with the number of blocks times the number of CFA
+ * nodes, although a block analysis only visits the nodes of its block. This CPA uses a {@link
+ * DssLocationStateFactory} instead. Its states and transfer relation are the same as those of a
+ * forward {@link LocationCPA}, but it does not support BAM or proof checking.
+ */
 public final class DssLocationCPA extends AbstractCPA {
 
   private final LocationStateProvider stateProvider;
