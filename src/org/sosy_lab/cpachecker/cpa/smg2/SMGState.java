@@ -1443,9 +1443,9 @@ public class SMGState
   /**
    * Merge 2 {@link SMGState}s, meaning their SMGs are merged as far as possible or no state is
    * returned if precision loss is too high. This also checks state and SPC equality as far as
-   * necessary to merge the states. pTimeForMergeWithoutPreprocessingAndChecks has only been started
-   * if this method did not return during preprocessing or precondition checks. Whoever calls this
-   * must ensure that pTimeForMergeWithoutPreprocessingAndChecks is stopped. We assume that if
+   * necessary to merge the states. pTimeForMergeWithoutPreprocessingAndChecks measures only the
+   * merge of the memory models: it is started after preprocessing and precondition checks
+   * succeeded, and is always stopped again before this method returns or throws. We assume that if
    * pTimeForMergeWithoutPreprocessingAndChecks is non-empty, this is used as part of the mergeOp
    * and we also increment the # of merge tries after preconditions have been fullfilled as part of
    * merge statistics.
@@ -1526,9 +1526,16 @@ public class SMGState
     }
 
     // The merge must happen on garbage free memory models
-    Optional<MergedSPCAndMergeStatus> maybeNewSPC =
-        thisSanitizedState.memoryModel.merge(
-            otherSanitizedState.memoryModel, maxAllowedPrecisionLoss, machineModel);
+    Optional<MergedSPCAndMergeStatus> maybeNewSPC;
+    try {
+      maybeNewSPC =
+          thisSanitizedState.memoryModel.merge(
+              otherSanitizedState.memoryModel, maxAllowedPrecisionLoss, machineModel);
+    } finally {
+      // Stop the timer on every path out of the merge, also if it throws. Otherwise, the next
+      // merge attempt (e.g., the retry with abstracted states) fails when starting the timer.
+      pTimeForMergeWithoutPreprocessingAndChecks.ifPresent(StatTimer::stopIfRunning);
+    }
 
     if (maybeNewSPC.isEmpty()) {
       return EitherMergedStateAndMergeStatusOrFailureInfo.ofFailedMergeDueToPrecisionLoss();

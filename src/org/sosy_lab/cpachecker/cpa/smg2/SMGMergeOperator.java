@@ -49,25 +49,29 @@ public class SMGMergeOperator implements MergeOperator {
       return stateFromReached;
     }
 
-    StatTimer timeForMergeWithoutPreprocessingAndChecks =
-        statistics.getTimeForMergeWithoutPreprocessingAndChecks();
+    StatTimer totalMergeOperatorTime = statistics.getTotalMergeOperatorTime();
 
     statistics.incrementMergeOperatorCalls();
-    statistics.getTotalMergeOperatorTime().start();
+    totalMergeOperatorTime.start();
 
     // Merging states from equal locations is the most useful. We do not restrict users in this
     // though.
     // Some settings may howver restrict allowed locations:
-    EitherMergedStateAndMergeStatusOrFailureInfo mergeResult =
-        SMGState.mergeStatesWithPostProcessing(
-            newSuccessorState,
-            stateFromReached,
-            mergePolicy,
-            false,
-            Optional.of(timeForMergeWithoutPreprocessingAndChecks));
-
-    timeForMergeWithoutPreprocessingAndChecks.stopIfRunning();
-    statistics.getTotalMergeOperatorTime().stop();
+    EitherMergedStateAndMergeStatusOrFailureInfo mergeResult;
+    try {
+      // The timer for the merge without preprocessing and checks is started and stopped by the
+      // merge itself, once per merge attempt.
+      mergeResult =
+          SMGState.mergeStatesWithPostProcessing(
+              newSuccessorState,
+              stateFromReached,
+              mergePolicy,
+              false,
+              Optional.of(statistics.getTimeForMergeWithoutPreprocessingAndChecks()));
+    } finally {
+      // Stop the timer on every path out of the merge, also if it throws.
+      totalMergeOperatorTime.stopIfRunning();
+    }
 
     if (mergeResult.isMergedSuccessfully()) {
       // The merge is within the bounds of the merge policy, so the merged state replaces the state
