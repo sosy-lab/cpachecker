@@ -28,7 +28,9 @@ import org.sosy_lab.cpachecker.cfa.model.CFANode;
  * node of the program in every block analysis.
  *
  * <p>Unlike {@link LocationStateFactory}, this class supports only the forward direction, has no
- * special handling of thread-cloned nodes, and is not thread-safe.
+ * special handling of thread-cloned nodes, and is not thread-safe. Every {@link DssLocationCPA}
+ * creates its own instance, and DSS keeps every block analysis on the thread that created it, so no
+ * instance is shared between threads.
  */
 @Options(prefix = "cpa.location")
 public final class LazyLocationStateFactory implements LocationStateProvider {
