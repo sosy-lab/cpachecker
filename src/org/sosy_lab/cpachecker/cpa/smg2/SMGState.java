@@ -1475,6 +1475,14 @@ public class SMGState
       return EitherMergedStateAndMergeStatusOrFailureInfo.ofFailedMergeDueToPreconditions();
     }
 
+    // TODO: Merge the constraints as part of the merge procedure:
+    //  1. Investigate what currently happens if the 2 states being merged have equal constraints,
+    //     or diverging constraints for the same symbolic identifiers.
+    //  2. Add a method (if it does not exist yet) that checks at each location where values are
+    //     merged, whether the value is symbolic and whether constraints exist for it, and if yes,
+    //     merges these constraints. The merge rules for constraints are still to be defined.
+    //  3. Carry the new constraints along the merge procedure, either as an explicit argument, or
+    //     as part of the new SPC/SMG.
     SMGState otherSanitizedState = pOtherStateFromReached.removeOldConstraints();
     SMGState thisSanitizedState = removeOldConstraints();
     ConstraintsState thisConstraints = thisSanitizedState.constraintsState;
