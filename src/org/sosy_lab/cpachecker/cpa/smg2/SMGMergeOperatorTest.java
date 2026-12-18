@@ -39,6 +39,9 @@ import org.sosy_lab.cpachecker.util.smg.util.EitherMergedStateAndMergeStatusOrFa
  * ends in 0. The merge status depends only on the minimum lengths of the lists: equal lengths are
  * isomorph, a list with a larger minimum length is entailed in a list with a smaller one, and two
  * variables with opposing entailment are incomparable.
+ *
+ * <p>The only exception are the tests with concrete lists. They check that the merge operator
+ * applies the list abstraction to both states and tries again after a failed merge.
  */
 public class SMGMergeOperatorTest extends SMGCPATest0 {
 
@@ -150,6 +153,50 @@ public class SMGMergeOperatorTest extends SMGCPATest0 {
   }
 
   /**
+   * Concrete lists of distinct lengths cannot be merged as they are. The merge operator then
+   * applies the list abstraction to both states and tries again. This succeeds here, as both lists
+   * are long enough to be abstracted, and the longer list is entailed in the shorter one.
+   */
+  @Test
+  public void concreteListsAreAbstractedAndMergedWithEntailmentAndMergePolicyTest()
+      throws CPAException, InterruptedException {
+    int minLength = smgOptions.getAbstractionOptions().getListAbstractionMinimumLengthThreshold();
+
+    for (MergePolicy policy : ImmutableList.of(MergePolicy.ENTAILMENT, MergePolicy.MERGE)) {
+      SMGState newState = stateWithConcreteListOfLength(minLength + 1);
+      SMGState reachedState = stateWithConcreteListOfLength(minLength);
+      setMergePolicy(newState, policy);
+
+      SMGState resultState = (SMGState) mergeOp.merge(newState, reachedState, null);
+
+      assertWithMessage("Policy %s", policy).that(resultState).isNotSameInstanceAs(reachedState);
+      assertWithMessage("Policy %s", policy).that(resultState).isNotSameInstanceAs(newState);
+      assertThat(resultState.isResultOfMerge()).isTrue();
+      assertThat(getMinLengthsOfAbstractedLists(resultState)).containsExactly(minLength);
+      // The input states are not changed
+      assertThat(getMinLengthsOfAbstractedLists(newState)).isEmpty();
+      assertThat(getMinLengthsOfAbstractedLists(reachedState)).isEmpty();
+      // The new state is not added to the reached-set, so the merged state has to cover it
+      assertThat(newState.isLessOrEqual(resultState)).isTrue();
+    }
+  }
+
+  /**
+   * The abstracted lists of distinct minimum lengths are not isomorph, so the second merge attempt
+   * with the abstracted states must not succeed with ISOMORPHISM_ONLY.
+   */
+  @Test
+  public void concreteListsOfDistinctLengthsAreNotMergedWithIsomorphismOnlyPolicyTest()
+      throws CPAException, InterruptedException {
+    int minLength = smgOptions.getAbstractionOptions().getListAbstractionMinimumLengthThreshold();
+    SMGState newState = stateWithConcreteListOfLength(minLength + 1);
+    SMGState reachedState = stateWithConcreteListOfLength(minLength);
+    setMergePolicy(newState, MergePolicy.ISOMORPHISM_ONLY);
+
+    assertThat(mergeOp.merge(newState, reachedState, null)).isSameInstanceAs(reachedState);
+  }
+
+  /**
    * Asserts that the merge of the two states has the expected merge status, and that the merge
    * operator returns a merged state with abstracted lists of the given minimum lengths for exactly
    * the policies that allow this merge status. For all other policies, the state from the
@@ -214,6 +261,25 @@ public class SMGMergeOperatorTest extends SMGCPATest0 {
       state = addVariablePointingToList(state, variableNames.get(i), pMinLengths[i]);
     }
     return state;
+  }
+
+  /**
+   * Returns a state with one stack variable that points to the first element of a concrete (not
+   * abstracted) singly-linked list with the given number of equal elements, which ends in 0.
+   */
+  private SMGState stateWithConcreteListOfLength(int pLength) throws CPAException {
+    CType pointerType = CPointerType.POINTER_TO_VOID;
+    Value zero = new NumericValue(BigInteger.ZERO);
+
+    // The list builder of the super class works on currentState
+    currentState = getFreshState();
+    Value[] pointersToElements = buildConcreteList(false, sllSize, pLength, false);
+
+    SMGState state =
+        currentState.copyAndAddLocalVariable(numericPointerSizeInBits, VARIABLE_1, pointerType);
+    SMGObject variable = state.getMemoryModel().getStackFrames().peek().getVariable(VARIABLE_1);
+    return state.writeValueWithChecks(
+        variable, zero, numericPointerSizeInBits, pointersToElements[0], pointerType, null);
   }
 
   private SMGState addVariablePointingToList(SMGState pState, String pVariableName, int pMinLength)
