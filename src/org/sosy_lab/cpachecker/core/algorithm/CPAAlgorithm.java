@@ -181,14 +181,6 @@ public class CPAAlgorithm implements Algorithm, StatisticsProvider {
                 + " Useful for incomplete analysis with no counterexample checking.")
     private boolean reportFalseAsUnknown = false;
 
-    @Option(
-        secure = true,
-        description =
-            "Do not report 'True' result, return UNKNOWN instead. Useful for analyses that do not"
-                + " explore the full state space, e.g. bounded analyses that are only used for"
-                + " finding property violations.")
-    private boolean reportTrueAsUnknown = false;
-
     private final ForcedCovering forcedCovering;
 
     private final ConfigurableProgramAnalysis cpa;
@@ -216,8 +208,7 @@ public class CPAAlgorithm implements Algorithm, StatisticsProvider {
 
     @Override
     public CPAAlgorithm newInstance() {
-      return new CPAAlgorithm(
-          cpa, logger, shutdownNotifier, forcedCovering, reportFalseAsUnknown, reportTrueAsUnknown);
+      return new CPAAlgorithm(cpa, logger, shutdownNotifier, forcedCovering, reportFalseAsUnknown);
     }
   }
 
@@ -251,8 +242,7 @@ public class CPAAlgorithm implements Algorithm, StatisticsProvider {
       LogManager logger,
       ShutdownNotifier pShutdownNotifier,
       ForcedCovering pForcedCovering,
-      boolean pIsImprecise,
-      boolean pIsUnsound) {
+      boolean pIsImprecise) {
 
     transferRelation = cpa.getTransferRelation();
     mergeOperator = cpa.getMergeOperator();
@@ -261,7 +251,7 @@ public class CPAAlgorithm implements Algorithm, StatisticsProvider {
     this.logger = logger;
     shutdownNotifier = pShutdownNotifier;
     forcedCovering = pForcedCovering;
-    status = AlgorithmStatus.SOUND_AND_PRECISE.withPrecise(!pIsImprecise).withSound(!pIsUnsound);
+    status = AlgorithmStatus.SOUND_AND_PRECISE.withPrecise(!pIsImprecise);
   }
 
   @Override
