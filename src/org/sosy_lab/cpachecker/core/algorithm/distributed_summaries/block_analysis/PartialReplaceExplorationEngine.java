@@ -10,8 +10,8 @@ package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.block_analy
 
 import static com.google.common.base.Preconditions.checkState;
 import static org.sosy_lab.common.collect.Collections3.transformedImmutableListCopy;
+import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCopy;
 
-import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
@@ -406,8 +406,7 @@ final class PartialReplaceExplorationEngine implements DssExplorationEngine {
       // This is cheap and catches exactly the case that matters: nothing was explored again.
       Postcondition postcondition =
           new Postcondition(
-              FluentIterable.from(toPublish).transform(StateAndPrecision::state).toSet(),
-              pUnreachable);
+              transformedImmutableSetCopy(toPublish, StateAndPrecision::state), pUnreachable);
       if (!postcondition.equals(lastPostcondition)) {
         lastPostcondition = postcondition;
         summaries = analysis.combineSummaries(toPublish);

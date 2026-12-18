@@ -73,7 +73,7 @@ public class PartialReplaceExplorationEngineTest {
       when(analysis.getOptions()).thenReturn(new DssAnalysisOptions(pConfiguration));
       when(dcpa.reset(any())).thenAnswer(i -> i.getArgument(0));
       // the precision of the round, which the engine compares a cached source against
-      when(analysis.combinePrecisions(any())).thenAnswer(i -> roundPrecision);
+      when(analysis.combinePrecisions(any())).thenAnswer(_ -> roundPrecision);
       when(analysis.combineStates(any()))
           .thenAnswer(i -> ImmutableList.copyOf(i.<Collection<AbstractState>>getArgument(0)));
       when(analysis.combineSummaries(any()))
@@ -85,7 +85,7 @@ public class PartialReplaceExplorationEngineTest {
       when(analysis.runBlockAnalysis(any(), any(), any())).thenReturn(result);
     }
 
-    private PartialReplaceExplorationEngine engine() throws InterruptedException {
+    private PartialReplaceExplorationEngine engine() {
       return new PartialReplaceExplorationEngine(analysis, preconditions, conditions);
     }
   }

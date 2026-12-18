@@ -8,6 +8,8 @@
 
 package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.block_analysis;
 
+import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCopy;
+
 import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
@@ -106,10 +108,8 @@ final class PartialReplaceViolationConditionHandler implements DssViolationCondi
   private static boolean sameStates(
       ImmutableList<@NonNull StateAndPrecision> pFirst,
       ImmutableList<@NonNull StateAndPrecision> pSecond) {
-    return FluentIterable.from(pFirst)
-        .transform(StateAndPrecision::state)
-        .toSet()
-        .equals(FluentIterable.from(pSecond).transform(StateAndPrecision::state).toSet());
+    return transformedImmutableSetCopy(pFirst, StateAndPrecision::state)
+        .equals(transformedImmutableSetCopy(pSecond, StateAndPrecision::state));
   }
 
   @Override

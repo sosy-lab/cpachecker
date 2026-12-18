@@ -60,7 +60,10 @@ public class BlockGraphTest {
     int loops = 0;
     for (BlockNode node : adjusted.getNodes()) {
       BlockNode original =
-          graph.getNodes().stream().filter(n -> n.getId().equals(node.getId())).findFirst().get();
+          graph.getNodes().stream()
+              .filter(n -> n.getId().equals(node.getId()))
+              .findFirst()
+              .orElseThrow();
       if (original.getSuccessorIds().contains(original.getId())
           && original.getPredecessorIds().size() > 1) {
         loops++;

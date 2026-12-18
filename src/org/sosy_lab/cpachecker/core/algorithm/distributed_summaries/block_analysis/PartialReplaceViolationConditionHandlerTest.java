@@ -52,12 +52,11 @@ public class PartialReplaceViolationConditionHandlerTest {
     when(analysis.statistics()).thenReturn(new DssSingleWorkerStatistics("test-block"));
     when(analysis.precisionsCoveredBy(any(), any())).thenReturn(true);
     when(analysis.violationConditionEqual(any(), any()))
-        .thenAnswer(
-            invocation -> {
-              AbstractState condition1 = invocation.getArgument(0);
-              AbstractState condition2 = invocation.getArgument(1);
-              return condition1 == condition2 || equal.containsEntry(condition1, condition2);
-            });
+        .thenAnswer(invocation -> {
+          AbstractState condition1 = invocation.getArgument(0);
+          AbstractState condition2 = invocation.getArgument(1);
+          return condition1 == condition2 || equal.containsEntry(condition1, condition2);
+        });
     handler = new PartialReplaceViolationConditionHandler(analysis);
   }
 

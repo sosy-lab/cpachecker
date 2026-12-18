@@ -59,12 +59,11 @@ public class PartialReplacePreconditionHandlerTest {
     when(block.getPredecessorIds()).thenReturn(ImmutableSet.of(A, B, C));
     when(analysis.shouldProceedForward(any())).thenReturn(DssMessageProcessing.proceed());
     when(analysis.statesEqual(any(), any()))
-        .thenAnswer(
-            invocation -> {
-              Collection<StateAndPrecision> states1 = invocation.getArgument(0);
-              Collection<StateAndPrecision> states2 = invocation.getArgument(1);
-              return allMatched(states1, states2, false) && allMatched(states2, states1, false);
-            });
+        .thenAnswer(invocation -> {
+          Collection<StateAndPrecision> states1 = invocation.getArgument(0);
+          Collection<StateAndPrecision> states2 = invocation.getArgument(1);
+          return allMatched(states1, states2, false) && allMatched(states2, states1, false);
+        });
     when(analysis.precisionsCoveredBy(any(), any())).thenReturn(true);
     when(analysis.allCovered(any(), any()))
         .thenAnswer(
@@ -76,13 +75,11 @@ public class PartialReplacePreconditionHandlerTest {
       Collection<StateAndPrecision> pCandidates,
       boolean pCoverage) {
     return pStates.stream()
-        .allMatch(
-            s ->
-                pCandidates.stream()
-                    .anyMatch(
-                        c ->
-                            s.state() == c.state()
-                                || (pCoverage && subsumedBy.containsEntry(s.state(), c.state()))));
+        .allMatch(s ->
+            pCandidates.stream()
+                .anyMatch(c ->
+                    s.state() == c.state()
+                        || (pCoverage && subsumedBy.containsEntry(s.state(), c.state()))));
   }
 
   private AbstractState state() {
