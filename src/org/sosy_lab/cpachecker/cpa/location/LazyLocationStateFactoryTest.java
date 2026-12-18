@@ -26,41 +26,55 @@ import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
 import org.sosy_lab.cpachecker.util.test.TestCfaUtils;
 import org.sosy_lab.cpachecker.util.test.TestUtils;
 
-public class DssLocationCPATest {
+public class LazyLocationStateFactoryTest {
+
+  private static final String PROGRAM = "void f(void) {} int main(void) { f(); return 0; }";
+
+  private static Configuration config(boolean pLazy, boolean pFollowCalls) throws Exception {
+    return TestUtils.configurationForTest()
+        .setOption("cpa.location.lazyStates", Boolean.toString(pLazy))
+        .setOption("cpa.location.followFunctionCalls", Boolean.toString(pFollowCalls))
+        .build();
+  }
 
   @Test
-  public void lazyStatesPreserveTransfersAndCallFollowing() throws Exception {
-    CFA cfa = TestCfaUtils.makeCfaFromString("void f(void) {} int main(void) { f(); return 0; }");
+  public void lazyStatesEqualEagerStatesInBothDirections() throws Exception {
+    CFA cfa = TestCfaUtils.makeCfaFromString(PROGRAM);
     for (boolean followCalls : new boolean[] {true, false}) {
-      Configuration config =
-          TestUtils.configurationForTest()
-              .setOption("cpa.location.followFunctionCalls", Boolean.toString(followCalls))
-              .build();
-      LocationCPA eager = LocationCPA.create(cfa, config);
-      DssLocationCPA lazy =
-          (DssLocationCPA)
-              DssLocationCPA.factory()
-                  .setConfiguration(config)
-                  .set(cfa, CFA.class)
-                  .createInstance();
-      assertThat(lazy.getStateProvider()).isInstanceOf(LazyLocationStateFactory.class);
-      LocationTransferRelationBackwards backwards =
-          new LocationTransferRelationBackwards(lazy.getStateProvider());
+      LocationCPA eager = LocationCPA.create(cfa, config(false, followCalls));
+      LocationCPA lazy = LocationCPA.create(cfa, config(true, followCalls));
+      LocationCPABackwards eagerBackwards =
+          LocationCPABackwards.create(cfa, config(false, followCalls));
+      LocationCPABackwards lazyBackwards =
+          LocationCPABackwards.create(cfa, config(true, followCalls));
+      assertThat(eager.getStateFactory()).isInstanceOf(LocationStateFactory.class);
+      assertThat(lazy.getStateFactory()).isInstanceOf(LazyLocationStateFactory.class);
+      assertThat(lazyBackwards.getStateFactory()).isInstanceOf(LazyLocationStateFactory.class);
+
       for (CFANode node : cfa.nodes()) {
         LocationState state = lazy.getInitialState(node, StateSpacePartition.getDefaultPartition());
         LocationState original = eager.getStateFactory().getState(node);
-        assertThat(state).isSameInstanceAs(lazy.getStateProvider().getState(node));
+        assertThat(state).isEqualTo(original);
+        assertThat(state).isSameInstanceAs(lazy.getStateFactory().getState(node));
         assertThat(state.getOutgoingEdges()).containsExactlyElementsIn(original.getOutgoingEdges());
         assertThat(state.getIncomingEdges()).containsExactlyElementsIn(original.getIncomingEdges());
+
+        LocationState backwards = lazyBackwards.getStateFactory().getState(node);
+        LocationState originalBackwards = eagerBackwards.getStateFactory().getState(node);
+        assertThat(backwards.getClass()).isEqualTo(originalBackwards.getClass());
+        assertThat(backwards.getOutgoingEdges())
+            .containsExactlyElementsIn(originalBackwards.getOutgoingEdges());
+
         for (CFAEdge edge : node.getAllLeavingEdges()) {
-          LocationState successor = lazy.getStateProvider().getState(edge.getSuccessor());
+          LocationState successor = lazy.getStateFactory().getState(edge.getSuccessor());
           assertThat(
                   lazy.getTransferRelation()
                       .getAbstractSuccessorsForEdge(state, SingletonPrecision.getInstance(), edge))
               .containsExactly(successor);
           assertThat(
-                  backwards.getAbstractSuccessorsForEdge(
-                      successor, SingletonPrecision.getInstance(), edge))
+                  new LocationTransferRelationBackwards(lazy.getStateFactory())
+                      .getAbstractSuccessorsForEdge(
+                          successor, SingletonPrecision.getInstance(), edge))
               .containsExactly(state);
         }
       }
@@ -69,15 +83,10 @@ public class DssLocationCPATest {
 
   @Test
   public void serializesLazyStatesInBothMessageDirections() throws Exception {
-    CFA cfa = TestCfaUtils.makeCfaFromString("void f(void) {} int main(void) { f(); return 0; }");
-    DssLocationCPA cpa =
-        (DssLocationCPA)
-            DssLocationCPA.factory()
-                .setConfiguration(TestUtils.configurationForTest().build())
-                .set(cfa, CFA.class)
-                .createInstance();
+    CFA cfa = TestCfaUtils.makeCfaFromString(PROGRAM);
+    LocationCPA cpa = LocationCPA.create(cfa, config(true, true));
     for (CFANode node : cfa.nodes()) {
-      LocationState state = cpa.getStateProvider().getState(node);
+      LocationState state = cpa.getStateFactory().getState(node);
       for (DssMessageType type :
           new DssMessageType[] {
             DssMessageType.POST_CONDITION, DssMessageType.VIOLATION_CONDITION,
@@ -97,7 +106,8 @@ public class DssLocationCPATest {
     // Copying gives the CFA new IDs, leaving the original main node below its maximum ID.
     Configuration config = TestUtils.configurationForTest().build();
     LocationStateFactory eager = new LocationStateFactory(cfa, AnalysisDirection.FORWARD, config);
-    LocationStateProvider lazy = new LazyLocationStateFactory(cfa, config);
+    LocationStateProvider lazy =
+        new LazyLocationStateFactory(cfa, AnalysisDirection.FORWARD, config);
     CFANode missing = original.getMainFunction();
     assertThrows(NullPointerException.class, () -> eager.getState(missing));
     assertThrows(NullPointerException.class, () -> lazy.getState(missing));
@@ -108,7 +118,8 @@ public class DssLocationCPATest {
     CFA cfa = TestCfaUtils.makeCfaFromString("int main(void) { return 0; }");
     Configuration config = TestUtils.configurationForTest().build();
     LocationStateFactory eager = new LocationStateFactory(cfa, AnalysisDirection.FORWARD, config);
-    LocationStateProvider lazy = new LazyLocationStateFactory(cfa, config);
+    LocationStateProvider lazy =
+        new LazyLocationStateFactory(cfa, AnalysisDirection.FORWARD, config);
     CFANode added = new CFANode(cfa.getMainFunction().getFunction());
     assertThat(lazy.getState(added).getLocationNode()).isSameInstanceAs(added);
     assertThat(eager.getState(added).getLocationNode()).isSameInstanceAs(added);

@@ -13,7 +13,8 @@ import org.sosy_lab.cpachecker.cfa.model.CFANode;
 /**
  * Provides the location state for a CFA node. This lets the location transfer relations work with
  * different strategies for creating states, for example eagerly for all nodes as in {@link
- * LocationStateFactory} or on demand as in {@link LazyLocationStateFactory}.
+ * LocationStateFactory} or on demand as in {@link LazyLocationStateFactory}. The option {@code
+ * cpa.location.lazyStates} chooses which one the location CPAs use.
  *
  * <p>Implementations do not have to return the same instance for repeated calls with the same node.
  * {@link LocationState} implements {@link LocationState#equals(Object)}, so callers must not rely

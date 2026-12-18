@@ -44,7 +44,6 @@ import org.sosy_lab.cpachecker.cpa.callstack.CallstackCPA;
 import org.sosy_lab.cpachecker.cpa.callstack.DssCallstackCPA;
 import org.sosy_lab.cpachecker.cpa.composite.CompositeCPA;
 import org.sosy_lab.cpachecker.cpa.functionpointer.FunctionPointerCPA;
-import org.sosy_lab.cpachecker.cpa.location.DssLocationCPA;
 import org.sosy_lab.cpachecker.cpa.location.LocationCPA;
 import org.sosy_lab.cpachecker.cpa.predicate.PredicateCPA;
 import org.sosy_lab.cpachecker.exceptions.CPATransferException;
@@ -245,12 +244,6 @@ public class DssFactory {
               pMessageFactory,
               pLogManager,
               pShutdownNotifier);
-      case DssLocationCPA locationCPA ->
-          new DistributedLocationCPA(
-              locationCPA,
-              locationCPA.getStateProvider(),
-              pBlockNode,
-              TypeAndLocationCache.getOrCreateLocationMapping(pCFA));
       case LocationCPA locationCPA ->
           distribute(
               locationCPA, pBlockNode, TypeAndLocationCache.getOrCreateLocationMapping(pCFA));
@@ -268,8 +261,7 @@ public class DssFactory {
 
   private static DistributedConfigurableProgramAnalysis distribute(
       LocationCPA pLocationCPA, BlockNode pNode, BiMap<Integer, CFANode> pNodeMap) {
-    return new DistributedLocationCPA(
-        pLocationCPA, pLocationCPA.getStateFactory(), pNode, pNodeMap);
+    return new DistributedLocationCPA(pLocationCPA, pNode, pNodeMap);
   }
 
   private static DistributedConfigurableProgramAnalysis distribute(
