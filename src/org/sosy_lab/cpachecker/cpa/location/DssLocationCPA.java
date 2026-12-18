@@ -21,7 +21,7 @@ import org.sosy_lab.cpachecker.core.interfaces.TransferRelation;
 /** Forward location CPA with a lazy state cache for DSS block analyses. */
 public final class DssLocationCPA extends AbstractCPA {
 
-  private final CachedLocationStateProvider stateProvider;
+  private final LocationStateProvider stateProvider;
   private final TransferRelation transferRelation;
 
   public static CPAFactory factory() {
@@ -44,7 +44,7 @@ public final class DssLocationCPA extends AbstractCPA {
     return transferRelation;
   }
 
-  public CachedLocationStateProvider getStateProvider() {
+  public LocationStateProvider getStateProvider() {
     return stateProvider;
   }
 }

@@ -25,7 +25,7 @@ import org.sosy_lab.cpachecker.core.AnalysisDirection;
 import org.sosy_lab.cpachecker.cpa.location.LocationState.BackwardsLocationState;
 
 @Options(prefix = "cpa.location")
-public class LocationStateFactory implements CachedLocationStateProvider {
+public class LocationStateFactory implements LocationStateProvider {
 
   private final LocationState[] states;
   // Thread-cloned nodes are created after the initial CFA has been indexed above.

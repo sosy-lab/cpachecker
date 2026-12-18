@@ -22,7 +22,7 @@ import org.sosy_lab.cpachecker.cfa.model.CFANode;
 
 /** Allocates location states only for nodes visited by a DSS block analysis. */
 @Options(prefix = "cpa.location")
-public final class DssLocationStateFactory implements CachedLocationStateProvider {
+public final class DssLocationStateFactory implements LocationStateProvider {
 
   private final ImmutableSortedSet<CFANode> nodes;
   private final Map<CFANode, LocationState> states = new HashMap<>();
