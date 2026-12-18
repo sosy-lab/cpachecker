@@ -99,6 +99,9 @@ public class PredicateViolationConditionOperator
    * Adds the pointer-target set the forward analysis built up to {@code pStart} to the context of
    * {@code pFormula}. The forward state knows which bases exist and which fields are tracked; the
    * backward walk that starts there needs the same knowledge to encode accesses to them.
+   *
+   * <p>The facts about equal strings and zeroed memory are dropped, because they refer to the SSA
+   * indices and allocations of the forward path formula.
    */
   private PathFormula withPointerTargetSetOf(ARGState pStart, PathFormula pFormula)
       throws InterruptedException {
@@ -107,7 +110,7 @@ public class PredicateViolationConditionOperator
     if (predicateState == null) {
       return pFormula;
     }
-    PointerTargetSet forward = predicateState.getPathFormula().getPointerTargetSet();
+    PointerTargetSet forward = predicateState.getPathFormula().getPointerTargetSet().withoutFacts();
     SSAMapBuilder ssa = pFormula.getSsa().builder();
     PointerTargetSet merged =
         backwardManager.mergePts(pFormula.getPointerTargetSet(), forward, ssa);

@@ -9,6 +9,7 @@
 package org.sosy_lab.cpachecker.cpa.value;
 
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ArrayListMultimap;
 import com.google.common.collect.FluentIterable;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.ImmutableList;
@@ -229,7 +230,7 @@ public class ToValuePrecisionConverter implements Statistics {
       logger.logUserException(
           Level.WARNING, e, "Could not read witness from file named " + pWitnessFile);
     }
-    return ImmutableListMultimap.of();
+    return ArrayListMultimap.create();
   }
 
   private Iterable<MemoryLocation> extractMemoryLocationsFromLeaves(
@@ -239,10 +240,9 @@ public class ToValuePrecisionConverter implements Statistics {
                 .depthFirstPreOrder(pExpressionTree))
         .filter(node -> node instanceof LeafExpression)
         .transform(leaf -> ((LeafExpression<AExpression>) leaf).getExpression())
-        .transformAndConcat(
-            expr ->
-                CFAUtils.getIdExpressionsOfExpression(expr)
-                    .transform(var -> MemoryLocation.forDeclaration(var.getDeclaration())));
+        .transformAndConcat(expr ->
+            CFAUtils.getIdExpressionsOfExpression(expr)
+                .transform(var -> MemoryLocation.forDeclaration(var.getDeclaration())));
   }
 
   public Multimap<CFANode, MemoryLocation> convertPredPrecToVariableTrackingPrec(
@@ -542,13 +542,12 @@ public class ToValuePrecisionConverter implements Statistics {
       final Collection<CFAEdge> pRelevantEdges,
       boolean extractDefinitions) {
     return FluentIterable.from(pDepGraph.getNodes())
-        .filter(
-            node ->
-                (extractDefinitions
-                        ? pDepGraph.getDefs(node).contains(pVar)
-                        : pDepGraph.getUses(node).contains(pVar))
-                    && (relevantProperties.isEmpty()
-                        || pRelevantEdges.contains(node.getStatement().orElse(dummyEdge))))
+        .filter(node ->
+            (extractDefinitions
+                    ? pDepGraph.getDefs(node).contains(pVar)
+                    : pDepGraph.getUses(node).contains(pVar))
+                && (relevantProperties.isEmpty()
+                    || pRelevantEdges.contains(node.getStatement().orElse(dummyEdge))))
         .toList();
   }
 

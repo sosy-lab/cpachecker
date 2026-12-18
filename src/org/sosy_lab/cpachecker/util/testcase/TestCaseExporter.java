@@ -12,9 +12,9 @@ import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Predicate;
 import com.google.common.base.Predicates;
-import com.google.common.collect.HashMultimap;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.Multimap;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.io.IOException;
@@ -493,12 +493,12 @@ public class TestCaseExporter {
     return formatter.convertToOutput(inputs);
   }
 
-  private Multimap<ARGState, CFAEdgeWithAssumptions> getValueMap(
+  private ImmutableSetMultimap<ARGState, CFAEdgeWithAssumptions> getValueMap(
       CounterexampleInfo pCounterexampleInfo) {
     if (pCounterexampleInfo.isPreciseCounterExample()) {
       return pCounterexampleInfo.getExactVariableValues();
     } else {
-      return HashMultimap.create();
+      return ImmutableSetMultimap.of();
     }
   }
 }

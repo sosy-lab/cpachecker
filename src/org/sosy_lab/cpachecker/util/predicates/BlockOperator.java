@@ -271,8 +271,6 @@ public class BlockOperator {
       return explicitAbstractionNodes.isEmpty();
     }
     return !alwaysAtFunctions
-        && !alwaysAtFunctionHeads
-        && alwaysAtGivenNodes.isEmpty()
         && !alwaysAtEntryFunctionHead
         && !alwaysAtFunctionCallNodes
         && !alwaysAtLoops
@@ -289,6 +287,11 @@ public class BlockOperator {
         && !alwaysAtFunctionExit;
   }
 
+  /** Whether every location is a block end (single-block encoding). */
+  public boolean isSingleBlockEncoding() {
+    return !alwaysAndOnlyAtExplicitNodes && threshold == 1;
+  }
+
   protected boolean isJoinNode(CFANode pSuccLoc) {
     return pSuccLoc.getNumEnteringEdges() > 1;
   }
@@ -299,17 +302,14 @@ public class BlockOperator {
 
   protected boolean isLoopHead(CFANode succLoc) {
     checkState(loopHeads != null, "Missing loop information");
-    return loopHeads.contains(succLoc);
+    CFANode originalNode = succLoc.getOriginal();
+    return loopHeads.contains(succLoc)
+        || (originalNode != succLoc && loopHeads.contains(originalNode));
   }
 
   protected boolean isFunctionCall(CFANode succLoc) {
     return isFunctionHead(succLoc)
         || (succLoc.getEnteringSummaryEdge() != null); // function return edge
-  }
-
-  /** Whether the nodes given to {@link #setExplicitAbstractionNodes} are abstraction locations. */
-  public boolean usesExplicitAbstractionNodes() {
-    return alwaysAndOnlyAtExplicitNodes || alwaysAtExplicitNodes;
   }
 
   public void setExplicitAbstractionNodes(ImmutableSet<CFANode> pNodes) {

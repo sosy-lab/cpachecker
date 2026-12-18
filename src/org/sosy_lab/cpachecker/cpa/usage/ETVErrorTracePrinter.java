@@ -97,14 +97,12 @@ public class ETVErrorTracePrinter extends ErrorTracePrinter {
         writer = Files.newBufferedWriter(name.toPath(), Charset.defaultCharset());
       }
 
-      if (id instanceof StructureFieldIdentifier) {
-        writer.append("###\n");
-      } else if (id instanceof GlobalVariableIdentifier) {
-        writer.append("#\n");
-      } else if (id instanceof LocalVariableIdentifier localVariableIdentifier) {
-        writer.append("##" + localVariableIdentifier.getFunction() + "\n");
-      } else {
-        logger.log(Level.WARNING, "What is it? " + id);
+      switch (id) {
+        case StructureFieldIdentifier _ -> writer.append("###\n");
+        case GlobalVariableIdentifier _ -> writer.append("#\n");
+        case LocalVariableIdentifier localVariableIdentifier ->
+            writer.append("##" + localVariableIdentifier.getFunction() + "\n");
+        default -> logger.log(Level.WARNING, "What is it? " + id);
       }
       writer.append(id.getDereference() + "\n");
       writer.append(id.getType().toASTString(id.getName()) + "\n");

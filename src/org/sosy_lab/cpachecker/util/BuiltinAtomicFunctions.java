@@ -413,6 +413,14 @@ public final class BuiltinAtomicFunctions {
       };
     }
 
+    /** Whether this builtin both reads and writes its target in a single step. */
+    public boolean isReadModifyWrite() {
+      return switch (operationType) {
+        case EXCHANGE, CMP_XCHG, FETCH_OP, OP_FETCH, TEST_AND_SET -> true;
+        case LOAD, STORE, CLEAR, FENCE -> false;
+      };
+    }
+
     private static final ImmutableMap<String, CAtomicOperations> BY_REPRESENTATION =
         Maps.uniqueIndex(Arrays.asList(values()), CAtomicOperations::getRepresentation);
 
@@ -427,12 +435,23 @@ public final class BuiltinAtomicFunctions {
           .map(CAtomicOperations::getRepresentation)
           .collect(ImmutableSet.toImmutableSet());
 
+  private static final ImmutableSet<String> READ_MODIFY_WRITE_FUNCTIONS =
+      Arrays.stream(CAtomicOperations.values())
+          .filter(CAtomicOperations::isReadModifyWrite)
+          .map(CAtomicOperations::getRepresentation)
+          .collect(ImmutableSet.toImmutableSet());
+
   /**
    * The names of the atomic builtins that have a side effect, cf. {@link
    * CAtomicOperations#hasSideEffect}.
    */
   public static ImmutableSet<String> getSideEffectFunctionNames() {
     return SIDE_EFFECT_FUNCTIONS;
+  }
+
+  /** Names of the atomic builtins that both read and write their target in a single step. */
+  public static ImmutableSet<String> getReadModifyWriteFunctionNames() {
+    return READ_MODIFY_WRITE_FUNCTIONS;
   }
 
   /** Check whether a given function name identifies an atomic builtin that CPAchecker encodes. */
@@ -539,16 +558,15 @@ public final class BuiltinAtomicFunctions {
    */
   public static Optional<CType> getType(String pFunctionName) {
     return CAtomicOperations.fromString(pFunctionName)
-        .flatMap(
-            operation ->
-                switch (operation.getOperationType()) {
-                  // the generic load and exchange write their result through a pointer instead of
-                  // returning it
-                  case STORE, CLEAR, FENCE -> Optional.of(CVoidType.VOID);
-                  case LOAD, EXCHANGE ->
-                      operation.isGeneric() ? Optional.of(CVoidType.VOID) : Optional.empty();
-                  case CMP_XCHG, TEST_AND_SET -> Optional.of(CNumericTypes.BOOL);
-                  case FETCH_OP, OP_FETCH -> Optional.empty();
-                });
+        .flatMap(operation ->
+            switch (operation.getOperationType()) {
+              // the generic load and exchange write their result through a pointer instead of
+              // returning it
+              case STORE, CLEAR, FENCE -> Optional.of(CVoidType.VOID);
+              case LOAD, EXCHANGE ->
+                  operation.isGeneric() ? Optional.of(CVoidType.VOID) : Optional.empty();
+              case CMP_XCHG, TEST_AND_SET -> Optional.of(CNumericTypes.BOOL);
+              case FETCH_OP, OP_FETCH -> Optional.empty();
+            });
   }
 }

@@ -34,7 +34,7 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decompositio
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.DssMessageProcessing;
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.distributed_block_cpa.DeserializeBlockStateOperator;
 import org.sosy_lab.cpachecker.core.specification.Specification;
-import org.sosy_lab.cpachecker.cpa.pathrestriction.SegmentedPaths;
+import org.sosy_lab.cpachecker.cpa.pathrestriction.DecisionGraph;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
 import org.sosy_lab.cpachecker.util.CPAs;
 import org.sosy_lab.java_smt.api.SolverException;
@@ -149,23 +149,27 @@ public class DssAnalysisWorker extends DssWorker implements AutoCloseable {
     messageFactory = pMessageFactory;
     workerStats = pWorkerStatistics.createWorkerStats(pId);
     analysis =
-        new CreateOrRetrieveThreadLocalAnalysis(
-            () ->
-                new DssBlockAnalysis(
-                    logger,
-                    pBlock,
-                    pCFA,
-                    pSpecification,
-                    forwardConfiguration,
-                    pOptions,
-                    pMessageFactory,
-                    pShutdownManager,
-                    workerStats));
+        new CreateOrRetrieveThreadLocalAnalysis(() ->
+            new DssBlockAnalysis(
+                logger,
+                pBlock,
+                pCFA,
+                pSpecification,
+                forwardConfiguration,
+                pOptions,
+                pMessageFactory,
+                pShutdownManager,
+                workerStats));
   }
 
   public Collection<DssMessage> runInitialAnalysis()
       throws CPAException, SolverException, InterruptedException {
-    return analysis.getDssBlockAnalysis().runInitialAnalysis();
+    workerStats.startBusy();
+    try {
+      return analysis.getDssBlockAnalysis().runInitialAnalysis();
+    } finally {
+      workerStats.stopBusy();
+    }
   }
 
   /**
@@ -183,6 +187,15 @@ public class DssAnalysisWorker extends DssWorker implements AutoCloseable {
    */
   @Override
   public Collection<DssMessage> processMessage(DssMessage message) {
+    workerStats.startBusy();
+    try {
+      return storeAndExplore(message);
+    } finally {
+      workerStats.stopBusy();
+    }
+  }
+
+  private Collection<DssMessage> storeAndExplore(DssMessage message) {
     Collection<DssMessage> messages = store(message);
     if (shutdown
         || retired
@@ -269,15 +282,20 @@ public class DssAnalysisWorker extends DssWorker implements AutoCloseable {
   @CanIgnoreReturnValue
   public DssMessageProcessing storeMessage(DssMessage message)
       throws SolverException, InterruptedException, CPAException {
-    return switch (message.getType()) {
-      case RESULT, EXCEPTION, WITNESS -> DssMessageProcessing.stop();
-      case VIOLATION_CONDITION ->
-          analysis
-              .getDssBlockAnalysis()
-              .storeViolationCondition((DssViolationConditionMessage) message);
-      case POST_CONDITION ->
-          analysis.getDssBlockAnalysis().storePrecondition((DssPostConditionMessage) message);
-    };
+    workerStats.startBusy();
+    try {
+      return switch (message.getType()) {
+        case RESULT, EXCEPTION, WITNESS -> DssMessageProcessing.stop();
+        case VIOLATION_CONDITION ->
+            analysis
+                .getDssBlockAnalysis()
+                .storeViolationCondition((DssViolationConditionMessage) message);
+        case POST_CONDITION ->
+            analysis.getDssBlockAnalysis().storePrecondition((DssPostConditionMessage) message);
+      };
+    } finally {
+      workerStats.stopBusy();
+    }
   }
 
   @Override
@@ -302,7 +320,7 @@ public class DssAnalysisWorker extends DssWorker implements AutoCloseable {
         case VIOLATION_CONDITION -> {
           if (block.getPredecessorIds().isEmpty()) {
             String violationPathString = message.extractBlockStateWitnessString();
-            SegmentedPaths violationPath =
+            DecisionGraph violationPath =
                 DeserializeBlockStateOperator.parseWitness(violationPathString).witness();
             broadcaster.broadcastToAll(
                 messageFactory.createDssResultMessage(getId(), Result.FALSE));
@@ -324,7 +342,7 @@ public class DssAnalysisWorker extends DssWorker implements AutoCloseable {
 
   public void broadcastInitialMessages()
       throws CPAException, SolverException, InterruptedException {
-    broadcast(analysis.getDssBlockAnalysis().runInitialAnalysis());
+    broadcast(runInitialAnalysis());
     retired =
         retireTerminalBlocks
             && block.getSuccessorIds().isEmpty()

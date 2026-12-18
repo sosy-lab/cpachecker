@@ -51,7 +51,9 @@ public class DssSingleWorkerStatistics implements Statistics {
     SOURCE_NEW_CONDITIONS("source cache misses: new conditions", false),
     SOURCE_CACHE_HIT("source cache hits", false),
     SPECULATIVE_ANALYSES("speculative block analyses", false),
-    CONDITION_CHECKS("conditions submitted to block analyses", false);
+    CONDITION_CHECKS("conditions submitted to block analyses", false),
+    REMOVE_COVERED_TIME("time spent removing covered summaries", true),
+    BUSY_CPU_TIME("worker busy CPU time", true);
 
     private final String label;
     private final boolean formatAsTime;
@@ -89,6 +91,10 @@ public class DssSingleWorkerStatistics implements Statistics {
 
   private final String blockId;
 
+  private final DssThreadCpuTimer serializationTime =
+      new DssThreadCpuTimer(StatisticsKey.SERIALIZATION_TIME.getLabel());
+  private final DssThreadCpuTimer deserializationTime =
+      new DssThreadCpuTimer(StatisticsKey.DESERIALIZATION_TIME.getLabel());
   private final DssThreadCpuTimer storeViolationConditionStatesTime =
       new DssThreadCpuTimer(StatisticsKey.STORE_VIOLATION_CONDITION_STATES_TIME.getLabel());
   private final DssThreadCpuTimer storePreconditionStatesTime =
@@ -99,6 +105,11 @@ public class DssSingleWorkerStatistics implements Statistics {
       new DssThreadCpuTimer(StatisticsKey.COVERAGE_TIME.getLabel());
   private final DssThreadCpuTimer violationConditionTime =
       new DssThreadCpuTimer(StatisticsKey.VIOLATION_CONDITION_TIME.getLabel());
+  private final DssThreadCpuTimer removeCoveredTime =
+      new DssThreadCpuTimer(StatisticsKey.REMOVE_COVERED_TIME.getLabel());
+
+  private final DssThreadCpuTimer busyCpuTime =
+      new DssThreadCpuTimer(StatisticsKey.BUSY_CPU_TIME.getLabel());
 
   private @Nullable DssBlockAnalysisStatistics dcpaStatistics;
 
@@ -153,6 +164,14 @@ public class DssSingleWorkerStatistics implements Statistics {
     analysisStatistics = pAnalysisStatistics;
   }
 
+  public DssThreadCpuTimer getSerializationTimer() {
+    return serializationTime;
+  }
+
+  public DssThreadCpuTimer getDeserializationTimer() {
+    return deserializationTime;
+  }
+
   public DssThreadCpuTimer getBlockAnalysisTimer() {
     return blockAnalysisTime;
   }
@@ -201,6 +220,18 @@ public class DssSingleWorkerStatistics implements Statistics {
     return serializedStatesSize;
   }
 
+  public DssThreadCpuTimer getRemoveCoveredTimer() {
+    return removeCoveredTime;
+  }
+
+  public void startBusy() {
+    busyCpuTime.start();
+  }
+
+  public void stopBusy() {
+    busyCpuTime.stop();
+  }
+
   public @Nullable DssBlockAnalysisStatistics getDcpaStatistics() {
     return dcpaStatistics;
   }
@@ -214,10 +245,8 @@ public class DssSingleWorkerStatistics implements Statistics {
           dcpaStatistics != null ? dcpaStatistics.getDeserializationCount().getUpdateCount() : 0;
       case PROCEED_COUNT ->
           dcpaStatistics != null ? dcpaStatistics.getProceedCount().getUpdateCount() : 0;
-      case SERIALIZATION_TIME ->
-          dcpaStatistics != null ? dcpaStatistics.getSerializationTime().nanos() : 0;
-      case DESERIALIZATION_TIME ->
-          dcpaStatistics != null ? dcpaStatistics.getDeserializationTime().nanos() : 0;
+      case SERIALIZATION_TIME -> serializationTime.nanos();
+      case DESERIALIZATION_TIME -> deserializationTime.nanos();
       case PROCEED_TIME -> dcpaStatistics != null ? dcpaStatistics.getProceedTime().nanos() : 0;
       case BLOCK_ANALYSIS_COUNT -> blockAnalysisCount.getUpdateCount();
       case BLOCK_ANALYSIS_TIME -> blockAnalysisTime.nanos();
@@ -238,6 +267,8 @@ public class DssSingleWorkerStatistics implements Statistics {
       case SOURCE_CACHE_HIT -> sourceCacheHits;
       case SPECULATIVE_ANALYSES -> speculativeAnalyses;
       case CONDITION_CHECKS -> conditionChecks;
+      case REMOVE_COVERED_TIME -> removeCoveredTime.nanos();
+      case BUSY_CPU_TIME -> busyCpuTime.nanos();
     };
   }
 
@@ -260,17 +291,14 @@ public class DssSingleWorkerStatistics implements Statistics {
               StatisticsKey.PROCEED_COUNT.getLabel(),
               dcpaStatistics.getProceedCount().getUpdateCount())
           .put(
-              StatisticsKey.SERIALIZATION_TIME.getLabel(),
-              formatNanos(dcpaStatistics.getSerializationTime().nanos()))
-          .put(
-              StatisticsKey.DESERIALIZATION_TIME.getLabel(),
-              formatNanos(dcpaStatistics.getDeserializationTime().nanos()))
-          .put(
               StatisticsKey.PROCEED_TIME.getLabel(),
               formatNanos(dcpaStatistics.getProceedTime().nanos()));
     }
 
     writer
+        .put(StatisticsKey.SERIALIZATION_TIME.getLabel(), formatNanos(serializationTime.nanos()))
+        .put(
+            StatisticsKey.DESERIALIZATION_TIME.getLabel(), formatNanos(deserializationTime.nanos()))
         .put(StatisticsKey.BLOCK_ANALYSIS_COUNT.getLabel(), blockAnalysisCount.getUpdateCount())
         .put(StatisticsKey.BLOCK_ANALYSIS_TIME.getLabel(), formatNanos(blockAnalysisTime.nanos()))
         .put(
@@ -300,7 +328,9 @@ public class DssSingleWorkerStatistics implements Statistics {
         .put(StatisticsKey.SOURCE_NEW_CONDITIONS.getLabel(), newConditions)
         .put(StatisticsKey.SOURCE_CACHE_HIT.getLabel(), sourceCacheHits)
         .put(StatisticsKey.SPECULATIVE_ANALYSES.getLabel(), speculativeAnalyses)
-        .put(StatisticsKey.CONDITION_CHECKS.getLabel(), conditionChecks);
+        .put(StatisticsKey.CONDITION_CHECKS.getLabel(), conditionChecks)
+        .put(StatisticsKey.REMOVE_COVERED_TIME.getLabel(), formatNanos(removeCoveredTime.nanos()))
+        .put(StatisticsKey.BUSY_CPU_TIME.getLabel(), formatNanos(busyCpuTime.nanos()));
     out.print(analysisStatistics);
   }
 

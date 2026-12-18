@@ -111,7 +111,7 @@ abstract class GlobalPointerState {
       ImmutableSet<MemoryLocation> pAddressedVariables,
       CExpression pExpression) {
 
-    Set<MemoryLocation> possiblePointees = null;
+    ImmutableSet<MemoryLocation> possiblePointees = null;
 
     if (pPointerState != null) {
       possiblePointees = ReachingDefUtils.possiblePointees(pExpression, pPointerState);
@@ -122,8 +122,6 @@ abstract class GlobalPointerState {
     }
 
     if (isPointerUnknown(possiblePointees)) {
-
-      possiblePointees = new HashSet<>();
 
       if (!pAddressedVariables.isEmpty()) {
         possiblePointees = pAddressedVariables;
@@ -136,7 +134,7 @@ abstract class GlobalPointerState {
       }
     }
 
-    return ImmutableSet.copyOf(possiblePointees);
+    return possiblePointees;
   }
 
   public static GlobalPointerState createFlowInsensitive(

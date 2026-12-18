@@ -91,6 +91,7 @@ import org.sosy_lab.cpachecker.util.LoopStructure;
 import org.sosy_lab.cpachecker.util.LoopStructure.Loop;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
 
+@SuppressWarnings("MixedMutabilityReturnType") // TODO
 public class ApronTransferRelation
     extends ForwardingTransferRelation<
         Collection<ApronState>, ApronState, VariableTrackingPrecision> {

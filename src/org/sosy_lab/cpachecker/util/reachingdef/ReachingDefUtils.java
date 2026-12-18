@@ -10,10 +10,8 @@ package org.sosy_lab.cpachecker.util.reachingdef;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.Iterables;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -21,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.ast.AVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CArraySubscriptExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CCastExpression;
@@ -135,14 +134,15 @@ public final class ReachingDefUtils {
     }
   }
 
-  public static Set<MemoryLocation> possiblePointees(CExpression pExp, PointerState pPointerState) {
+  public static @Nullable ImmutableSet<MemoryLocation> possiblePointees(
+      CExpression pExp, PointerState pPointerState) {
     Set<MemoryLocation> possibleOperands;
 
     switch (pExp) {
       case CPointerExpression cPointerExpression ->
           possibleOperands = possiblePointees(cPointerExpression.getOperand(), pPointerState);
       case CIdExpression cIdExpression -> {
-        return Collections.singleton(MemoryLocation.forDeclaration(cIdExpression.getDeclaration()));
+        return ImmutableSet.of(MemoryLocation.forDeclaration(cIdExpression.getDeclaration()));
       }
       case CFieldReference cFieldReference -> {
         if (cFieldReference.isPointerDereference()) {
@@ -166,7 +166,7 @@ public final class ReachingDefUtils {
       return null;
     }
 
-    Set<MemoryLocation> possiblePointees = new HashSet<>();
+    ImmutableSet.Builder<MemoryLocation> possiblePointees = ImmutableSet.builder();
     for (MemoryLocation possibleOp : possibleOperands) {
       LocationSet pointedTo = pPointerState.getPointsToSet(possibleOp);
 
@@ -179,10 +179,10 @@ public final class ReachingDefUtils {
       } else {
         assert pointedTo instanceof ExplicitLocationSet;
         ExplicitLocationSet pointees = (ExplicitLocationSet) pointedTo;
-        Iterables.addAll(possiblePointees, pointees);
+        possiblePointees.addAll(pointees);
       }
     }
-    return possiblePointees;
+    return possiblePointees.build();
   }
 
   /**
