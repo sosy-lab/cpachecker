@@ -20,7 +20,16 @@ import org.sosy_lab.common.configuration.Options;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 
-/** Allocates location states only for nodes visited by a DSS block analysis. */
+/**
+ * Creates location states on demand instead of eagerly for every CFA node like {@link
+ * LocationStateFactory}. Nothing here is restricted to a block: the restriction comes from the
+ * caller. A DSS block analysis only asks for the nodes of its block and their direct successors, so
+ * it only creates states for those, while {@link LocationStateFactory} would create one for every
+ * node of the program in every block analysis.
+ *
+ * <p>Unlike {@link LocationStateFactory}, this class supports only the forward direction, has no
+ * special handling of thread-cloned nodes, and is not thread-safe.
+ */
 @Options(prefix = "cpa.location")
 public final class DssLocationStateFactory implements LocationStateProvider {
 
