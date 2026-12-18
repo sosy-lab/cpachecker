@@ -3543,7 +3543,7 @@ cpa.reachdef.stop = "SEP"
 cpa.reportFalseAsUnknown = false
 
 # Do not report 'True' result, return UNKNOWN instead. Useful for analyses
-# that do not explore the full state space, e.g., bounded analyses that are
+# that do not explore the full state space, e.g. bounded analyses that are
 # only used for finding property violations.
 cpa.reportTrueAsUnknown = false
 
