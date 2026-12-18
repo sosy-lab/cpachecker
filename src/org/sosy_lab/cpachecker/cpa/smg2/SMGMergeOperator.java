@@ -66,7 +66,7 @@ public class SMGMergeOperator implements MergeOperator {
               newSuccessorState,
               stateFromReached,
               mergePolicy,
-              false,
+              true,
               Optional.of(statistics.getTimeForMergeWithoutPreprocessingAndChecks()));
     } finally {
       // Stop the timer on every path out of the merge, also if it throws.
@@ -88,7 +88,8 @@ public class SMGMergeOperator implements MergeOperator {
 
   /**
    * If merge fails, returns empty. Else, returns the merged state and the merge status. Only for
-   * tests.
+   * tests. Merges the two given states as they are: unlike {@link #merge}, this neither applies the
+   * list abstraction to the input states to try a failed merge again, nor to the merged state.
    */
   public Optional<MergedSMGStateAndMergeStatus> mergeForTests(
       SMGState newSuccessorState, SMGState stateFromReached) throws CPAException {

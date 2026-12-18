@@ -168,7 +168,7 @@ public class SMGMergeOperatorTest extends SMGCPATest0 {
         // The merge is never started for SEP
         EitherMergedStateAndMergeStatusOrFailureInfo mergeResult =
             SMGState.mergeStatesWithPostProcessing(
-                pNewState, pReachedState, policy, false, Optional.empty());
+                pNewState, pReachedState, policy, true, Optional.empty());
         assertWithMessage("Policy %s", policy)
             .that(mergeResult.isMergedSuccessfully())
             .isEqualTo(mergeAllowed);

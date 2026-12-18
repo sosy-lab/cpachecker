@@ -1334,11 +1334,21 @@ public class SMGState
     return "SMGCPA";
   }
 
+  /**
+   * Merges the two given states, if the given merge policy allows the result, and attaches the
+   * merge information that the stop operator uses to the merged state.
+   *
+   * @param abstractListsAfterFailureAndRetry if true (and list abstractions are enabled), a merge
+   *     that failed due to precision loss is tried again with the list abstraction applied to both
+   *     input states, and the list abstraction is applied to the merged state. If false, the given
+   *     states are merged as they are and the merged state is not abstracted, e.g. for the stop
+   *     operator.
+   */
   public static EitherMergedStateAndMergeStatusOrFailureInfo mergeStatesWithPostProcessing(
       final SMGState pStateFromTransfer,
       final SMGState pStateFromReached,
       final MergePolicy maxAllowedPrecisionLoss,
-      final boolean usedInStopOperator,
+      final boolean abstractListsAfterFailureAndRetry,
       final Optional<StatTimer> pTimeForMergeWithoutPreprocessingAndChecks)
       throws CPAException {
     SMGOptions options = pStateFromReached.options;
@@ -1369,7 +1379,7 @@ public class SMGState
                 pTimeForMergeWithoutPreprocessingAndChecks),
             maxAllowedPrecisionLoss);
 
-    if (!usedInStopOperator
+    if (abstractListsAfterFailureAndRetry
         && maybeMergedStateAndStatus.failedDueToPrecisionLoss()
         && options.getAbstractionOptions().isUsePrecAdjustmentAbstraction()) {
       // TODO: I found that there are states that SHOULD be abstracted more, e.g.:
@@ -1400,7 +1410,8 @@ public class SMGState
 
       SMGState mergedState = mergedStateAndStatus.getMergedSMGState();
       // We might now be able to fold more items into an abstracted element
-      if (!usedInStopOperator && options.getAbstractionOptions().isUsePrecAdjustmentAbstraction()) {
+      if (abstractListsAfterFailureAndRetry
+          && options.getAbstractionOptions().isUsePrecAdjustmentAbstraction()) {
         mergedState = tryToAbstractStateForMerge(mergedState);
       }
 
@@ -1792,7 +1803,7 @@ public class SMGState
         // Merge, if allowed, and return the result
         EitherMergedStateAndMergeStatusOrFailureInfo mergeRes =
             mergeStatesWithPostProcessing(
-                this, possiblyEntailingState, MergePolicy.ENTAILMENT, true, Optional.empty());
+                this, possiblyEntailingState, MergePolicy.ENTAILMENT, false, Optional.empty());
         if (mergeRes.isMergedSuccessfully()) {
           possiblyEntailingState = mergeRes.getMergedStateAndMergeStatus().getMergedSMGState();
         }
