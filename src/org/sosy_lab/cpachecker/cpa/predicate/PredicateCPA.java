@@ -8,8 +8,11 @@
 
 package org.sosy_lab.cpachecker.cpa.predicate;
 
+import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCopy;
+
 import com.google.common.base.Joiner;
 import com.google.common.collect.ImmutableSet;
+import java.io.IOException;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -27,6 +30,9 @@ import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.AnalysisDirection;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.DssDecompositionOptions;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockGraph;
+import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.decomposition.graph.BlockNode;
 import org.sosy_lab.cpachecker.core.algorithm.invariants.InvariantSupplier.TrivialInvariantSupplier;
 import org.sosy_lab.cpachecker.core.defaults.AutomaticCPAFactory;
 import org.sosy_lab.cpachecker.core.defaults.MergeSepOperator;
@@ -86,6 +92,13 @@ public class PredicateCPA
       name = "enableBlockreducer",
       description = "Enable the possibility to precompute explicit abstraction locations.")
   private boolean enableBlockreducer = false;
+
+  @Option(
+      secure = true,
+      description =
+          "Use the block entries of the DSS decomposition (distributedSummaries.decomposition.*) as"
+              + " explicit abstraction locations.")
+  private boolean abstractAtDssBlockEntries = false;
 
   @Option(
       secure = true,
@@ -154,6 +167,9 @@ public class PredicateCPA
     if (enableBlockreducer) {
       BlockComputer blockComputer = new BlockedCFAReducer(config, logger);
       blk.setExplicitAbstractionNodes(blockComputer.computeAbstractionNodes(cfa));
+    }
+    if (abstractAtDssBlockEntries) {
+      blk.setExplicitAbstractionNodes(computeDssBlockEntries(config, cfa));
     }
     blk.setCFA(cfa);
 
@@ -266,6 +282,17 @@ public class PredicateCPA
             abstractionManager,
             predAbsManager,
             initialPrecision);
+  }
+
+  private static ImmutableSet<CFANode> computeDssBlockEntries(Configuration pConfig, CFA pCfa)
+      throws InvalidConfigurationException, InterruptedException {
+    try {
+      BlockGraph blockGraph =
+          new DssDecompositionOptions(pConfig, pCfa).getConfiguredDecomposition().decompose(pCfa);
+      return transformedImmutableSetCopy(blockGraph.getNodes(), BlockNode::getInitialLocation);
+    } catch (IOException e) {
+      throw new InvalidConfigurationException("Could not import the DSS decomposition", e);
+    }
   }
 
   @Override

@@ -2712,6 +2712,10 @@ cpa.predicate.abs.predicateOrdering.method = CHRONOLOGICAL
 # use caching of region to formula conversions
 cpa.predicate.abs.useCache = true
 
+# Use the block entries of the DSS decomposition
+# (distributedSummaries.decomposition.*) as explicit abstraction locations.
+cpa.predicate.abstractAtDssBlockEntries = false
+
 # DEPRECATED: whether to use Boolean (false) or Cartesian (true) abstraction
 cpa.predicate.abstraction.cartesian = false
 
