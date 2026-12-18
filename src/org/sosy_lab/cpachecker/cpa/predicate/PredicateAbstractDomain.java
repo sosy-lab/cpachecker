@@ -94,7 +94,7 @@ final class PredicateAbstractDomain implements AbstractDomain {
         // is sound only within one ABE block. The PARTITIONED reached set guarantees that by
         // partitioning on getAbstractionFormula(), other reached sets such as LOCATIONMAPPED do
         // not.
-        if (e1.getAbstractionFormula() == e2.getAbstractionFormula()
+        if (e1.getAbstractionFormula().equals(e2.getAbstractionFormula())
             && e1.getPathFormula().equals(e2.getPathFormula())) {
           return true;
         }
