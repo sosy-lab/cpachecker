@@ -24,16 +24,28 @@ SPDX-License-Identifier: Apache-2.0
   <!-- Java heap limit -->
   <option name="--heap">7000M</option>
 
-  <option name="--config">config/acslCpaComposite.properties</option>
-
   <rundefinition name="acsl-invariants-enabled">
+    <option name="--config">config/acslCpaComposite.properties</option>
     <option name="-setprop">cpa.predicate.injectAcslInvariants=true</option>
   </rundefinition>
 
   <rundefinition name="acsl-invariants-disabled">
+    <option name="--config">config/acslCpaComposite.properties</option>
     <option name="-setprop">cpa.predicate.injectAcslInvariants=false</option>
     <option name="-setprop">cpa.acsl.invariants.arrayCopy=false</option>
     <option name="-setprop">cpa.acsl.invariants.arrayInit=false</option>
+  </rundefinition>
+
+  <rundefinition name="acsl-invariants-disabled">
+    <option name="--config">config/acslCpaComposite.properties</option>
+    <option name="-setprop">cpa.predicate.injectAcslInvariants=false</option>
+    <option name="-setprop">cpa.acsl.invariants.arrayCopy=false</option>
+    <option name="-setprop">cpa.acsl.invariants.arrayInit=false</option>
+  </rundefinition>
+
+  <rundefinition name="standard-predcpa">
+    <option name="--config">config/predicateAnalysis.properties</option>
+    <option name="-setprop">cpa.predicate.injectAcslInvariants=false</option>
   </rundefinition>
 
   <tasks name="C.unreach-call.Arrays">
