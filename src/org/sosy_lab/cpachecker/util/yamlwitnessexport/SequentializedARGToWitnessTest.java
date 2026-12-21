@@ -12,8 +12,8 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
 import static org.sosy_lab.common.collect.Collections3.transformedImmutableListCopy;
 import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCopy;
-import static org.sosy_lab.cpachecker.util.yamlwitnessexport.SequentializedPartialOrderReductionToWitness.NEXT_THREAD;
-import static org.sosy_lab.cpachecker.util.yamlwitnessexport.SequentializedPartialOrderReductionToWitness.NO_THREAD;
+import static org.sosy_lab.cpachecker.util.yamlwitnessexport.SequentializedPartialOrderReductionToWitness.NEXT_THREAD_NAME;
+import static org.sosy_lab.cpachecker.util.yamlwitnessexport.SequentializedPartialOrderReductionToWitness.THREAD_WILDCARD_VALUE;
 
 import com.google.common.base.CharMatcher;
 import com.google.common.base.Splitter;
@@ -151,9 +151,9 @@ public class SequentializedARGToWitnessTest {
     for (InvariantEntry invariant : invariants) {
       ImmutableSet<Integer> comparedThreads = comparedThreads(invariant.getValue());
       // every invariant allows that the reduction forces no thread to execute next
-      assertThat(comparedThreads).contains(NO_THREAD);
+      assertThat(comparedThreads).contains(THREAD_WILDCARD_VALUE);
       for (int thread : comparedThreads) {
-        if (thread != NO_THREAD) {
+        if (thread != THREAD_WILDCARD_VALUE) {
           rThreads.add(thread);
         }
       }
@@ -163,11 +163,11 @@ public class SequentializedARGToWitnessTest {
 
   /**
    * Returns the thread IDs that the location invariant {@code pInvariant} compares {@link
-   * SequentializedPartialOrderReductionToWitness#NEXT_THREAD} with. The invariant must be a
+   * SequentializedPartialOrderReductionToWitness#NEXT_THREAD_NAME} with. The invariant must be a
    * disjunction of such comparisons.
    */
   private static ImmutableSet<Integer> comparedThreads(String pInvariant) {
-    String comparison = NEXT_THREAD + " == ";
+    String comparison = NEXT_THREAD_NAME + " == ";
     ImmutableSet.Builder<Integer> rThreads = ImmutableSet.builder();
     for (String disjunct :
         Splitter.on(" || ").trimResults(CharMatcher.anyOf("()")).split(pInvariant)) {
@@ -207,8 +207,9 @@ public class SequentializedARGToWitnessTest {
     List<GhostVariableRecord> variables = ghosts.getContent().ghostVariables();
 
     // the thread that EUC forces to execute next comes first, and no thread is forced initially
-    assertThat(variables.getFirst().name()).isEqualTo(NEXT_THREAD);
-    assertThat(variables.getFirst().initial().value()).isEqualTo(String.valueOf(NO_THREAD));
+    assertThat(variables.getFirst().name()).isEqualTo(NEXT_THREAD_NAME);
+    assertThat(variables.getFirst().initial().value())
+        .isEqualTo(String.valueOf(THREAD_WILDCARD_VALUE));
     ImmutableSet<String> names =
         transformedImmutableSetCopy(variables, v -> Objects.requireNonNull(v).name());
     assertThat(names).hasSize(variables.size());
@@ -218,7 +219,7 @@ public class SequentializedARGToWitnessTest {
       ImmutableList<String> updatedVariables =
           transformedImmutableListCopy(update.updates(), u -> Objects.requireNonNull(u).variable());
       // every update decides anew which thread EUC forces to execute next
-      assertThat(updatedVariables.getFirst()).isEqualTo(NEXT_THREAD);
+      assertThat(updatedVariables.getFirst()).isEqualTo(NEXT_THREAD_NAME);
       assertThat(updatedVariables).containsNoDuplicates();
       assertThat(names).containsAtLeastElementsIn(updatedVariables);
     }
@@ -291,7 +292,8 @@ public class SequentializedARGToWitnessTest {
     for (GhostUpdateRecord update : sharedUpdates) {
       assertThat(update.updates())
           .containsExactly(
-              GhostVariableUpdateRecord.cExpression(NEXT_THREAD, String.valueOf(NO_THREAD)));
+              GhostVariableUpdateRecord.cExpression(
+                  NEXT_THREAD_NAME, String.valueOf(THREAD_WILDCARD_VALUE)));
     }
   }
 
@@ -307,9 +309,10 @@ public class SequentializedARGToWitnessTest {
 
     // the writer continues with y = 1 unless another thread may still access y
     GhostVariableUpdateRecord nextThread = update.updates().getFirst();
-    assertThat(nextThread.variable()).isEqualTo(NEXT_THREAD);
+    assertThat(nextThread.variable()).isEqualTo(NEXT_THREAD_NAME);
     assertThat(nextThread.value()).startsWith("(!(");
-    assertThat(nextThread.value()).endsWith(" ? " + writerThread + " : " + NO_THREAD + ")");
+    assertThat(nextThread.value())
+        .endsWith(" ? " + writerThread + " : " + THREAD_WILDCARD_VALUE + ")");
     // and it updates the bit vectors of what it can still reach
     assertThat(update.updates().size()).isGreaterThan(1);
   }
@@ -328,7 +331,8 @@ public class SequentializedARGToWitnessTest {
     assertThat(update.updates().getFirst())
         .isEqualTo(
             GhostVariableUpdateRecord.cExpression(
-                NEXT_THREAD, "(a == 1 ? " + NEXT_THREAD + " : " + NO_THREAD + ")"));
+                NEXT_THREAD_NAME,
+                "(a == 1 ? " + NEXT_THREAD_NAME + " : " + THREAD_WILDCARD_VALUE + ")"));
     assertThat(update.updates().size()).isGreaterThan(1);
     for (GhostVariableUpdateRecord bitVectorUpdate :
         update.updates().subList(1, update.updates().size())) {

@@ -78,15 +78,15 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.LocationRecord;
  * location invariants for the concurrent input program.
  *
  * <p>The sequentialization simulates the scheduler, but a validator explores the interleavings of
- * the input program itself. So the ghost variable {@link #NEXT_THREAD} names the thread that the
- * reduction forces to execute next, or is {@link #NO_THREAD} if any thread may:
+ * the input program itself. So the ghost variable {@link #NEXT_THREAD_NAME} names the thread that
+ * the reduction forces to execute next, or is {@link #THREAD_WILDCARD_VALUE} if any thread may:
  *
  * <ul>
  *   <li>The statement that ends a clause of thread {@code i} atomically sets it to {@code i} if the
- *       reduction forces {@code i} to continue, and to {@link #NO_THREAD} otherwise. The same ghost
- *       update also updates the ghost variables of the reduction.
+ *       reduction forces {@code i} to continue, and to {@link #THREAD_WILDCARD_VALUE} otherwise.
+ *       The same ghost update also updates the ghost variables of the reduction.
  *   <li>A location invariant at the first statement of each clause of thread {@code j} asserts that
- *       {@link #NEXT_THREAD} is {@link #NO_THREAD} or {@code j}.
+ *       {@link #NEXT_THREAD_NAME} is {@link #THREAD_WILDCARD_VALUE} or {@code j}.
  * </ul>
  *
  * <p>The invariants only hold in the executions that the reduction keeps, so they are meant to be
@@ -96,9 +96,9 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.LocationRecord;
  *
  * <p>Whenever the witness cannot express the reduction exactly, e.g. at a location that several
  * threads execute or whose statement is not executed in one atomic step, it falls back to a weaker
- * reduction: {@link #NEXT_THREAD} is set to {@link #NO_THREAD}, and the ghost variables of the
- * reduction keep their previous value. A thread is never forced to continue into a clause that can
- * end without a ghost update, because it would stay forced afterwards.
+ * reduction: {@link #NEXT_THREAD_NAME} is set to {@link #THREAD_WILDCARD_VALUE}, and the ghost
+ * variables of the reduction keep their previous value. A thread is never forced to continue into a
+ * clause that can end without a ghost update, because it would stay forced afterwards.
  */
 final class SequentializedPartialOrderReductionToWitness {
 
@@ -106,33 +106,29 @@ final class SequentializedPartialOrderReductionToWitness {
    * The name of the ghost variable that names the thread that the partial order reduction forces to
    * execute next.
    */
-  static final String NEXT_THREAD = "__MPOR__next_thread";
+  static final String NEXT_THREAD_NAME = "__MPOR__next_thread";
 
-  /** The value of {@link #NEXT_THREAD} if the reduction allows any thread to execute next. */
-  static final int NO_THREAD = -1;
+  /** The value of {@link #NEXT_THREAD_NAME} if the reduction allows any thread to execute next. */
+  static final int THREAD_WILDCARD_VALUE = -1;
 
-  private static final CIntegerLiteralExpression NO_THREAD_LITERAL =
-      SeqExpressionBuilder.buildIntegerLiteralExpression(NO_THREAD);
+  private static final CIntegerLiteralExpression THREAD_WILDCARD_LITERAL =
+      SeqExpressionBuilder.buildIntegerLiteralExpression(THREAD_WILDCARD_VALUE);
 
   private static final CVariableDeclaration NEXT_THREAD_DECLARATION =
       SeqDeclarationBuilder.buildVariableDeclaration(
           true,
           CNumericTypes.INT,
-          NEXT_THREAD,
-          new CInitializerExpression(FileLocation.DUMMY, NO_THREAD_LITERAL));
+          NEXT_THREAD_NAME,
+          new CInitializerExpression(FileLocation.DUMMY, THREAD_WILDCARD_LITERAL));
 
   private static final CIdExpression NEXT_THREAD_VARIABLE =
       SeqExpressionBuilder.buildIdExpression(NEXT_THREAD_DECLARATION);
 
-  private static final CExportExpression NO_THREAD_VALUE =
-      new CExpressionWrapper(NO_THREAD_LITERAL);
-
-  /** The continuation condition of a context switch after which the thread always continues. */
-  private static final CExportExpression ALWAYS =
-      new CExpressionWrapper(CIntegerLiteralExpression.ONE);
+  private static final CExportExpression THREAD_WILDCARD_EXPRESSION =
+      new CExpressionWrapper(THREAD_WILDCARD_LITERAL);
 
   /** The prefix of the variables that the CFA introduces, which the input program does not have. */
-  private static final String TEMPORARY_VARIABLE_PREFIX = "__CPAchecker_TMP";
+  private static final String CPACHECKER_TMP_VARIABLE_PREFIX = "__CPAchecker_TMP";
 
   /** The ghost variables, ghost updates and location invariants that express the reduction. */
   record GhostWitness(
@@ -204,7 +200,7 @@ final class SequentializedPartialOrderReductionToWitness {
 
   /**
    * Returns the ghost updates at each location, ordered by location. The updates at a location are
-   * the new values of the ghost variables, the first one is that of {@link #NEXT_THREAD}.
+   * the new values of the ghost variables, the first one is that of {@link #NEXT_THREAD_NAME}.
    */
   private ImmutableMap<LocationRecord, ImmutableMap<CIdExpression, CExportExpression>>
       buildGhostUpdates(Map<ContextSwitch, Optional<LocationRecord>> updateLocations) {
@@ -350,7 +346,7 @@ final class SequentializedPartialOrderReductionToWitness {
     }
     if (!pContextSwitchesByEdge.keySet().containsAll(threadEdges)) {
       // the edge ends a clause only in some call contexts, e.g. a function that is called twice
-      rUpdates.put(NEXT_THREAD_VARIABLE, NO_THREAD_VALUE);
+      rUpdates.put(NEXT_THREAD_VARIABLE, THREAD_WILDCARD_EXPRESSION);
       return rUpdates;
     }
     ImmutableSet<CExportExpression> nextThreadValues =
@@ -359,7 +355,9 @@ final class SequentializedPartialOrderReductionToWitness {
             c -> nextThreadValue(pThreadId, Objects.requireNonNull(c), pUpdateLocations));
     rUpdates.put(
         NEXT_THREAD_VARIABLE,
-        nextThreadValues.size() == 1 ? nextThreadValues.iterator().next() : NO_THREAD_VALUE);
+        nextThreadValues.size() == 1
+            ? nextThreadValues.iterator().next()
+            : THREAD_WILDCARD_EXPRESSION);
     rUpdates.putAll(getCommonGhostUpdates(contextSwitches));
     return rUpdates;
   }
@@ -382,16 +380,16 @@ final class SequentializedPartialOrderReductionToWitness {
             .findAny();
     if (thenEdge.isEmpty()
         || CFAUtils.getIdExpressionsOfExpression(thenEdge.orElseThrow().getExpression())
-            .anyMatch(
-                id -> Objects.requireNonNull(id).getName().startsWith(TEMPORARY_VARIABLE_PREFIX))) {
+            .anyMatch(id ->
+                Objects.requireNonNull(id).getName().startsWith(CPACHECKER_TMP_VARIABLE_PREFIX))) {
       return Optional.empty();
     }
     return thenEdge;
   }
 
   /**
-   * Returns the value that {@link #NEXT_THREAD} takes after the clause of {@code pThreadId} ends
-   * with {@code pContextSwitch}.
+   * Returns the value that {@link #NEXT_THREAD_NAME} takes after the clause of {@code pThreadId}
+   * ends with {@code pContextSwitch}.
    */
   private CExportExpression nextThreadValue(
       int pThreadId,
@@ -400,7 +398,7 @@ final class SequentializedPartialOrderReductionToWitness {
 
     if (pContextSwitch.continuationCondition().isEmpty()
         || pContextSwitch.targetLabel().isEmpty()) {
-      return NO_THREAD_VALUE;
+      return THREAD_WILDCARD_EXPRESSION;
     }
     // if the next clause can end without a ghost update, the thread would stay forced after it
     ThreadClause targetClause =
@@ -408,15 +406,15 @@ final class SequentializedPartialOrderReductionToWitness {
             instrumentation.clausesByLabel().get(pContextSwitch.targetLabel().orElseThrow()));
     for (ContextSwitch targetContextSwitch : targetClause.contextSwitches()) {
       if (Objects.requireNonNull(pUpdateLocations.get(targetContextSwitch)).isEmpty()) {
-        return NO_THREAD_VALUE;
+        return THREAD_WILDCARD_EXPRESSION;
       }
     }
     CExportExpression condition = pContextSwitch.continuationCondition().orElseThrow();
     CExportExpression thread =
         new CExpressionWrapper(SeqExpressionBuilder.buildIntegerLiteralExpression(pThreadId));
-    return condition.equals(ALWAYS)
+    return condition.equals(new CExpressionWrapper(CIntegerLiteralExpression.ONE))
         ? thread
-        : new CConditionalExpression(condition, thread, NO_THREAD_VALUE);
+        : new CConditionalExpression(condition, thread, THREAD_WILDCARD_EXPRESSION);
   }
 
   /**
@@ -442,7 +440,7 @@ final class SequentializedPartialOrderReductionToWitness {
   }
 
   private static ImmutableMap<CIdExpression, CExportExpression> noThreadUpdate() {
-    return ImmutableMap.of(NEXT_THREAD_VARIABLE, NO_THREAD_VALUE);
+    return ImmutableMap.of(NEXT_THREAD_VARIABLE, THREAD_WILDCARD_EXPRESSION);
   }
 
   /**
@@ -545,14 +543,14 @@ final class SequentializedPartialOrderReductionToWitness {
   }
 
   /**
-   * Returns the disjunction that {@link #NEXT_THREAD} is either {@link #NO_THREAD} or one of {@code
-   * pThreadIds}.
+   * Returns the disjunction that {@link #NEXT_THREAD_NAME} is either {@link #THREAD_WILDCARD_VALUE}
+   * or one of {@code pThreadIds}.
    */
   private CExportExpression buildInvariant(ImmutableSet<Integer> pThreadIds)
       throws UnrecognizedCodeException {
 
     ImmutableList.Builder<CExportExpression> disjuncts = ImmutableList.builder();
-    disjuncts.add(buildNextThreadEquals(NO_THREAD_LITERAL));
+    disjuncts.add(buildNextThreadEquals(THREAD_WILDCARD_LITERAL));
     for (int threadId : pThreadIds) {
       disjuncts.add(
           buildNextThreadEquals(SeqExpressionBuilder.buildIntegerLiteralExpression(threadId)));
@@ -561,7 +559,7 @@ final class SequentializedPartialOrderReductionToWitness {
     return rDisjuncts.size() == 1 ? rDisjuncts.getFirst() : new CLogicalOrExpression(rDisjuncts);
   }
 
-  /** Returns the comparison of {@link #NEXT_THREAD} with {@code pValue}. */
+  /** Returns the comparison of {@link #NEXT_THREAD_NAME} with {@code pValue}. */
   private CExportExpression buildNextThreadEquals(CIntegerLiteralExpression pValue)
       throws UnrecognizedCodeException {
 
