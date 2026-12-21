@@ -81,8 +81,8 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.LocationRecord;
  * <p>The sequentialization simulates the scheduler: after a thread finishes a clause, it either
  * continues or the next thread is chosen, and EUC only allows the latter if the next clause of the
  * thread conflicts with another thread. The witness has no scheduler, the validator explores the
- * interleavings itself. So instead, the ghost variable {@link #EUC_THREAD} names the thread that
- * EUC forces to execute next, or is {@link #NO_THREAD} if any thread may:
+ * interleavings itself. So instead, the ghost variable {@link #NEXT_THREAD} names the thread that
+ * the reduction forces to execute next, or is {@link #NO_THREAD} if any thread may:
  *
  * <ul>
  *   <li>Atomically with the statement that ends a clause of thread {@code i}, i.e. after which the
@@ -91,7 +91,7 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.LocationRecord;
  *       otherwise. The same update also sets the ghost variables of the reachable memory accesses
  *       of {@code i}, which the conflict is computed from.
  *   <li>A location invariant at the first statement of each clause of thread {@code j} asserts that
- *       {@link #EUC_THREAD} is {@link #NO_THREAD} or {@code j}.
+ *       {@link #NEXT_THREAD} is {@link #NO_THREAD} or {@code j}.
  * </ul>
  *
  * <p>The invariants hold in the executions that the sequentialization with EUC simulates, but not
@@ -105,7 +105,7 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.LocationRecord;
  * may end a clause differently or not at all. A location of the input program does not tell which
  * thread executes it, e.g. if several threads execute the same function, and a ghost update can
  * only be attached to locations whose statement is executed in one atomic step. Whenever the
- * witness cannot express the reduction exactly, it falls back to a weaker one: {@link #EUC_THREAD}
+ * witness cannot express the reduction exactly, it falls back to a weaker one: {@link #NEXT_THREAD}
  * is set to {@link #NO_THREAD}, and the reachable accesses of a thread keep their previous value,
  * which overapproximates the current one because reachable accesses only shrink while a thread
  * executes. In particular, a ghost update never forces a thread to continue into a clause that
@@ -114,24 +114,28 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.LocationRecord;
  */
 final class SequentializedPartialOrderReductionToWitness {
 
-  /** The name of the ghost variable that names the thread EUC forces to execute next. */
-  static final String EUC_THREAD = "__MPOR__euc_thread";
+  /**
+   * The name of the ghost variable that names the thread that the partial order reduction forces to
+   * execute next, e.g. EUC forces a thread to continue if its next clause does not conflict with
+   * any other thread.
+   */
+  static final String NEXT_THREAD = "__MPOR__next_thread";
 
-  /** The value of {@link #EUC_THREAD} if EUC allows any thread to execute next. */
+  /** The value of {@link #NEXT_THREAD} if the reduction allows any thread to execute next. */
   static final int NO_THREAD = -1;
 
   private static final CIntegerLiteralExpression NO_THREAD_LITERAL =
       SeqExpressionBuilder.buildIntegerLiteralExpression(NO_THREAD);
 
-  private static final CVariableDeclaration EUC_THREAD_DECLARATION =
+  private static final CVariableDeclaration NEXT_THREAD_DECLARATION =
       SeqDeclarationBuilder.buildVariableDeclaration(
           true,
           CNumericTypes.INT,
-          EUC_THREAD,
+          NEXT_THREAD,
           new CInitializerExpression(FileLocation.DUMMY, NO_THREAD_LITERAL));
 
-  private static final CIdExpression EUC_THREAD_VARIABLE =
-      SeqExpressionBuilder.buildIdExpression(EUC_THREAD_DECLARATION);
+  private static final CIdExpression NEXT_THREAD_VARIABLE =
+      SeqExpressionBuilder.buildIdExpression(NEXT_THREAD_DECLARATION);
 
   private static final CExportExpression NO_THREAD_VALUE =
       new CExpressionWrapper(NO_THREAD_LITERAL);
@@ -184,7 +188,7 @@ final class SequentializedPartialOrderReductionToWitness {
 
   GhostWitness buildGhostWitness() throws UnrecognizedCodeException {
     ImmutableList.Builder<GhostVariableRecord> ghostVariables = ImmutableList.builder();
-    ghostVariables.add(toGhostVariableRecord(EUC_THREAD_DECLARATION));
+    ghostVariables.add(toGhostVariableRecord(NEXT_THREAD_DECLARATION));
     for (CVariableDeclaration ghostVariable : instrumentation.ghostVariables()) {
       ghostVariables.add(toGhostVariableRecord(ghostVariable));
     }
@@ -213,7 +217,7 @@ final class SequentializedPartialOrderReductionToWitness {
 
   /**
    * Returns the ghost updates at each location, ordered by location. The updates at a location are
-   * the new values of the ghost variables, the first one is that of {@link #EUC_THREAD}.
+   * the new values of the ghost variables, the first one is that of {@link #NEXT_THREAD}.
    */
   private ImmutableMap<LocationRecord, ImmutableMap<CIdExpression, CExportExpression>>
       buildGhostUpdates(Map<ContextSwitch, Optional<LocationRecord>> updateLocations) {
@@ -314,7 +318,7 @@ final class SequentializedPartialOrderReductionToWitness {
     // a ghost variable that a branch does not update keeps its value there
     CExportExpression condition = new CExpressionWrapper(thenEdge.orElseThrow().getExpression());
     Set<CIdExpression> variables = new LinkedHashSet<>();
-    variables.add(EUC_THREAD_VARIABLE);
+    variables.add(NEXT_THREAD_VARIABLE);
     variables.addAll(thenUpdates.keySet());
     variables.addAll(elseUpdates.keySet());
     ImmutableMap.Builder<CIdExpression, CExportExpression> rUpdates = ImmutableMap.builder();
@@ -359,7 +363,7 @@ final class SequentializedPartialOrderReductionToWitness {
     }
     if (!pContextSwitchesByEdge.keySet().containsAll(threadEdges)) {
       // the edge ends a clause only in some call contexts, e.g. a function that is called twice
-      rUpdates.put(EUC_THREAD_VARIABLE, NO_THREAD_VALUE);
+      rUpdates.put(NEXT_THREAD_VARIABLE, NO_THREAD_VALUE);
       return rUpdates;
     }
     ImmutableSet<CExportExpression> eucThreadValues =
@@ -367,7 +371,7 @@ final class SequentializedPartialOrderReductionToWitness {
             contextSwitches,
             c -> eucThreadValue(pThreadId, Objects.requireNonNull(c), pUpdateLocations));
     rUpdates.put(
-        EUC_THREAD_VARIABLE,
+        NEXT_THREAD_VARIABLE,
         eucThreadValues.size() == 1 ? eucThreadValues.iterator().next() : NO_THREAD_VALUE);
     // a ghost variable of the reachable accesses is only updated if all context switches agree on
     // its new value, otherwise it keeps its previous value, which overapproximates the new one
@@ -401,7 +405,7 @@ final class SequentializedPartialOrderReductionToWitness {
   }
 
   /**
-   * Returns the value that {@link #EUC_THREAD} takes after the clause of {@code pThreadId} ends
+   * Returns the value that {@link #NEXT_THREAD} takes after the clause of {@code pThreadId} ends
    * with {@code pContextSwitch}.
    */
   private CExportExpression eucThreadValue(
@@ -453,7 +457,7 @@ final class SequentializedPartialOrderReductionToWitness {
   }
 
   private static ImmutableMap<CIdExpression, CExportExpression> noThreadUpdate() {
-    return ImmutableMap.of(EUC_THREAD_VARIABLE, NO_THREAD_VALUE);
+    return ImmutableMap.of(NEXT_THREAD_VARIABLE, NO_THREAD_VALUE);
   }
 
   /**
@@ -555,27 +559,30 @@ final class SequentializedPartialOrderReductionToWitness {
     return rInvariants.build();
   }
 
-  /** Returns {@code euc_thread == -1 || euc_thread == j0 || ...} for all {@code pThreadIds}. */
+  /**
+   * Returns the disjunction that {@link #NEXT_THREAD} is either {@link #NO_THREAD} or one of {@code
+   * pThreadIds}.
+   */
   private CExportExpression buildInvariant(ImmutableSet<Integer> pThreadIds)
       throws UnrecognizedCodeException {
 
     ImmutableList.Builder<CExportExpression> disjuncts = ImmutableList.builder();
-    disjuncts.add(buildEucThreadEquals(NO_THREAD_LITERAL));
+    disjuncts.add(buildNextThreadEquals(NO_THREAD_LITERAL));
     for (int threadId : pThreadIds) {
       disjuncts.add(
-          buildEucThreadEquals(SeqExpressionBuilder.buildIntegerLiteralExpression(threadId)));
+          buildNextThreadEquals(SeqExpressionBuilder.buildIntegerLiteralExpression(threadId)));
     }
     ImmutableList<CExportExpression> rDisjuncts = disjuncts.build();
     return rDisjuncts.size() == 1 ? rDisjuncts.getFirst() : new CLogicalOrExpression(rDisjuncts);
   }
 
-  /** Returns {@code euc_thread == pValue}. */
-  private CExportExpression buildEucThreadEquals(CIntegerLiteralExpression pValue)
+  /** Returns the comparison of {@link #NEXT_THREAD} with {@code pValue}. */
+  private CExportExpression buildNextThreadEquals(CIntegerLiteralExpression pValue)
       throws UnrecognizedCodeException {
 
     return new CExpressionWrapper(
         binaryExpressionBuilder.buildBinaryExpression(
-            EUC_THREAD_VARIABLE, pValue, BinaryOperator.EQUALS));
+            NEXT_THREAD_VARIABLE, pValue, BinaryOperator.EQUALS));
   }
 
   // Helpers =======================================================================================

@@ -191,7 +191,7 @@ public final class SequentializationMapping {
       ImmutableList<GhostUpdate> ghostUpdates) {}
 
   /**
-   * The assignment {@code variable = value;} to a ghost variable, cf. {@link
+   * An update that assigns {@code value} to the ghost {@code variable}, cf. {@link
    * SequentializedPartialOrderReductionInstrumentation#ghostVariables()}.
    */
   public record GhostUpdate(CIdExpression variable, CExpression value) {}
