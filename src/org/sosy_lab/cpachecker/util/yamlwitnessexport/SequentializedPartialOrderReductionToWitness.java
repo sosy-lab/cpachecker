@@ -73,51 +73,38 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.InvariantEntry.Invar
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.LocationRecord;
 
 /**
- * Translates the partial order reduction of a sequentialization into ghost variables, ghost updates
- * and location invariants for the concurrent input program, see {@link
- * SequentializedPartialOrderReductionInstrumentation} for the reduction itself. Currently, this is
- * the reduction {@code executeThreadsUntilConflict} (EUC).
+ * Translates the partial order reduction of a sequentialization, see {@link
+ * SequentializedPartialOrderReductionInstrumentation}, into ghost variables, ghost updates and
+ * location invariants for the concurrent input program.
  *
- * <p>The sequentialization simulates the scheduler: after a thread finishes a clause, it either
- * continues or the next thread is chosen, and EUC only allows the latter if the next clause of the
- * thread conflicts with another thread. The witness has no scheduler, the validator explores the
- * interleavings itself. So instead, the ghost variable {@link #NEXT_THREAD} names the thread that
- * the reduction forces to execute next, or is {@link #NO_THREAD} if any thread may:
+ * <p>The sequentialization simulates the scheduler, but a validator explores the interleavings of
+ * the input program itself. So the ghost variable {@link #NEXT_THREAD} names the thread that the
+ * reduction forces to execute next, or is {@link #NO_THREAD} if any thread may:
  *
  * <ul>
- *   <li>Atomically with the statement that ends a clause of thread {@code i}, i.e. after which the
- *       sequentialization may switch threads, a ghost update sets it to {@code i} if the next
- *       clause of {@code i} does not conflict with any other thread, and to {@link #NO_THREAD}
- *       otherwise. The same update also sets the ghost variables of the reachable memory accesses
- *       of {@code i}, which the conflict is computed from.
+ *   <li>The statement that ends a clause of thread {@code i} atomically sets it to {@code i} if the
+ *       reduction forces {@code i} to continue, and to {@link #NO_THREAD} otherwise. The same ghost
+ *       update also updates the ghost variables of the reduction.
  *   <li>A location invariant at the first statement of each clause of thread {@code j} asserts that
  *       {@link #NEXT_THREAD} is {@link #NO_THREAD} or {@code j}.
  * </ul>
  *
- * <p>The invariants hold in the executions that the sequentialization with EUC simulates, but not
- * in all executions of the input program, so they are meant to be assumed: a validator that assumes
- * them when a thread executes the statement at their location explores only the executions the
- * reduction keeps. They have to be assumed there, i.e. as part of the step of that thread, and not
- * in every state in which some thread is at their location, because other threads wait at the start
- * of their next clause while the forced thread continues.
+ * <p>The invariants only hold in the executions that the reduction keeps, so they are meant to be
+ * assumed as part of the step of the thread that executes the statement at their location, and not
+ * in every state in which some thread is at their location, because other threads wait there while
+ * the forced thread continues.
  *
- * <p>A ghost update at an {@code if} statement depends on its condition, because the two branches
- * may end a clause differently or not at all. A location of the input program does not tell which
- * thread executes it, e.g. if several threads execute the same function, and a ghost update can
- * only be attached to locations whose statement is executed in one atomic step. Whenever the
- * witness cannot express the reduction exactly, it falls back to a weaker one: {@link #NEXT_THREAD}
- * is set to {@link #NO_THREAD}, and the reachable accesses of a thread keep their previous value,
- * which overapproximates the current one because reachable accesses only shrink while a thread
- * executes. In particular, a ghost update never forces a thread to continue into a clause that
- * contains a statement ending it without a ghost update, because then the thread would stay forced
- * after that statement.
+ * <p>Whenever the witness cannot express the reduction exactly, e.g. at a location that several
+ * threads execute or whose statement is not executed in one atomic step, it falls back to a weaker
+ * reduction: {@link #NEXT_THREAD} is set to {@link #NO_THREAD}, and the ghost variables of the
+ * reduction keep their previous value. A thread is never forced to continue into a clause that can
+ * end without a ghost update, because it would stay forced afterwards.
  */
 final class SequentializedPartialOrderReductionToWitness {
 
   /**
    * The name of the ghost variable that names the thread that the partial order reduction forces to
-   * execute next, e.g. EUC forces a thread to continue if its next clause does not conflict with
-   * any other thread.
+   * execute next.
    */
   static final String NEXT_THREAD = "__MPOR__next_thread";
 
@@ -366,15 +353,13 @@ final class SequentializedPartialOrderReductionToWitness {
       rUpdates.put(NEXT_THREAD_VARIABLE, NO_THREAD_VALUE);
       return rUpdates;
     }
-    ImmutableSet<CExportExpression> eucThreadValues =
+    ImmutableSet<CExportExpression> nextThreadValues =
         transformedImmutableSetCopy(
             contextSwitches,
-            c -> eucThreadValue(pThreadId, Objects.requireNonNull(c), pUpdateLocations));
+            c -> nextThreadValue(pThreadId, Objects.requireNonNull(c), pUpdateLocations));
     rUpdates.put(
         NEXT_THREAD_VARIABLE,
-        eucThreadValues.size() == 1 ? eucThreadValues.iterator().next() : NO_THREAD_VALUE);
-    // a ghost variable of the reachable accesses is only updated if all context switches agree on
-    // its new value, otherwise it keeps its previous value, which overapproximates the new one
+        nextThreadValues.size() == 1 ? nextThreadValues.iterator().next() : NO_THREAD_VALUE);
     rUpdates.putAll(getCommonGhostUpdates(contextSwitches));
     return rUpdates;
   }
@@ -408,7 +393,7 @@ final class SequentializedPartialOrderReductionToWitness {
    * Returns the value that {@link #NEXT_THREAD} takes after the clause of {@code pThreadId} ends
    * with {@code pContextSwitch}.
    */
-  private CExportExpression eucThreadValue(
+  private CExportExpression nextThreadValue(
       int pThreadId,
       ContextSwitch pContextSwitch,
       Map<ContextSwitch, Optional<LocationRecord>> pUpdateLocations) {
@@ -435,8 +420,8 @@ final class SequentializedPartialOrderReductionToWitness {
   }
 
   /**
-   * Returns the ghost updates of the reachable accesses that all of {@code pContextSwitches}
-   * perform with the same value, in the order of the first context switch.
+   * Returns the ghost updates of the reduction that all of {@code pContextSwitches} perform with
+   * the same value, in the order of the first context switch.
    */
   private static Map<CIdExpression, CExportExpression> getCommonGhostUpdates(
       Collection<ContextSwitch> pContextSwitches) {
@@ -528,8 +513,8 @@ final class SequentializedPartialOrderReductionToWitness {
   // Location invariants ===========================================================================
 
   /**
-   * Returns a location invariant at the first statement of each clause, which asserts that EUC
-   * allows the threads that may execute it to do so.
+   * Returns a location invariant at the first statement of each clause, which asserts that the
+   * reduction allows the threads that may execute it to do so.
    */
   private ImmutableList<InvariantEntry> buildInvariants() throws UnrecognizedCodeException {
     Set<LocationRecord> locations = new LinkedHashSet<>();
