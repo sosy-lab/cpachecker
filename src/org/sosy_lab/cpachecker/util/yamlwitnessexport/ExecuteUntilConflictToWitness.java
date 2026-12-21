@@ -29,7 +29,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
-import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.ast.AAstNode.AAstNodeRepresentation;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
 import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpression.BinaryOperator;
@@ -146,23 +145,7 @@ final class ExecuteUntilConflictToWitness {
   record GhostWitness(
       ImmutableList<GhostVariableRecord> ghostVariables,
       ImmutableList<GhostUpdateRecord> ghostUpdates,
-      ImmutableList<InvariantEntry> invariants,
-      Statistics statistics) {}
-
-  /**
-   * How much of the reduction the witness expresses.
-   *
-   * @param contextSwitches the number of statements that end a clause
-   * @param contextSwitchesWithGhostUpdate the number of them that have a ghost update
-   * @param forcingGhostUpdates the number of ghost updates that may force a thread to continue
-   * @param edgesWithoutGhostUpdate the input program edges simulated by the statements that end a
-   *     clause but have no ghost update
-   */
-  record Statistics(
-      int contextSwitches,
-      int contextSwitchesWithGhostUpdate,
-      int forcingGhostUpdates,
-      ImmutableList<String> edgesWithoutGhostUpdate) {}
+      ImmutableList<InvariantEntry> invariants) {}
 
   /** A statement that ends a clause, together with the thread executing it. */
   private record ThreadContextSwitch(int threadId, ContextSwitch contextSwitch) {}
@@ -204,29 +187,12 @@ final class ExecuteUntilConflictToWitness {
       ghostVariables.add(toGhostVariableRecord(ghostVariable));
     }
     Map<ContextSwitch, Optional<LocationRecord>> updateLocations = buildUpdateLocations();
-    ImmutableMap<LocationRecord, LocationUpdates> updatesByLocation =
-        buildGhostUpdates(updateLocations);
     ImmutableList.Builder<GhostUpdateRecord> ghostUpdates = ImmutableList.builder();
-    for (Entry<LocationRecord, LocationUpdates> entry : updatesByLocation.entrySet()) {
-      ghostUpdates.add(
-          new GhostUpdateRecord(entry.getKey(), toUpdateRecords(entry.getValue().updates())));
+    for (Entry<LocationRecord, ImmutableMap<CIdExpression, CExportExpression>> entry :
+        buildGhostUpdates(updateLocations).entrySet()) {
+      ghostUpdates.add(new GhostUpdateRecord(entry.getKey(), toUpdateRecords(entry.getValue())));
     }
-    Statistics statistics =
-        new Statistics(
-            updateLocations.size(),
-            (int) updateLocations.values().stream().filter(Optional::isPresent).count(),
-            (int) updatesByLocation.values().stream().filter(LocationUpdates::mayForce).count(),
-            updateLocations.entrySet().stream()
-                .filter(entry -> entry.getValue().isEmpty())
-                .map(entry ->
-                    entry
-                        .getKey()
-                        .originalEdge()
-                        .map(edge -> edge.cfaEdge.toString())
-                        .orElse("<no single edge>"))
-                .collect(toImmutableList()));
-    return new GhostWitness(
-        ghostVariables.build(), ghostUpdates.build(), buildInvariants(), statistics);
+    return new GhostWitness(ghostVariables.build(), ghostUpdates.build(), buildInvariants());
   }
 
   // Ghost updates =================================================================================
@@ -243,9 +209,12 @@ final class ExecuteUntilConflictToWitness {
     return rUpdateLocations;
   }
 
-  /** Returns the ghost updates at each location, ordered by location. */
-  private ImmutableMap<LocationRecord, LocationUpdates> buildGhostUpdates(
-      Map<ContextSwitch, Optional<LocationRecord>> updateLocations) {
+  /**
+   * Returns the ghost updates at each location, ordered by location. The updates at a location are
+   * the new values of the ghost variables, the first one is that of {@link #EUC_THREAD}.
+   */
+  private ImmutableMap<LocationRecord, ImmutableMap<CIdExpression, CExportExpression>>
+      buildGhostUpdates(Map<ContextSwitch, Optional<LocationRecord>> updateLocations) {
 
     ListMultimap<LocationRecord, ThreadContextSwitch> contextSwitchesByLocation =
         MultimapBuilder.treeKeys(LOCATION_ORDER).arrayListValues().build();
@@ -266,7 +235,8 @@ final class ExecuteUntilConflictToWitness {
       }
     }
 
-    ImmutableMap.Builder<LocationRecord, LocationUpdates> rGhostUpdates = ImmutableMap.builder();
+    ImmutableMap.Builder<LocationRecord, ImmutableMap<CIdExpression, CExportExpression>>
+        rGhostUpdates = ImmutableMap.builder();
     for (LocationRecord location : contextSwitchesByLocation.keySet()) {
       List<ThreadContextSwitch> contextSwitches = contextSwitchesByLocation.get(location);
       rGhostUpdates.put(
@@ -278,23 +248,13 @@ final class ExecuteUntilConflictToWitness {
   }
 
   /**
-   * The ghost updates at one location.
-   *
-   * @param updates the new values of the ghost variables, the first one is that of {@link
-   *     #EUC_THREAD}
-   * @param mayForce whether the updates may force a thread to continue
-   */
-  private record LocationUpdates(
-      ImmutableMap<CIdExpression, CExportExpression> updates, boolean mayForce) {}
-
-  /**
    * Returns the ghost updates at {@code pLocation}, where the clauses of {@code pContextSwitches}
    * end. The updates are performed by every execution of the statement at {@code pLocation}, i.e.
    * by every edge in {@code pEdgesAtLocation}, so they may only claim what holds after each of
    * them. If the statement is an {@code if} statement, the updates depend on its condition, so that
    * they can tell apart its two branches.
    */
-  private LocationUpdates buildUpdatesAtLocation(
+  private ImmutableMap<CIdExpression, CExportExpression> buildUpdatesAtLocation(
       LocationRecord pLocation,
       Collection<ThreadContextSwitch> pContextSwitches,
       Collection<CFAEdgeForThread> pEdgesAtLocation,
@@ -306,7 +266,7 @@ final class ExecuteUntilConflictToWitness {
             .collect(ImmutableSet.toImmutableSet());
     // the location must not tell apart several threads
     if (threadIds.size() != 1 || getThreadsExecuting(functionOf(pLocation)).size() != 1) {
-      return new LocationUpdates(noThreadUpdate(), false);
+      return noThreadUpdate();
     }
     int threadId = threadIds.iterator().next();
     ListMultimap<CFAEdgeForThread, ContextSwitch> contextSwitchesByEdge =
@@ -328,12 +288,11 @@ final class ExecuteUntilConflictToWitness {
               pEdgesAtLocation,
               contextSwitchesByEdge,
               pUpdateLocations);
-      return new LocationUpdates(
-          ImmutableMap.copyOf(updates), mayForce(updates.get(EUC_THREAD_VARIABLE)));
+      return ImmutableMap.copyOf(updates);
     }
     Optional<CAssumeEdge> thenEdge = getExportableThenEdge(edges);
     if (thenEdge.isEmpty()) {
-      return new LocationUpdates(noThreadUpdate(), false);
+      return noThreadUpdate();
     }
     CAssumeEdge elseEdge =
         (CAssumeEdge)
@@ -371,10 +330,7 @@ final class ExecuteUntilConflictToWitness {
         rUpdates.put(variable, new CConditionalExpression(condition, thenValue, elseValue));
       }
     }
-    return new LocationUpdates(
-        rUpdates.buildOrThrow(),
-        mayForce(thenUpdates.get(EUC_THREAD_VARIABLE))
-            || mayForce(elseUpdates.get(EUC_THREAD_VARIABLE)));
+    return rUpdates.buildOrThrow();
   }
 
   /**
@@ -442,11 +398,6 @@ final class ExecuteUntilConflictToWitness {
       return Optional.empty();
     }
     return thenEdge;
-  }
-
-  /** Returns whether {@link #EUC_THREAD} may name a thread after it is set to {@code pValue}. */
-  private static boolean mayForce(@Nullable CExportExpression pValue) {
-    return pValue != null && !pValue.equals(NO_THREAD_VALUE);
   }
 
   /**

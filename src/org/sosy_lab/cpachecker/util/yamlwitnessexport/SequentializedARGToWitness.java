@@ -144,15 +144,14 @@ public class SequentializedARGToWitness extends AbstractARGToCorrectnessWitness 
               + " does not use executeThreadsUntilConflict.");
       return Optional.empty();
     }
-    GhostWitness witness;
     try {
-      witness =
+      return Optional.of(
           new ExecuteUntilConflictToWitness(
                   mapping,
                   instrumentation.orElseThrow(),
                   getASTStructure(),
                   new CBinaryExpressionBuilder(cfa.getMachineModel(), logger))
-              .buildGhostWitness();
+              .buildGhostWitness());
     } catch (UnrecognizedCodeException e) {
       logger.logUserException(
           Level.WARNING,
@@ -161,17 +160,5 @@ public class SequentializedARGToWitness extends AbstractARGToCorrectnessWitness 
               + " correctness witness");
       return Optional.empty();
     }
-    logger.logf(
-        Level.INFO,
-        "Exporting the partial order reduction of the sequentialization: %d of %d context switches"
-            + " have a ghost update, %d ghost updates may force a thread to continue.",
-        witness.statistics().contextSwitchesWithGhostUpdate(),
-        witness.statistics().contextSwitches(),
-        witness.statistics().forcingGhostUpdates());
-    logger.log(
-        Level.FINE,
-        "Context switches without ghost update:",
-        witness.statistics().edgesWithoutGhostUpdate());
-    return Optional.of(witness);
   }
 }
