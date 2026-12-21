@@ -10,8 +10,10 @@ package org.sosy_lab.cpachecker.cpa.induction;
 
 import static com.google.common.base.Preconditions.checkState;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.errorprone.annotations.concurrent.LazyInit;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -28,8 +30,12 @@ import org.sosy_lab.cpachecker.core.interfaces.LoopIterationReportingState;
 import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
 import org.sosy_lab.cpachecker.core.interfaces.Targetable;
 import org.sosy_lab.cpachecker.core.interfaces.TopAbstractingState;
+import org.sosy_lab.cpachecker.core.interfaces.VisitJoiningState;
+import org.sosy_lab.cpachecker.cpa.arg.ARGState;
 import org.sosy_lab.cpachecker.cpa.induction.InductionPrecision.LoopPrecision;
 import org.sosy_lab.cpachecker.cpa.predicate.AbstractionControllingState;
+import org.sosy_lab.cpachecker.exceptions.CPAException;
+import org.sosy_lab.cpachecker.util.AbstractStates;
 import org.sosy_lab.cpachecker.util.LoopStructure.Loop;
 
 /**
@@ -41,7 +47,8 @@ public final class InductionState
         Graphable,
         LoopIterationReportingState,
         AbstractionControllingState,
-        TopAbstractingState {
+        TopAbstractingState,
+        VisitJoiningState {
 
   enum Kind {
     CONCRETE,
@@ -412,6 +419,29 @@ public final class InductionState
         };
     return abstracts
         ? Optional.of(pCpa.getInitialState(pLocation, StateSpacePartition.getDefaultPartition()))
+        : Optional.empty();
+  }
+
+  /**
+   * An induction start and an abstraction in an induction step join the states at the visits of the
+   * loop head since the last abstraction there, but not before the start of the step.
+   */
+  @Override
+  public ImmutableList<AbstractState> earlierVisits(AbstractState pFullState) {
+    if (!isAbstraction() || !inInductionStep || !componentAbstraction.joinsAny()) {
+      return ImmutableList.of();
+    }
+    ARGState argState = AbstractStates.extractStateByType(pFullState, ARGState.class);
+    checkState(argState != null, "Joining the visits of a loop head needs the ARG");
+    return LoopHeadVisits.sinceLastAbstraction(argState, getLoopHead());
+  }
+
+  @Override
+  public Optional<AbstractState> join(
+      ConfigurableProgramAnalysis pCpa, List<AbstractState> pStates, CFANode pLocation)
+      throws CPAException, InterruptedException {
+    return componentAbstraction.joins(pCpa)
+        ? Optional.of(ComponentAbstraction.join(pCpa, pStates, pLocation))
         : Optional.empty();
   }
 

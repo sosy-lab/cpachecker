@@ -223,7 +223,7 @@ public final class CompositeCPA
       return new CompositeSimplePrecisionAdjustment(simplePrecisionAdjustments);
 
     } else {
-      return new CompositePrecisionAdjustment(precisionAdjustments);
+      return new CompositePrecisionAdjustment(precisionAdjustments, cpas);
     }
   }
 

@@ -8,25 +8,37 @@
 
 package org.sosy_lab.cpachecker.cpa.composite;
 
+import static org.sosy_lab.common.collect.Collections3.transformedImmutableListCopy;
+
 import com.google.common.base.Function;
 import com.google.common.base.Functions;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
+import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
 import org.sosy_lab.cpachecker.core.interfaces.PrecisionAdjustment;
 import org.sosy_lab.cpachecker.core.interfaces.PrecisionAdjustmentResult;
 import org.sosy_lab.cpachecker.core.interfaces.PrecisionAdjustmentResult.Action;
+import org.sosy_lab.cpachecker.core.interfaces.VisitJoiningState;
 import org.sosy_lab.cpachecker.core.reachedset.UnmodifiableReachedSet;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
+import org.sosy_lab.cpachecker.util.AbstractStates;
 
 class CompositePrecisionAdjustment implements PrecisionAdjustment {
   private final ImmutableList<PrecisionAdjustment> precisionAdjustments;
+  private final ImmutableList<ConfigurableProgramAnalysis> cpas;
   private final ImmutableList<Function<AbstractState, AbstractState>> stateProjectionFunctions;
 
-  CompositePrecisionAdjustment(ImmutableList<PrecisionAdjustment> precisionAdjustments) {
+  CompositePrecisionAdjustment(
+      ImmutableList<PrecisionAdjustment> precisionAdjustments,
+      ImmutableList<ConfigurableProgramAnalysis> pCpas) {
     this.precisionAdjustments = precisionAdjustments;
+    cpas = pCpas;
 
     ImmutableList.Builder<Function<AbstractState, AbstractState>> stateProjections =
         ImmutableList.builder();
@@ -49,7 +61,7 @@ class CompositePrecisionAdjustment implements PrecisionAdjustment {
       AbstractState fullState)
       throws CPAException, InterruptedException {
 
-    CompositeState comp = (CompositeState) pElement;
+    CompositeState comp = joinComponentsOverVisits((CompositeState) pElement, fullState);
     CompositePrecision prec = (CompositePrecision) pPrecision;
     assert (comp.getWrappedStates().size() == prec.getWrappedPrecisions().size());
     int dim = comp.getWrappedStates().size();
@@ -104,6 +116,43 @@ class CompositePrecisionAdjustment implements PrecisionAdjustment {
     PrecisionAdjustmentResult out = new PrecisionAdjustmentResult(outElement, outPrecision, action);
 
     return Optional.of(out);
+  }
+
+  /** Join the components over the earlier visits that a {@link VisitJoiningState} asks for. */
+  private CompositeState joinComponentsOverVisits(CompositeState pState, AbstractState pFullState)
+      throws CPAException, InterruptedException {
+    CompositeState result = pState;
+    for (AbstractState component : pState.getWrappedStates()) {
+      if (component instanceof VisitJoiningState joiningState) {
+        ImmutableList<AbstractState> visits = joiningState.earlierVisits(pFullState);
+        if (!visits.isEmpty()) {
+          result = joinComponents(result, joiningState, visits);
+        }
+      }
+    }
+    return result;
+  }
+
+  private CompositeState joinComponents(
+      CompositeState pState, VisitJoiningState pJoiningState, List<AbstractState> pVisits)
+      throws CPAException, InterruptedException {
+    ImmutableList<CompositeState> visits =
+        transformedImmutableListCopy(
+            pVisits, visit -> AbstractStates.extractStateByType(visit, CompositeState.class));
+    CFANode location = AbstractStates.extractLocation(pState);
+    List<AbstractState> components = new ArrayList<>(pState.getWrappedStates());
+    for (int i = 0; i < components.size(); i++) {
+      List<AbstractState> states = new ArrayList<>(visits.size() + 1);
+      for (CompositeState visit : visits) {
+        states.add(visit.get(i));
+      }
+      states.add(components.get(i));
+      Optional<AbstractState> joined = pJoiningState.join(cpas.get(i), states, location);
+      if (joined.isPresent()) {
+        components.set(i, joined.orElseThrow());
+      }
+    }
+    return new CompositeState(components);
   }
 
   /**

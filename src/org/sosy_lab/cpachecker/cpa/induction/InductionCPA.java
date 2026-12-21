@@ -12,6 +12,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import java.io.PrintStream;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.common.ShutdownNotifier;
@@ -99,6 +100,17 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
   @ClassOption(packagePrefix = "org.sosy_lab.cpachecker")
   private List<Class<? extends ConfigurableProgramAnalysis>> inductionStepCPAs = ImmutableList.of();
 
+  @Option(
+      secure = true,
+      description =
+          "CPAs (as in CompositeCPA.cpas) whose state at an induction start and at every"
+              + " abstraction in an induction step is the join of their states at the visits of"
+              + " the loop head since the last abstraction there, but not before the start of the"
+              + " step. If the CPA cannot join two states, the join is its initial state at the"
+              + " loop head.")
+  @ClassOption(packagePrefix = "org.sosy_lab.cpachecker")
+  private List<Class<? extends ConfigurableProgramAnalysis>> joinedCPAs = ImmutableList.of();
+
   private final LoopStructure loopStructure;
   private final ComponentAbstraction componentAbstraction;
   private final InductionTransferRelation transferRelation;
@@ -123,9 +135,16 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
                 .tryGetAutomatonTargetLocations(pCfa.getMainFunction(), pSpecification)
                 .isEmpty();
     transferRelation = new InductionTransferRelation(loopStructure, exploresNothing);
+    if (!Collections.disjoint(joinedCPAs, abstractedCPAs)
+        || !Collections.disjoint(joinedCPAs, inductionStepCPAs)) {
+      throw new InvalidConfigurationException(
+          "cpa.induction.joinedCPAs must not contain a CPA that the abstractions abstract to top");
+    }
     componentAbstraction =
         new ComponentAbstraction(
-            ImmutableSet.copyOf(abstractedCPAs), ImmutableSet.copyOf(inductionStepCPAs));
+            ImmutableSet.copyOf(abstractedCPAs),
+            ImmutableSet.copyOf(inductionStepCPAs),
+            ImmutableSet.copyOf(joinedCPAs));
   }
 
   @Override

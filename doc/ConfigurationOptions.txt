@@ -2388,6 +2388,13 @@ cpa.induction.induction = false
 # also abstracts to top, e.g., the callstack for an arbitrary calling context
 cpa.induction.inductionStepCPAs = []
 
+# CPAs (as in CompositeCPA.cpas) whose state at an induction start and at
+# every abstraction in an induction step is the join of their states at the
+# visits of the loop head since the last abstraction there, but not before
+# the start of the step. If the CPA cannot join two states, the join is its
+# initial state at the loop head.
+cpa.induction.joinedCPAs = []
+
 # initial number of arrivals at a head of a loop after which the next arrival
 # abstracts
 cpa.induction.k = 0
