@@ -50,7 +50,8 @@ public record MporSequentialization(CFA originalCfa, Optional<SequentializationM
 
     // If the transformation is unsuccessful, fall back to the default ARG to correctness witness.
     if (isSuccessful()) {
-      return new SequentializedARGToWitness(pConfig, pCfa, pSpecification, pLogger);
+      // pCfa is the sequentialization, but the witness refers to the input program
+      return new SequentializedARGToWitness(pConfig, originalCfa, pSpecification, pLogger);
     } else {
       return new ARGToCorrectnessWitnessV2(
           pConfig, pCfa, pSpecification, pLogger, pArgStatesCollector);
