@@ -262,7 +262,7 @@ final class ExecuteUntilConflictToWitness {
       Map<ContextSwitch, Optional<LocationRecord>> pUpdateLocations) {
 
     ImmutableSet<Integer> threadIds =
-        transformedImmutableSetCopy(pContextSwitches, ThreadContextSwitch::threadId);
+        transformedImmutableSetCopy(pContextSwitches, c -> Objects.requireNonNull(c).threadId());
     // the location must not tell apart several threads
     if (threadIds.size() != 1 || getThreadsExecuting(functionOf(pLocation)).size() != 1) {
       return noThreadUpdate();
@@ -277,7 +277,7 @@ final class ExecuteUntilConflictToWitness {
     }
     // the edges of the input program that leave the location, e.g. the two branches of an if
     ImmutableSet<CFAEdge> edges =
-        transformedImmutableSetCopy(pEdgesAtLocation, edge -> edge.cfaEdge);
+        transformedImmutableSetCopy(pEdgesAtLocation, edge -> Objects.requireNonNull(edge).cfaEdge);
 
     if (edges.size() == 1) {
       Map<CIdExpression, CExportExpression> updates =
@@ -363,7 +363,8 @@ final class ExecuteUntilConflictToWitness {
     }
     ImmutableSet<CExportExpression> eucThreadValues =
         transformedImmutableSetCopy(
-            contextSwitches, c -> eucThreadValue(pThreadId, c, pUpdateLocations));
+            contextSwitches,
+            c -> eucThreadValue(pThreadId, Objects.requireNonNull(c), pUpdateLocations));
     rUpdates.put(
         EUC_THREAD_VARIABLE,
         eucThreadValues.size() == 1 ? eucThreadValues.iterator().next() : NO_THREAD_VALUE);

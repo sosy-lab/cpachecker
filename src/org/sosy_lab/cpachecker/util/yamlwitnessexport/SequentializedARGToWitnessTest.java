@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -193,13 +194,14 @@ public class SequentializedARGToWitnessTest {
     // the thread that EUC forces to execute next comes first, and no thread is forced initially
     assertThat(variables.getFirst().name()).isEqualTo(EUC_THREAD);
     assertThat(variables.getFirst().initial().value()).isEqualTo(NO_THREAD);
-    ImmutableSet<String> names = transformedImmutableSetCopy(variables, GhostVariableRecord::name);
+    ImmutableSet<String> names =
+        transformedImmutableSetCopy(variables, v -> Objects.requireNonNull(v).name());
     assertThat(names).hasSize(variables.size());
 
     assertThat(ghosts.getContent().ghostUpdates()).isNotEmpty();
     for (GhostUpdateRecord update : ghosts.getContent().ghostUpdates()) {
       ImmutableList<String> updatedVariables =
-          transformedImmutableListCopy(update.updates(), GhostVariableUpdateRecord::variable);
+          transformedImmutableListCopy(update.updates(), u -> Objects.requireNonNull(u).variable());
       // every update decides anew which thread EUC forces to execute next
       assertThat(updatedVariables.getFirst()).isEqualTo(EUC_THREAD);
       assertThat(updatedVariables).containsNoDuplicates();

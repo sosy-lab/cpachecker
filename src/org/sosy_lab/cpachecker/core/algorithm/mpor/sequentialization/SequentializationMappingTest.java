@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Optional;
 import org.junit.Before;
 import org.junit.Test;
@@ -35,7 +36,6 @@ import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.CFACreator;
 import org.sosy_lab.cpachecker.cfa.ast.AVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CIntegerLiteralExpression;
-import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFALabelNode;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.MPOROptions;
@@ -163,10 +163,10 @@ public class SequentializationMappingTest {
     // statements of the counterexample cannot be assigned to a thread
     ImmutableSet<String> labels =
         CFAUtils.allEdges(outputCfa)
-            .transform(CFAEdge::getSuccessor)
+            .transform(edge -> Objects.requireNonNull(edge).getSuccessor())
             .filter(CFALabelNode.class)
-            .transform(CFALabelNode::getLabel)
-            .filter(label -> label.matches("T[0-9]+_[0-9]+"))
+            .transform(node -> Objects.requireNonNull(node).getLabel())
+            .filter(label -> Objects.requireNonNull(label).matches("T[0-9]+_[0-9]+"))
             .toSet();
     assertThat(labels).isNotEmpty();
     assertThat(blockOrigins.keySet()).containsAtLeastElementsIn(labels);
@@ -228,12 +228,14 @@ public class SequentializationMappingTest {
     // the ghost variables are bit vectors that the output program declares
     ImmutableSet<String> ghostVariables =
         transformedImmutableSetCopy(
-            instrumentation.orElseThrow().ghostVariables(), CVariableDeclaration::getName);
+            instrumentation.orElseThrow().ghostVariables(),
+            declaration -> Objects.requireNonNull(declaration).getName());
     assertThat(ghostVariables).isNotEmpty();
     assertThat(ghostVariables).hasSize(instrumentation.orElseThrow().ghostVariables().size());
     ImmutableSet<String> outputGlobals =
         transformedImmutableSetCopy(
-            CFAUtils.getGlobalVariableDeclarations(outputCfa), AVariableDeclaration::getName);
+            CFAUtils.getGlobalVariableDeclarations(outputCfa),
+            declaration -> Objects.requireNonNull(declaration).getName());
     assertThat(outputGlobals).containsAtLeastElementsIn(ghostVariables);
 
     // every clause is a block of the output program, and executed by the thread of that block
