@@ -45,6 +45,10 @@ import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.Sequentiali
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostUpdate;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.SequentializedPartialOrderReductionInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ThreadClause;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.MultiSelectionStatementEncoding;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ghost_elements.bit_vector.SeqBitVectorEncoding;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.nondeterminism.NondeterminismSource;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.partial_order_reduction.PartialOrderReductionPrecision;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.thread.CFAEdgeForThread;
 import org.sosy_lab.cpachecker.util.CFAUtils;
 import org.sosy_lab.cpachecker.util.cwriter.export.CExpressionWrapper;
@@ -69,39 +73,44 @@ public class SequentializationMappingTest {
         new Object[] {
           "if-else chains",
           ImmutableMap.of(
-              "selectionEncodingForStatements", "IF_ELSE_CHAIN",
-              "selectionEncodingForThreads", "IF_ELSE_CHAIN",
-              "nondeterminismSource", "NEXT_THREAD_AND_NUM_STATEMENTS"),
+              "selectionEncodingForStatements",
+                  MultiSelectionStatementEncoding.IF_ELSE_CHAIN.name(),
+              "selectionEncodingForThreads", MultiSelectionStatementEncoding.IF_ELSE_CHAIN.name(),
+              "nondeterminismSource", NondeterminismSource.NEXT_THREAD_AND_NUM_STATEMENTS.name()),
         },
         new Object[] {
           "binary search trees",
           ImmutableMap.of(
-              "selectionEncodingForStatements", "BINARY_SEARCH_TREE",
-              "selectionEncodingForThreads", "BINARY_SEARCH_TREE",
-              "nondeterminismSource", "NEXT_THREAD_AND_NUM_STATEMENTS"),
+              "selectionEncodingForStatements",
+                  MultiSelectionStatementEncoding.BINARY_SEARCH_TREE.name(),
+              "selectionEncodingForThreads",
+                  MultiSelectionStatementEncoding.BINARY_SEARCH_TREE.name(),
+              "nondeterminismSource", NondeterminismSource.NEXT_THREAD_AND_NUM_STATEMENTS.name()),
         },
         new Object[] {
           "dense bit vectors",
           ImmutableMap.of(
-              "bitVectorEncoding", "HEXADECIMAL",
+              "bitVectorEncoding", SeqBitVectorEncoding.HEXADECIMAL.name(),
               "executeThreadsUntilConflict", "true",
-              "partialOrderReductionPrecision", "ACCESS_ONLY"),
+              "partialOrderReductionPrecision", PartialOrderReductionPrecision.ACCESS_ONLY.name()),
         },
         new Object[] {
           "sparse bit vectors",
           ImmutableMap.of(
-              "bitVectorEncoding", "SPARSE",
+              "bitVectorEncoding", SeqBitVectorEncoding.SPARSE.name(),
               "executeThreadsUntilConflict", "true",
-              "partialOrderReductionPrecision", "READ_AND_WRITE"),
+              "partialOrderReductionPrecision",
+                  PartialOrderReductionPrecision.READ_AND_WRITE.name()),
         },
         new Object[] {
           "sparse bit vectors with next_thread nondeterminism",
           ImmutableMap.of(
-              "bitVectorEncoding", "SPARSE",
+              "bitVectorEncoding", SeqBitVectorEncoding.SPARSE.name(),
               "executeThreadsUntilConflict", "true",
-              "partialOrderReductionPrecision", "READ_AND_WRITE",
-              "nondeterminismSource", "NEXT_THREAD",
-              "selectionEncodingForThreads", "SWITCH_CASE"),
+              "partialOrderReductionPrecision",
+                  PartialOrderReductionPrecision.READ_AND_WRITE.name(),
+              "nondeterminismSource", NondeterminismSource.NEXT_THREAD.name(),
+              "selectionEncodingForThreads", MultiSelectionStatementEncoding.SWITCH_CASE.name()),
         },
         new Object[] {
           "array program counters and long names",

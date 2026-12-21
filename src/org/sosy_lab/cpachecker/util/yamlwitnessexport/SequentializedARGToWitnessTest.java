@@ -43,6 +43,8 @@ import org.sosy_lab.cpachecker.core.algorithm.mpor.MPOROptions;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.Sequentialization;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationUtils;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ghost_elements.bit_vector.SeqBitVectorEncoding;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.partial_order_reduction.PartialOrderReductionPrecision;
 import org.sosy_lab.cpachecker.core.specification.Specification;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonWitnessV2ParserUtils;
 import org.sosy_lab.cpachecker.util.test.TestCfaUtils;
@@ -104,8 +106,10 @@ public class SequentializedARGToWitnessTest {
   private static Configuration mporConfiguration(boolean pPartialOrderReduction) throws Exception {
     return TestUtils.configurationForTest()
         .setOption("analysis.algorithm.MPOR.executeThreadsUntilConflict", "true")
-        .setOption("analysis.algorithm.MPOR.bitVectorEncoding", "SPARSE")
-        .setOption("analysis.algorithm.MPOR.partialOrderReductionPrecision", "READ_AND_WRITE")
+        .setOption("analysis.algorithm.MPOR.bitVectorEncoding", SeqBitVectorEncoding.SPARSE.name())
+        .setOption(
+            "analysis.algorithm.MPOR.partialOrderReductionPrecision",
+            PartialOrderReductionPrecision.READ_AND_WRITE.name())
         .setOption(
             "witness.yamlexporter.sequentializedPartialOrderReduction",
             String.valueOf(pPartialOrderReduction))
