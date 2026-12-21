@@ -16,8 +16,8 @@ import com.google.common.graph.EndpointPair;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -143,6 +143,9 @@ public final class CCfaTransformer {
     private final BiFunction<CFAEdge, CAstNode, CAstNode> cfaEdgeAstNodeSubstitution;
     private final BiFunction<CFANode, CAstNode, CAstNode> cfaNodeAstNodeSubstitution;
 
+    // Insertion-ordered: the edges of the new CFA are created by iterating these nodes, and
+    // CFANode uses identity hash codes, so a HashMap would make the order of entering and leaving
+    // edges, and thus every analysis on the new CFA, nondeterministic.
     private final Map<CFANode, CFANode> oldNodeToNewNode;
     private final Map<CFAEdge, CFAEdge> oldEdgeToNewEdge;
 
@@ -156,8 +159,8 @@ public final class CCfaTransformer {
       cfaEdgeAstNodeSubstitution = pCfaEdgeAstNodeSubstitution;
       cfaNodeAstNodeSubstitution = pCfaNodeAstNodeSubstitution;
 
-      oldNodeToNewNode = new HashMap<>();
-      oldEdgeToNewEdge = new HashMap<>();
+      oldNodeToNewNode = new LinkedHashMap<>();
+      oldEdgeToNewEdge = new LinkedHashMap<>();
     }
 
     private CFunctionDeclaration newFunctionDeclaration(CFANode pOldNode) {
@@ -500,6 +503,18 @@ public final class CCfaTransformer {
       }
     }
 
+    /**
+     * Returns the edges of the graph that leave a node of the new CFA, in the order they were added
+     * to the graph. Iterating the edges of each node instead would follow the hash order of the
+     * network, which depends on identity hash codes and makes the order of entering and leaving
+     * edges in the new CFA nondeterministic.
+     */
+    private ImmutableList<CFAEdge> edgesFromNewNodes() {
+      return graph.edges().stream()
+          .filter(edge -> oldNodeToNewNode.containsKey(graph.incidentNodes(edge).nodeU()))
+          .collect(ImmutableList.toImmutableList());
+    }
+
     private void removeSummaryPlaceholderEdges() {
 
       List<SummaryPlaceholderEdge> summaryPlaceholderEdges = new ArrayList<>();
@@ -540,18 +555,17 @@ public final class CCfaTransformer {
 
         newNodes.put(functionName, newNode);
 
-        for (CFANode adjacentNode : graph.adjacentNodes(oldNode)) {
+        // The network stores adjacent nodes in hash order, which depends on identity hash codes.
+        for (CFANode adjacentNode : ImmutableList.sortedCopyOf(graph.adjacentNodes(oldNode))) {
           if (waitlisted.add(adjacentNode)) {
             waitlist.add(adjacentNode);
           }
         }
       }
 
-      for (CFANode oldNode : oldNodeToNewNode.keySet()) {
-        for (CFAEdge outEdge : graph.outEdges(oldNode)) {
-          // pBuildSupergraph == false
-          toNew(outEdge, false);
-        }
+      for (CFAEdge outEdge : edgesFromNewNodes()) {
+        // pBuildSupergraph == false
+        toNew(outEdge, false);
       }
 
       CfaMetadata newCfaMetadata =
@@ -577,11 +591,9 @@ public final class CCfaTransformer {
 
       // create supergraph (includes call, return, and summary edges)
       removeSummaryPlaceholderEdges();
-      for (CFANode oldNode : oldNodeToNewNode.keySet()) {
-        for (CFAEdge outEdge : graph.outEdges(oldNode)) {
-          // pBuildSupergraph == true
-          toNew(outEdge, true);
-        }
+      for (CFAEdge outEdge : edgesFromNewNodes()) {
+        // pBuildSupergraph == true
+        toNew(outEdge, true);
       }
 
       if (pOriginalCfa.getVarClassification().isPresent()) {
