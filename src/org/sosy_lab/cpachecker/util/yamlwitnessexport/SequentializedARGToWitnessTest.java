@@ -1,0 +1,307 @@
+// This file is part of CPAchecker,
+// a tool for configurable software verification:
+// https://cpachecker.sosy-lab.org
+//
+// SPDX-FileCopyrightText: 2026 Dirk Beyer <https://www.sosy-lab.org>
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package org.sosy_lab.cpachecker.util.yamlwitnessexport;
+
+import static com.google.common.collect.ImmutableList.toImmutableList;
+import static com.google.common.collect.ImmutableSet.toImmutableSet;
+import static com.google.common.truth.Truth.assertThat;
+
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Iterables;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.sosy_lab.common.ShutdownNotifier;
+import org.sosy_lab.common.configuration.Configuration;
+import org.sosy_lab.common.log.LogManager;
+import org.sosy_lab.cpachecker.cfa.CFA;
+import org.sosy_lab.cpachecker.cfa.CFACreator;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.MPOROptions;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.Sequentialization;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationUtils;
+import org.sosy_lab.cpachecker.core.specification.Specification;
+import org.sosy_lab.cpachecker.cpa.automaton.AutomatonWitnessV2ParserUtils;
+import org.sosy_lab.cpachecker.util.test.TestCfaUtils;
+import org.sosy_lab.cpachecker.util.test.TestUtils;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.AbstractEntry;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry.GhostUpdateRecord;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry.GhostVariableRecord;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry.GhostVariableUpdateRecord;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.InvariantEntry;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.InvariantSetEntry;
+
+/**
+ * Tests the export of the partial order reduction executeThreadsUntilConflict of a
+ * sequentialization into a correctness witness for the concurrent input program.
+ */
+public class SequentializedARGToWitnessTest {
+
+  /**
+   * The concurrent input program that is sequentialized. Its main thread creates a thread that
+   * executes {@code writer} first, and then two threads that both execute {@code shared}.
+   */
+  private static final Path INPUT_PROGRAM =
+      Path.of("./test/programs/simple/concurrent/euc-ghost-witness.c");
+
+  private static final String EUC_THREAD = ExecuteUntilConflictToWitness.EUC_THREAD;
+
+  private static final String NO_THREAD = String.valueOf(ExecuteUntilConflictToWitness.NO_THREAD);
+
+  private static final Pattern THREAD_ID = Pattern.compile("== (-?[0-9]+)\\)");
+
+  @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+  private CFA inputCfa;
+
+  private SequentializationMapping mapping;
+
+  @Before
+  public void sequentializeInputProgram() throws Exception {
+    Configuration config = mporConfiguration(false);
+    LogManager logger = LogManager.createTestLogManager();
+    ShutdownNotifier shutdownNotifier = ShutdownNotifier.createDummy();
+
+    // this does not use TestCfaUtils because it overwrites the input file name, but the locations
+    // in the witness refer to the input file.
+    CFACreator cfaCreator = new CFACreator(config, logger, shutdownNotifier);
+    inputCfa = cfaCreator.parseFileAndCreateCFA(ImmutableList.of(INPUT_PROGRAM.toString()));
+    mapping =
+        Sequentialization.tryBuildProgram(
+                new MPOROptions(config),
+                inputCfa,
+                SequentializationUtils.of(inputCfa, config, logger, shutdownNotifier))
+            .mapping();
+  }
+
+  /**
+   * Returns a configuration that sequentializes with executeThreadsUntilConflict and exports it
+   * into the correctness witness if {@code pPartialOrderReduction} is set.
+   */
+  private static Configuration mporConfiguration(boolean pPartialOrderReduction) throws Exception {
+    return TestUtils.configurationForTest()
+        .setOption("analysis.algorithm.MPOR.executeThreadsUntilConflict", "true")
+        .setOption("analysis.algorithm.MPOR.bitVectorEncoding", "SPARSE")
+        .setOption("analysis.algorithm.MPOR.partialOrderReductionPrecision", "READ_AND_WRITE")
+        .setOption(
+            "witness.yamlexporter.sequentializedPartialOrderReduction",
+            String.valueOf(pPartialOrderReduction))
+        .build();
+  }
+
+  private ImmutableList<AbstractEntry> buildEntries(
+      boolean pPartialOrderReduction, YAMLWitnessVersion pWitnessVersion) throws Exception {
+    return new SequentializedARGToWitness(
+            mporConfiguration(pPartialOrderReduction),
+            inputCfa,
+            mapping,
+            Specification.alwaysSatisfied(),
+            LogManager.createTestLogManager())
+        .buildEntries(pWitnessVersion);
+  }
+
+  private GhostInstrumentationEntry ghostInstrumentation() throws Exception {
+    return Iterables.getOnlyElement(
+        Iterables.filter(
+            buildEntries(true, YAMLWitnessVersion.V2d1), GhostInstrumentationEntry.class));
+  }
+
+  private ImmutableList<InvariantEntry> invariants() throws Exception {
+    InvariantSetEntry invariantSet =
+        Iterables.getOnlyElement(
+            Iterables.filter(buildEntries(true, YAMLWitnessVersion.V2d1), InvariantSetEntry.class));
+    return invariantSet.content.stream().map(InvariantEntry.class::cast).collect(toImmutableList());
+  }
+
+  /** Returns the threads that the location invariants in {@code pFunction} allow to execute. */
+  private ImmutableSet<Integer> allowedThreads(String pFunction) throws Exception {
+    ImmutableList<InvariantEntry> invariants =
+        invariants().stream()
+            .filter(invariant -> invariant.getLocation().getFunction().equals(pFunction))
+            .collect(toImmutableList());
+    assertThat(invariants).isNotEmpty();
+    ImmutableSet.Builder<Integer> rThreads = ImmutableSet.builder();
+    for (InvariantEntry invariant : invariants) {
+      // every invariant allows that EUC forces no thread to execute next
+      assertThat(invariant.getValue()).contains("(" + EUC_THREAD + " == " + NO_THREAD + ")");
+      Matcher matcher = THREAD_ID.matcher(invariant.getValue());
+      while (matcher.find()) {
+        rThreads.add(Integer.parseInt(matcher.group(1)));
+      }
+    }
+    return rThreads.build().stream()
+        .filter(thread -> thread != ExecuteUntilConflictToWitness.NO_THREAD)
+        .collect(toImmutableSet());
+  }
+
+  private static int lineContaining(String pKeyword) throws IOException {
+    List<String> lines = Files.readAllLines(INPUT_PROGRAM, StandardCharsets.UTF_8);
+    for (int i = 0; i < lines.size(); i++) {
+      if (lines.get(i).contains(pKeyword)) {
+        return i + 1;
+      }
+    }
+    throw new AssertionError("no line contains " + pKeyword);
+  }
+
+  @Test
+  public void testWithoutPartialOrderReductionTheWitnessIsEmpty() throws Exception {
+    AbstractEntry entry = Iterables.getOnlyElement(buildEntries(false, YAMLWitnessVersion.V2d1));
+    assertThat(entry).isInstanceOf(InvariantSetEntry.class);
+    assertThat(((InvariantSetEntry) entry).content).isEmpty();
+  }
+
+  @Test
+  public void testWitnessVersion2d0HasNoGhostVariables() throws Exception {
+    AbstractEntry entry = Iterables.getOnlyElement(buildEntries(true, YAMLWitnessVersion.V2));
+    assertThat(entry).isInstanceOf(InvariantSetEntry.class);
+    assertThat(((InvariantSetEntry) entry).content).isEmpty();
+  }
+
+  @Test
+  public void testGhostUpdatesOnlyUseDeclaredGhostVariables() throws Exception {
+    GhostInstrumentationEntry ghosts = ghostInstrumentation();
+    List<GhostVariableRecord> variables = ghosts.getContent().ghostVariables();
+
+    // the thread that EUC forces to execute next comes first, and no thread is forced initially
+    assertThat(variables.getFirst().name()).isEqualTo(EUC_THREAD);
+    assertThat(variables.getFirst().initial().value()).isEqualTo(NO_THREAD);
+    ImmutableSet<String> names =
+        variables.stream().map(GhostVariableRecord::name).collect(toImmutableSet());
+    assertThat(names).hasSize(variables.size());
+
+    assertThat(ghosts.getContent().ghostUpdates()).isNotEmpty();
+    for (GhostUpdateRecord update : ghosts.getContent().ghostUpdates()) {
+      ImmutableList<String> updatedVariables =
+          update.updates().stream()
+              .map(GhostVariableUpdateRecord::variable)
+              .collect(toImmutableList());
+      // every update decides anew which thread EUC forces to execute next
+      assertThat(updatedVariables.getFirst()).isEqualTo(EUC_THREAD);
+      assertThat(updatedVariables).containsNoDuplicates();
+      assertThat(names).containsAtLeastElementsIn(updatedVariables);
+    }
+  }
+
+  @Test
+  public void testGhostValuesAreCExpressions() throws Exception {
+    GhostInstrumentationEntry ghosts = ghostInstrumentation();
+
+    // a program that declares the ghost variables and executes every ghost update and checks
+    // every invariant must be valid C
+    StringBuilder program = new StringBuilder();
+    for (GhostVariableRecord variable : ghosts.getContent().ghostVariables()) {
+      program
+          .append(variable.type())
+          .append(' ')
+          .append(variable.name())
+          .append(" = ")
+          .append(variable.initial().value())
+          .append(";\n");
+    }
+    program.append("int main() {\n");
+    for (GhostUpdateRecord update : ghosts.getContent().ghostUpdates()) {
+      for (GhostVariableUpdateRecord variableUpdate : update.updates()) {
+        program
+            .append("  ")
+            .append(variableUpdate.variable())
+            .append(" = ")
+            .append(variableUpdate.value())
+            .append(";\n");
+      }
+    }
+    for (InvariantEntry invariant : invariants()) {
+      program.append("  if (!(").append(invariant.getValue()).append(")) { return 1; }\n");
+    }
+    program.append("  return 0;\n}\n");
+
+    assertThat(TestCfaUtils.makeCfaFromString(program.toString())).isNotNull();
+  }
+
+  @Test
+  public void testInvariantsAllowTheThreadsThatExecuteTheFunction() throws Exception {
+    ImmutableSet<Integer> mainThreads = allowedThreads("main");
+    ImmutableSet<Integer> writerThreads = allowedThreads("writer");
+    ImmutableSet<Integer> sharedThreads = allowedThreads("shared");
+
+    assertThat(mainThreads).containsExactly(0);
+    assertThat(writerThreads).hasSize(1);
+    // two threads execute shared, so a forced thread may execute it if it is either of them
+    assertThat(sharedThreads).hasSize(2);
+    assertThat(writerThreads).containsNoneIn(sharedThreads);
+    assertThat(writerThreads).containsNoneIn(mainThreads);
+    assertThat(sharedThreads).containsNoneIn(mainThreads);
+  }
+
+  @Test
+  public void testSharedFunctionDoesNotForceAThread() throws Exception {
+    ImmutableList<GhostUpdateRecord> sharedUpdates =
+        ghostInstrumentation().getContent().ghostUpdates().stream()
+            .filter(update -> update.location().getFunction().equals("shared"))
+            .collect(toImmutableList());
+
+    // a ghost update cannot know which of the two threads executes it
+    assertThat(sharedUpdates).isNotEmpty();
+    for (GhostUpdateRecord update : sharedUpdates) {
+      assertThat(update.updates())
+          .containsExactly(GhostVariableUpdateRecord.cExpression(EUC_THREAD, NO_THREAD));
+    }
+  }
+
+  @Test
+  public void testWriterContinuesIfItDoesNotConflict() throws Exception {
+    int writerThread = Iterables.getOnlyElement(allowedThreads("writer"));
+    int line = lineContaining("x = 1;");
+    GhostUpdateRecord update =
+        Iterables.getOnlyElement(
+            ghostInstrumentation().getContent().ghostUpdates().stream()
+                .filter(u -> u.location().getLine() == line)
+                .collect(toImmutableList()));
+
+    // the writer continues with y = 1 unless another thread may still access y
+    GhostVariableUpdateRecord eucThread = update.updates().getFirst();
+    assertThat(eucThread.variable()).isEqualTo(EUC_THREAD);
+    assertThat(eucThread.value()).startsWith("(!(");
+    assertThat(eucThread.value()).endsWith(" ? " + writerThread + " : " + NO_THREAD);
+    // and it updates the bit vectors of what it can still reach
+    assertThat(update.updates().size()).isGreaterThan(1);
+  }
+
+  @Test
+  public void testExportedWitnessIsParsable() throws Exception {
+    SequentializedARGToWitness exporter =
+        new SequentializedARGToWitness(
+            mporConfiguration(true),
+            inputCfa,
+            mapping,
+            Specification.alwaysSatisfied(),
+            LogManager.createTestLogManager());
+    ImmutableList<AbstractEntry> entries = exporter.buildEntries(YAMLWitnessVersion.V2d2);
+    Path witness = temporaryFolder.newFile("witness.yml").toPath();
+    exporter.exportEntries(entries, witness);
+
+    List<AbstractEntry> parsedEntries = AutomatonWitnessV2ParserUtils.parseYAML(witness);
+    assertThat(AutomatonWitnessV2ParserUtils.getWitnessVersion(parsedEntries))
+        .hasValue(YAMLWitnessVersion.V2d2);
+    assertThat(parsedEntries).hasSize(2);
+    assertThat(parsedEntries.get(1)).isEqualTo(entries.get(1));
+    assertThat(((InvariantSetEntry) parsedEntries.getFirst()).content)
+        .hasSize(((InvariantSetEntry) entries.getFirst()).content.size());
+  }
+}
