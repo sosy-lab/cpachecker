@@ -55,14 +55,22 @@ public final class SequentializationMapping {
    */
   private final ImmutableMap<CFAEdgeForThread, Integer> threadIdByCreationEdge;
 
+  /**
+   * The instrumentation of the partial order reduction {@code executeThreadsUntilConflict}, or
+   * empty if the sequentialization does not use it.
+   */
+  private final Optional<ExecuteUntilConflictInstrumentation> executeUntilConflictInstrumentation;
+
   public SequentializationMapping(
       ImmutableMap<CSimpleDeclaration, CSimpleDeclaration> pSubstituteToOriginalDeclarations,
       ImmutableMap<String, BlockOrigin> pBlockOriginsByLabel,
-      ImmutableMap<CFAEdgeForThread, Integer> pThreadIdByCreationEdge) {
+      ImmutableMap<CFAEdgeForThread, Integer> pThreadIdByCreationEdge,
+      Optional<ExecuteUntilConflictInstrumentation> pExecuteUntilConflictInstrumentation) {
 
     substituteToOriginalDeclarations = pSubstituteToOriginalDeclarations;
     blockOriginsByLabel = pBlockOriginsByLabel;
     threadIdByCreationEdge = pThreadIdByCreationEdge;
+    executeUntilConflictInstrumentation = pExecuteUntilConflictInstrumentation;
   }
 
   public ImmutableMap<String, BlockOrigin> blockOriginsByLabel() {
@@ -71,6 +79,10 @@ public final class SequentializationMapping {
 
   public ImmutableMap<CFAEdgeForThread, Integer> threadIdByCreationEdge() {
     return threadIdByCreationEdge;
+  }
+
+  public Optional<ExecuteUntilConflictInstrumentation> executeUntilConflictInstrumentation() {
+    return executeUntilConflictInstrumentation;
   }
 
   /**
@@ -115,4 +127,69 @@ public final class SequentializationMapping {
    */
   public record BlockOrigin(
       int threadId, ImmutableList<CFAEdgeForThread> originalEdgeByStatement) {}
+
+  /**
+   * The instrumentation of the partial order reduction {@code executeThreadsUntilConflict} (EUC) in
+   * the sequentialization.
+   *
+   * <p>A thread executes a <i>clause</i>, i.e. a sequence of statements, without a context switch.
+   * For each thread and memory location, ghost variables tell whether a statement that accesses (or
+   * writes) it is reachable from the current location of the thread. They are updated whenever the
+   * thread finishes a clause, and only by the thread itself. Then EUC forces the thread to execute
+   * its next clause as well, unless the next clause accesses a memory location that is accessed by
+   * a reachable statement of another thread, i.e. unless it conflicts with another thread.
+   *
+   * <p>The reachable accesses of a thread can only shrink while it executes, so outdated values of
+   * these ghost variables overapproximate the reachable accesses, i.e. they only prevent
+   * reductions.
+   *
+   * @param ghostVariables the ghost variables that track the reachable accesses of all threads
+   * @param clausesByLabel maps the label of the first block of each clause, cf. {@link
+   *     #blockOriginsByLabel()}, to the clause
+   */
+  public record ExecuteUntilConflictInstrumentation(
+      ImmutableList<GhostVariable> ghostVariables,
+      ImmutableMap<String, ThreadClause> clausesByLabel) {}
+
+  /**
+   * A ghost variable of the sequentialization.
+   *
+   * @param name its name, which does not occur in the input program
+   * @param type its C type, which is a primitive type
+   * @param initialValue the C expression it is initialized with
+   */
+  public record GhostVariable(String name, String type, String initialValue) {}
+
+  /**
+   * The statements that a thread executes without a context switch, starting at the first block of
+   * the clause and following all {@code goto} statements.
+   *
+   * @param threadId the ID of the thread that executes the clause
+   * @param contextSwitches the statements of the clause after which the thread may be switched,
+   *     i.e. after which the clause ends
+   */
+  public record ThreadClause(int threadId, ImmutableList<ContextSwitch> contextSwitches) {}
+
+  /**
+   * A statement of the sequentialization that ends a clause, after which the thread may be
+   * switched.
+   *
+   * @param originalEdge the edge of the input program that the statement simulates, empty if there
+   *     is no single edge
+   * @param targetLabel the label of the first block of the clause that the thread executes next,
+   *     cf. {@link ExecuteUntilConflictInstrumentation#clausesByLabel()}, empty if the thread
+   *     terminates
+   * @param continuationCondition a C expression over the ghost variables, under which EUC forces
+   *     the thread to execute the clause at {@code targetLabel} next, empty if EUC never forces it
+   * @param ghostUpdates the updates of the ghost variables of the thread, in execution order. They
+   *     only use constants.
+   */
+  public record ContextSwitch(
+      Optional<CFAEdgeForThread> originalEdge,
+      Optional<String> targetLabel,
+      Optional<String> continuationCondition,
+      ImmutableList<GhostUpdate> ghostUpdates) {}
+
+  /** The assignment {@code variable = value;} to a ghost variable. */
+  public record GhostUpdate(String variable, String value) {}
 }

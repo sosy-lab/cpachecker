@@ -41,7 +41,7 @@ public class Sequentialization {
     SequentializationFields fields = buildFields(pOptions, pCfa, pUtils);
     return new SequentializationResult(
         buildProgramString(pOptions, fields, pUtils),
-        SequentializationMappingBuilder.buildMapping(fields));
+        SequentializationMappingBuilder.buildMapping(pOptions, fields));
   }
 
   private static SequentializationFields buildFields(

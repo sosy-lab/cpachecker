@@ -163,12 +163,14 @@ public class SeqInstrumentationBuilder {
       CLogicalNotExpression ifExpression = pBitVectorEvaluationExpression.orElseThrow().negate();
       CGotoStatement gotoStatement = new CGotoStatement(pTargetGoto);
       CCompoundStatement compoundStatement = new CCompoundStatement(gotoStatement);
-      return new SeqInstrumentation(type, new CIfStatement(ifExpression, compoundStatement));
+      return new SeqInstrumentation(
+          type, new CIfStatement(ifExpression, compoundStatement), pBitVectorEvaluationExpression);
     }
     return new SeqInstrumentation(
         type,
         SeqAssumeFunctionBuilder.buildAssumeFunctionCallStatement(
-            pBitVectorEvaluationExpression.orElseThrow()));
+            pBitVectorEvaluationExpression.orElseThrow()),
+        pBitVectorEvaluationExpression);
   }
 
   /**

@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map.Entry;
+import java.util.Optional;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -37,6 +38,11 @@ import org.sosy_lab.cpachecker.cfa.model.CFALabelNode;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.MPOROptions;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.Sequentialization.SequentializationResult;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.BlockOrigin;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ContextSwitch;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ExecuteUntilConflictInstrumentation;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostUpdate;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostVariable;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ThreadClause;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.thread.CFAEdgeForThread;
 import org.sosy_lab.cpachecker.util.CFAUtils;
 import org.sosy_lab.cpachecker.util.test.TestCfaUtils;
@@ -203,5 +209,64 @@ public class SequentializationMappingTest {
       }
     }
     assertThat(checkedAny).isTrue();
+  }
+
+  @Test
+  public void testExecuteUntilConflictInstrumentationMatchesOutputProgram() {
+    Optional<ExecuteUntilConflictInstrumentation> instrumentation =
+        mapping.executeUntilConflictInstrumentation();
+    // only a sequentialization that uses executeThreadsUntilConflict has the instrumentation
+    assertThat(instrumentation.isPresent())
+        .isEqualTo(encodingOptions.containsKey("executeThreadsUntilConflict"));
+    if (instrumentation.isEmpty()) {
+      return;
+    }
+
+    // the ghost variables are bit vectors that the output program declares
+    ImmutableSet<String> ghostVariables =
+        instrumentation.orElseThrow().ghostVariables().stream()
+            .map(GhostVariable::name)
+            .collect(ImmutableSet.toImmutableSet());
+    assertThat(ghostVariables).isNotEmpty();
+    assertThat(ghostVariables).hasSize(instrumentation.orElseThrow().ghostVariables().size());
+    ImmutableSet<String> outputGlobals =
+        CFAUtils.getGlobalVariableDeclarations(outputCfa).stream()
+            .map(AVariableDeclaration::getName)
+            .collect(ImmutableSet.toImmutableSet());
+    assertThat(outputGlobals).containsAtLeastElementsIn(ghostVariables);
+
+    // every clause is a block of the output program, and executed by the thread of that block
+    ImmutableMap<String, ThreadClause> clauses = instrumentation.orElseThrow().clausesByLabel();
+    assertThat(clauses).isNotEmpty();
+    ImmutableSet<CFAEdge> inputEdges = CFAUtils.allEdges(inputCfa).toSet();
+    boolean foundConflictCondition = false;
+    for (Entry<String, ThreadClause> clause : clauses.entrySet()) {
+      BlockOrigin blockOrigin = mapping.blockOriginsByLabel().get(clause.getKey());
+      assertThat(blockOrigin).isNotNull();
+      assertThat(clause.getValue().threadId()).isEqualTo(blockOrigin.threadId());
+      assertThat(clause.getValue().contextSwitches()).isNotEmpty();
+
+      for (ContextSwitch contextSwitch : clause.getValue().contextSwitches()) {
+        // a context switch continues in a clause of the same thread
+        if (contextSwitch.targetLabel().isPresent()) {
+          ThreadClause target = clauses.get(contextSwitch.targetLabel().orElseThrow());
+          assertThat(target).isNotNull();
+          assertThat(target.threadId()).isEqualTo(clause.getValue().threadId());
+        }
+        if (contextSwitch.originalEdge().isPresent()) {
+          assertThat(inputEdges).contains(contextSwitch.originalEdge().orElseThrow().cfaEdge);
+        }
+        for (GhostUpdate ghostUpdate : contextSwitch.ghostUpdates()) {
+          assertThat(ghostVariables).contains(ghostUpdate.variable());
+        }
+        if (contextSwitch.continuationCondition().isPresent()
+            && !contextSwitch.continuationCondition().orElseThrow().equals("1")) {
+          foundConflictCondition = true;
+        }
+      }
+    }
+    // the threads of the input program access the same variables, so at least one context switch
+    // depends on whether the next statement conflicts with another thread
+    assertThat(foundConflictCondition).isTrue();
   }
 }
