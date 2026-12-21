@@ -10,12 +10,13 @@ package org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.block_analy
 
 import static com.google.common.base.Preconditions.checkState;
 
+import com.google.common.base.Equivalence;
+import com.google.common.base.Equivalence.Wrapper;
 import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ListMultimap;
-import com.google.common.collect.Multimaps;
-import java.util.ArrayList;
+import com.google.common.collect.MultimapBuilder;
 import java.util.Collection;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -49,14 +50,19 @@ public final class DssBlockAnalyses {
    * <p>Keyed by object identity: {@link BlockState} describes only where in the block a state is,
    * so several states of one reached set can be equal without being the same state. The predecessor
    * is a back-pointer to one specific state, and only identity preserves that.
+   *
+   * <p>The groups keep the order of {@code states}, i.e., of the reached set. Iterating an {@link
+   * IdentityHashMap} instead would advance the block-end states in an order that depends on
+   * identity hash codes, which makes the analysis nondeterministic.
    */
-  private static ListMultimap<BlockState, AbstractState> sortGhostStatesByPredecessor(
+  private static ListMultimap<Wrapper<BlockState>, AbstractState> sortGhostStatesByPredecessor(
       List<AbstractState> states) {
-    ListMultimap<BlockState, AbstractState> byPredecessor =
-        Multimaps.newListMultimap(new IdentityHashMap<>(), ArrayList::new);
+    ListMultimap<Wrapper<BlockState>, AbstractState> byPredecessor =
+        MultimapBuilder.linkedHashKeys().arrayListValues().build();
     for (AbstractState state : states) {
-      byPredecessor.put(
-          AbstractStates.extractStateByType(state, BlockState.class).getPredecessor(), state);
+      BlockState predecessor =
+          AbstractStates.extractStateByType(state, BlockState.class).getPredecessor();
+      byPredecessor.put(Equivalence.identity().wrap(predecessor), state);
     }
     return byPredecessor;
   }
@@ -101,13 +107,14 @@ public final class DssBlockAnalyses {
       status = status.update(pAlgorithm.run(pReachedSet));
       AbstractStates.getTargetStates(pReachedSet).forEach(pReachedSet::removeOnlyFromWaitlist);
       IdentityHashMap<BlockState, AbstractState> blockStateToState = indexByBlockState(pReachedSet);
-      ListMultimap<BlockState, AbstractState> predecessorToStates =
+      ListMultimap<Wrapper<BlockState>, AbstractState> predecessorToStates =
           sortGhostStatesByPredecessor(extractBlockStatesAtGhostLocation(pReachedSet));
-      for (BlockState blockState : predecessorToStates.keySet()) {
+      for (Wrapper<BlockState> predecessor : predecessorToStates.keySet()) {
+        BlockState blockState = predecessor.get();
         checkState(blockState.getType() == BlockStateType.FINAL);
         advanceViolationConditions(
             blockState,
-            predecessorToStates.get(blockState),
+            predecessorToStates.get(predecessor),
             blockStateToState.get(blockState),
             pReachedSet);
       }
