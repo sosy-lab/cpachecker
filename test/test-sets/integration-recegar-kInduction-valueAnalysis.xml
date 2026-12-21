@@ -27,6 +27,7 @@ SPDX-License-Identifier: Apache-2.0
   </tasks>
   <tasks>
     <includesfile>../programs/simple/simple.set</includesfile>
+    <includesfile>../programs/induction-steps/induction-steps.set</includesfile>
     <propertyfile>../config/properties/unreach-call.prp</propertyfile>
   </tasks>
   <tasks>
