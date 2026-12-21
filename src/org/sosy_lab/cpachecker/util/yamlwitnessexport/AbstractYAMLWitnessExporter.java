@@ -15,6 +15,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator.Feature;
 import com.google.common.base.Verify;
 import com.google.common.collect.ImmutableList;
+import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.io.IOException;
 import java.io.Writer;
 import java.nio.charset.Charset;
@@ -106,16 +107,22 @@ abstract class AbstractYAMLWitnessExporter {
     exportEntries(ImmutableList.of(entry), outFile);
   }
 
-  /** Exports a witness that consists of {@code pEntries}, in this order. */
-  protected void exportEntries(List<? extends AbstractEntry> pEntries, Path outFile) {
+  /**
+   * Exports a witness that consists of {@code pEntries}, in this order.
+   *
+   * @return whether the witness was written to {@code outFile}
+   */
+  @CanIgnoreReturnValue
+  protected boolean exportEntries(List<? extends AbstractEntry> pEntries, Path outFile) {
     if (outFile == null) {
       logger.log(Level.FINE, "Output file is null, not exporting witness.");
-      return;
+      return false;
     }
 
     try (Writer writer = IO.openOutputFile(outFile, Charset.defaultCharset())) {
       String entryYaml = mapper.writeValueAsString(pEntries);
       writer.write(entryYaml);
+      return true;
     } catch (JsonProcessingException e) {
       throw new AssertionError(e);
     } catch (IOException e) {
@@ -125,6 +132,7 @@ abstract class AbstractYAMLWitnessExporter {
           "witness export to "
               + outFile
               + " failed due to not being able to write to the output file.");
+      return false;
     }
   }
 }

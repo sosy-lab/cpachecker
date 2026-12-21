@@ -332,7 +332,7 @@ public class SequentializedARGToWitnessTest {
             LogManager.createTestLogManager());
     ImmutableList<AbstractEntry> entries = exporter.buildEntries(YAMLWitnessVersion.V2d2);
     Path witness = temporaryFolder.newFile("witness.yml").toPath();
-    exporter.exportEntries(entries, witness);
+    assertThat(exporter.exportEntries(entries, witness)).isTrue();
 
     List<AbstractEntry> parsedEntries = AutomatonWitnessV2ParserUtils.parseYAML(witness);
     assertThat(AutomatonWitnessV2ParserUtils.getWitnessVersion(parsedEntries))

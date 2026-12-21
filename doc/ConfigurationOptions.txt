@@ -6373,13 +6373,13 @@ witness.yamlexporter.exportTerminationWitness = true
 # version number.
 witness.yamlexporter.nonterminationWitness = "witness-%s.yml"
 
-# Export the partial order reduction executeThreadsUntilConflict of a
-# sequentialization into the correctness witness for the concurrent input
-# program, as ghost variables, ghost updates and location invariants. The
-# location invariants only hold in the executions that the reduction keeps,
-# i.e. they are meant to be assumed by a validator. This requires that the
-# sequentialization uses executeThreadsUntilConflict, and a witness version
-# of at least 2.1.
+# Export the partial order reduction of a sequentialization into the
+# correctness witness for the concurrent input program, as ghost variables,
+# ghost updates and location invariants. The location invariants only hold in
+# the executions that the reduction keeps, i.e. they are meant to be assumed
+# by a validator. This requires that the sequentialization uses a partial
+# order reduction that can be exported, and a witness version of at least
+# 2.1.
 witness.yamlexporter.sequentializedPartialOrderReduction = false
 
 # Which waypoints to export for a counterexample that was found by analyzing

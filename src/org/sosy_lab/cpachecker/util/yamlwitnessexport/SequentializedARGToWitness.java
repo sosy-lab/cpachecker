@@ -14,6 +14,7 @@ import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Optional;
 import java.util.logging.Level;
 import org.sosy_lab.common.configuration.Configuration;
@@ -51,12 +52,12 @@ public class SequentializedARGToWitness extends AbstractARGToCorrectnessWitness 
   @Option(
       secure = true,
       description =
-          "Export the partial order reduction executeThreadsUntilConflict of a sequentialization"
-              + " into the correctness witness for the concurrent input program, as ghost"
-              + " variables, ghost updates and location invariants. The location invariants only"
-              + " hold in the executions that the reduction keeps, i.e. they are meant to be"
-              + " assumed by a validator. This requires that the sequentialization uses"
-              + " executeThreadsUntilConflict, and a witness version of at least 2.1.")
+          "Export the partial order reduction of a sequentialization into the correctness"
+              + " witness for the concurrent input program, as ghost variables, ghost updates and"
+              + " location invariants. The location invariants only hold in the executions that"
+              + " the reduction keeps, i.e. they are meant to be assumed by a validator. This"
+              + " requires that the sequentialization uses a partial order reduction that can be"
+              + " exported, and a witness version of at least 2.1.")
   private boolean sequentializedPartialOrderReduction = false;
 
   private final SequentializationMapping mapping;
@@ -98,8 +99,23 @@ public class SequentializedARGToWitness extends AbstractARGToCorrectnessWitness 
         "Cannot export the invariants of the analysis in correctness witnesses for sequentialized "
             + "C programs yet.");
     for (YAMLWitnessVersion witnessVersion : ImmutableSet.copyOf(witnessVersions)) {
-      exportEntries(
-          buildEntries(witnessVersion), pOutputFileTemplate.getPath(witnessVersion.toString()));
+      ImmutableList<AbstractEntry> entries = buildEntries(witnessVersion);
+      Path witness = pOutputFileTemplate.getPath(witnessVersion.toString());
+      if (!exportEntries(entries, witness)) {
+        continue;
+      }
+      if (entries.stream().anyMatch(GhostInstrumentationEntry.class::isInstance)) {
+        logger.logf(
+            Level.INFO,
+            "Exported the partial order reduction of the sequentialization to the correctness"
+                + " witness %s.",
+            witness);
+      } else {
+        logger.logf(
+            Level.INFO,
+            "Exported a trivial correctness witness without any content to %s.",
+            witness);
+      }
     }
   }
 
@@ -139,9 +155,8 @@ public class SequentializedARGToWitness extends AbstractARGToCorrectnessWitness 
     if (instrumentation.isEmpty()) {
       logger.log(
           Level.WARNING,
-          "The partial order reduction of the sequentialization cannot be exported in the"
-              + " correctness witness, because the sequentialization of this concurrent program"
-              + " does not use executeThreadsUntilConflict.");
+          "The sequentialization of this concurrent program does not use a partial order"
+              + " reduction that can be exported in the correctness witness.");
       return Optional.empty();
     }
     try {
