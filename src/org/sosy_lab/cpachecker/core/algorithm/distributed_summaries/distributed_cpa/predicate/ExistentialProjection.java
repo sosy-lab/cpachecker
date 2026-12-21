@@ -13,8 +13,6 @@ import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -101,6 +99,9 @@ final class ExistentialProjection {
    */
   private final Map<BooleanFormula, ImmutableSet<String>> conjunctSymbols = new HashMap<>();
 
+  /** Orders conjuncts and disjuncts; forgets its keys after each call, like the symbols above. */
+  private final FormulaOrder order;
+
   ExistentialProjection(Solver pSolver) {
     this(pSolver, false);
   }
@@ -110,6 +111,7 @@ final class ExistentialProjection {
     solver = pSolver;
     fmgr = pSolver.getFormulaManager();
     bfmgr = fmgr.getBooleanFormulaManager();
+    order = new FormulaOrder(fmgr);
   }
 
   /**
@@ -141,6 +143,7 @@ final class ExistentialProjection {
       return project(pFormula, pIsExistential, new int[] {2000});
     } finally {
       conjunctSymbols.clear();
+      order.clear();
     }
   }
 
@@ -170,7 +173,7 @@ final class ExistentialProjection {
         projected.add(projectedDisjunct);
       }
     }
-    return bfmgr.or(sorted(projected));
+    return bfmgr.or(order.sorted(projected));
   }
 
   private BooleanFormula projectConjunction(
@@ -198,7 +201,7 @@ final class ExistentialProjection {
       conjuncts.removeAll(independent);
     }
 
-    BooleanFormula result = bfmgr.and(sorted(Lists.transform(conjuncts, Conjunct::formula)));
+    BooleanFormula result = bfmgr.and(order.sorted(Lists.transform(conjuncts, Conjunct::formula)));
     if (nested && budget[0] > 0) {
       if (!result.equals(pFormula)) {
         return project(result, pIsExistential, budget);
@@ -219,21 +222,12 @@ final class ExistentialProjection {
                     budget)
                 : conjunct.formula());
       }
-      BooleanFormula projected = bfmgr.and(sorted(smaller));
+      BooleanFormula projected = bfmgr.and(order.sorted(smaller));
       if (!projected.equals(result)) {
         return project(projected, pIsExistential, budget);
       }
     }
     return result;
-  }
-
-  /**
-   * Sorts formulas by their hash code, which is cheap and, within one solver context, the same for
-   * equal formulas. Sorting by the representation would be canonical across contexts, too, but
-   * printing large formulas costs more than everything else this class does.
-   */
-  private static ImmutableList<BooleanFormula> sorted(Collection<BooleanFormula> pFormulas) {
-    return ImmutableList.sortedCopyOf(Comparator.comparingInt(BooleanFormula::hashCode), pFormulas);
   }
 
   /**

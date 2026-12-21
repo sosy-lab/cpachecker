@@ -13,7 +13,6 @@ import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -223,8 +222,7 @@ final class ModelBasedGeneralization {
   }
 
   private BooleanFormula disjunction(Collection<BooleanFormula> pCubes) {
-    return bfmgr.or(
-        ImmutableList.sortedCopyOf(Comparator.comparingInt(BooleanFormula::hashCode), pCubes));
+    return bfmgr.or(new FormulaOrder(fmgr).sorted(pCubes));
   }
 
   /**
