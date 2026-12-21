@@ -11,6 +11,7 @@ package org.sosy_lab.cpachecker.util.yamlwitnessexport;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.LinkedHashMultimap;
@@ -28,6 +29,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.sosy_lab.cpachecker.cfa.ast.AAstNode.AAstNodeRepresentation;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
 import org.sosy_lab.cpachecker.cfa.model.AssumeEdge;
 import org.sosy_lab.cpachecker.cfa.model.BlankEdge;
@@ -44,6 +47,7 @@ import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.Sequentiali
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostVariable;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ThreadClause;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.thread.CFAEdgeForThread;
+import org.sosy_lab.cpachecker.util.CFAUtils;
 import org.sosy_lab.cpachecker.util.ast.ASTElement;
 import org.sosy_lab.cpachecker.util.ast.AstCfaRelation;
 import org.sosy_lab.cpachecker.util.ast.IfElement;
@@ -82,14 +86,16 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.LocationRecord;
  * in every state in which some thread is at their location, because other threads wait at the start
  * of their next clause while the forced thread continues.
  *
- * <p>A location of the input program does not tell which thread executes it, e.g. if several
- * threads execute the same function, and a ghost update can only be attached to locations whose
- * statement is executed in one atomic step. Whenever the witness cannot express the reduction
- * exactly, it falls back to a weaker one: {@link #EUC_THREAD} is set to {@link #NO_THREAD}, and the
- * reachable accesses of a thread keep their previous value, which overapproximates the current one
- * because reachable accesses only shrink while a thread executes. In particular, a ghost update
- * never forces a thread to continue into a clause that contains a statement ending it without a
- * ghost update, because then the thread would stay forced after that statement.
+ * <p>A ghost update at an {@code if} statement depends on its condition, because the two branches
+ * may end a clause differently or not at all. A location of the input program does not tell which
+ * thread executes it, e.g. if several threads execute the same function, and a ghost update can
+ * only be attached to locations whose statement is executed in one atomic step. Whenever the
+ * witness cannot express the reduction exactly, it falls back to a weaker one: {@link #EUC_THREAD}
+ * is set to {@link #NO_THREAD}, and the reachable accesses of a thread keep their previous value,
+ * which overapproximates the current one because reachable accesses only shrink while a thread
+ * executes. In particular, a ghost update never forces a thread to continue into a clause that
+ * contains a statement ending it without a ghost update, because then the thread would stay forced
+ * after that statement.
  */
 final class ExecuteUntilConflictToWitness {
 
@@ -100,6 +106,9 @@ final class ExecuteUntilConflictToWitness {
   static final int NO_THREAD = -1;
 
   private static final String EUC_THREAD_TYPE = "int";
+
+  /** The prefix of the variables that the CFA introduces, which the input program does not have. */
+  private static final String TEMPORARY_VARIABLE_PREFIX = "__CPAchecker_TMP";
 
   /** The ghost variables, ghost updates and location invariants that express the reduction. */
   record GhostWitness(
@@ -162,17 +171,17 @@ final class ExecuteUntilConflictToWitness {
               ghostVariable.name(), ghostVariable.type(), ghostVariable.initialValue()));
     }
     Map<ContextSwitch, Optional<LocationRecord>> updateLocations = buildUpdateLocations();
-    ImmutableList<GhostUpdateRecord> ghostUpdates = buildGhostUpdates(updateLocations);
+    ImmutableMap<LocationRecord, LocationUpdates> updatesByLocation =
+        buildGhostUpdates(updateLocations);
+    ImmutableList<GhostUpdateRecord> ghostUpdates =
+        updatesByLocation.entrySet().stream()
+            .map(entry -> new GhostUpdateRecord(entry.getKey(), entry.getValue().updates()))
+            .collect(toImmutableList());
     Statistics statistics =
         new Statistics(
             updateLocations.size(),
             (int) updateLocations.values().stream().filter(Optional::isPresent).count(),
-            (int)
-                ghostUpdates.stream()
-                    .flatMap(update -> update.updates().stream())
-                    .filter(update -> update.variable().equals(EUC_THREAD))
-                    .filter(update -> !update.value().equals(String.valueOf(NO_THREAD)))
-                    .count(),
+            (int) updatesByLocation.values().stream().filter(LocationUpdates::mayForce).count(),
             updateLocations.entrySet().stream()
                 .filter(entry -> entry.getValue().isEmpty())
                 .map(entry ->
@@ -199,7 +208,8 @@ final class ExecuteUntilConflictToWitness {
     return rUpdateLocations;
   }
 
-  private ImmutableList<GhostUpdateRecord> buildGhostUpdates(
+  /** Returns the ghost updates at each location, ordered by location. */
+  private ImmutableMap<LocationRecord, LocationUpdates> buildGhostUpdates(
       Map<ContextSwitch, Optional<LocationRecord>> updateLocations) {
 
     ListMultimap<LocationRecord, ThreadContextSwitch> contextSwitchesByLocation =
@@ -221,25 +231,34 @@ final class ExecuteUntilConflictToWitness {
       }
     }
 
-    ImmutableList.Builder<GhostUpdateRecord> rGhostUpdates = ImmutableList.builder();
+    ImmutableMap.Builder<LocationRecord, LocationUpdates> rGhostUpdates = ImmutableMap.builder();
     for (LocationRecord location : contextSwitchesByLocation.keySet()) {
       List<ThreadContextSwitch> contextSwitches = contextSwitchesByLocation.get(location);
-      rGhostUpdates.add(
-          new GhostUpdateRecord(
-              location,
-              buildUpdatesAtLocation(
-                  location, contextSwitches, edgesByLocation.get(location), updateLocations)));
+      rGhostUpdates.put(
+          location,
+          buildUpdatesAtLocation(
+              location, contextSwitches, edgesByLocation.get(location), updateLocations));
     }
-    return rGhostUpdates.build();
+    return rGhostUpdates.buildOrThrow();
   }
+
+  /**
+   * The ghost updates at one location.
+   *
+   * @param updates the updates, the first one is that of {@link #EUC_THREAD}
+   * @param mayForce whether the updates may force a thread to continue
+   */
+  private record LocationUpdates(
+      ImmutableList<GhostVariableUpdateRecord> updates, boolean mayForce) {}
 
   /**
    * Returns the ghost updates at {@code pLocation}, where the clauses of {@code pContextSwitches}
    * end. The updates are performed by every execution of the statement at {@code pLocation}, i.e.
    * by every edge in {@code pEdgesAtLocation}, so they may only claim what holds after each of
-   * them.
+   * them. If the statement is an {@code if} statement, the updates depend on its condition, so that
+   * they can tell apart its two branches.
    */
-  private ImmutableList<GhostVariableUpdateRecord> buildUpdatesAtLocation(
+  private LocationUpdates buildUpdatesAtLocation(
       LocationRecord pLocation,
       Collection<ThreadContextSwitch> pContextSwitches,
       Collection<CFAEdgeForThread> pEdgesAtLocation,
@@ -249,35 +268,158 @@ final class ExecuteUntilConflictToWitness {
         pContextSwitches.stream()
             .map(ThreadContextSwitch::threadId)
             .collect(ImmutableSet.toImmutableSet());
-    ImmutableSet<CFAEdgeForThread> contextSwitchEdges =
-        pContextSwitches.stream()
-            .map(c -> c.contextSwitch().originalEdge().orElseThrow())
-            .collect(ImmutableSet.toImmutableSet());
-    // The location must not tell apart several threads, and every execution of it must end a
-    // clause, e.g. not if a function is called in several call contexts and the statement ends a
-    // clause in only one of them.
-    if (threadIds.size() != 1
-        || getThreadsExecuting(functionOf(pLocation)).size() != 1
-        || !contextSwitchEdges.containsAll(pEdgesAtLocation)) {
-      return ImmutableList.of(noThreadUpdate());
+    // the location must not tell apart several threads
+    if (threadIds.size() != 1 || getThreadsExecuting(functionOf(pLocation)).size() != 1) {
+      return new LocationUpdates(ImmutableList.of(noThreadUpdate()), false);
     }
     int threadId = threadIds.iterator().next();
+    ListMultimap<CFAEdgeForThread, ContextSwitch> contextSwitchesByEdge =
+        MultimapBuilder.linkedHashKeys().arrayListValues().build();
+    for (ThreadContextSwitch contextSwitch : pContextSwitches) {
+      contextSwitchesByEdge.put(
+          contextSwitch.contextSwitch().originalEdge().orElseThrow(),
+          contextSwitch.contextSwitch());
+    }
+    // the edges of the input program that leave the location, e.g. the two branches of an if
+    ImmutableSet<CFAEdge> edges =
+        pEdgesAtLocation.stream().map(edge -> edge.cfaEdge).collect(ImmutableSet.toImmutableSet());
 
+    if (edges.size() == 1) {
+      Map<String, String> updates =
+          buildUpdatesAfterEdge(
+              threadId,
+              edges.iterator().next(),
+              pEdgesAtLocation,
+              contextSwitchesByEdge,
+              pUpdateLocations);
+      return new LocationUpdates(toUpdateRecords(updates), mayForce(updates.get(EUC_THREAD)));
+    }
+    Optional<AssumeEdge> thenEdge = getExportableThenEdge(edges);
+    if (thenEdge.isEmpty()) {
+      return new LocationUpdates(ImmutableList.of(noThreadUpdate()), false);
+    }
+    AssumeEdge elseEdge =
+        (AssumeEdge)
+            edges.stream()
+                .filter(edge -> !edge.equals(thenEdge.orElseThrow()))
+                .findAny()
+                .orElseThrow();
+    Map<String, String> thenUpdates =
+        buildUpdatesAfterEdge(
+            threadId,
+            thenEdge.orElseThrow(),
+            pEdgesAtLocation,
+            contextSwitchesByEdge,
+            pUpdateLocations);
+    Map<String, String> elseUpdates =
+        buildUpdatesAfterEdge(
+            threadId, elseEdge, pEdgesAtLocation, contextSwitchesByEdge, pUpdateLocations);
+
+    // a ghost variable that a branch does not update keeps its value there
+    String condition =
+        thenEdge
+            .orElseThrow()
+            .getExpression()
+            .toParenthesizedASTString(AAstNodeRepresentation.ORIGINAL_NAMES);
+    Set<String> variables = new LinkedHashSet<>();
+    variables.add(EUC_THREAD);
+    variables.addAll(thenUpdates.keySet());
+    variables.addAll(elseUpdates.keySet());
+    Map<String, String> rUpdates = new LinkedHashMap<>();
+    for (String variable : variables) {
+      String thenValue = thenUpdates.getOrDefault(variable, variable);
+      String elseValue = elseUpdates.getOrDefault(variable, variable);
+      if (thenValue.equals(elseValue)) {
+        if (!thenValue.equals(variable)) {
+          rUpdates.put(variable, thenValue);
+        }
+      } else {
+        rUpdates.put(variable, condition + " ? (" + thenValue + ") : (" + elseValue + ")");
+      }
+    }
+    return new LocationUpdates(
+        toUpdateRecords(rUpdates),
+        mayForce(thenUpdates.get(EUC_THREAD)) || mayForce(elseUpdates.get(EUC_THREAD)));
+  }
+
+  /**
+   * Returns the new values of the ghost variables after the thread {@code pThreadId} executes
+   * {@code pEdge}, by ghost variable. A ghost variable that is not in the result keeps its value.
+   */
+  private Map<String, String> buildUpdatesAfterEdge(
+      int pThreadId,
+      CFAEdge pEdge,
+      Collection<CFAEdgeForThread> pEdgesAtLocation,
+      ListMultimap<CFAEdgeForThread, ContextSwitch> pContextSwitchesByEdge,
+      Map<ContextSwitch, Optional<LocationRecord>> pUpdateLocations) {
+
+    ImmutableList<CFAEdgeForThread> threadEdges =
+        pEdgesAtLocation.stream()
+            .filter(edge -> edge.cfaEdge.equals(pEdge))
+            .collect(toImmutableList());
+    ImmutableList<ContextSwitch> contextSwitches =
+        threadEdges.stream()
+            .flatMap(edge -> pContextSwitchesByEdge.get(edge).stream())
+            .collect(toImmutableList());
+    Map<String, String> rUpdates = new LinkedHashMap<>();
+    if (contextSwitches.isEmpty()) {
+      // the thread continues its clause, so nothing changes
+      return rUpdates;
+    }
+    if (!pContextSwitchesByEdge.keySet().containsAll(threadEdges)) {
+      // the edge ends a clause only in some call contexts, e.g. a function that is called twice
+      rUpdates.put(EUC_THREAD, String.valueOf(NO_THREAD));
+      return rUpdates;
+    }
     ImmutableSet<String> eucThreadValues =
-        pContextSwitches.stream()
-            .map(c -> eucThreadValue(threadId, c.contextSwitch(), pUpdateLocations))
+        contextSwitches.stream()
+            .map(c -> eucThreadValue(pThreadId, c, pUpdateLocations))
             .collect(ImmutableSet.toImmutableSet());
-    ImmutableList.Builder<GhostVariableUpdateRecord> rUpdates = ImmutableList.builder();
-    rUpdates.add(
+    rUpdates.put(
+        EUC_THREAD,
         eucThreadValues.size() == 1
-            ? GhostVariableUpdateRecord.cExpression(EUC_THREAD, eucThreadValues.iterator().next())
-            : noThreadUpdate());
+            ? eucThreadValues.iterator().next()
+            : String.valueOf(NO_THREAD));
     // a ghost variable of the reachable accesses is only updated if all context switches agree on
     // its new value, otherwise it keeps its previous value, which overapproximates the new one
-    for (Entry<String, String> update : getCommonGhostUpdates(pContextSwitches).entrySet()) {
-      rUpdates.add(GhostVariableUpdateRecord.cExpression(update.getKey(), update.getValue()));
+    rUpdates.putAll(getCommonGhostUpdates(contextSwitches));
+    return rUpdates;
+  }
+
+  /**
+   * Returns the edge of the {@code then} branch if {@code pEdges} are the two branches of an {@code
+   * if} statement, and its condition can be exported, i.e. it uses no variable that the input
+   * program does not have.
+   */
+  private static Optional<AssumeEdge> getExportableThenEdge(Set<CFAEdge> pEdges) {
+    if (pEdges.size() != 2
+        || !pEdges.stream().allMatch(edge -> edge instanceof AssumeEdge)
+        || pEdges.stream().map(CFAEdge::getPredecessor).distinct().count() != 1) {
+      return Optional.empty();
     }
-    return rUpdates.build();
+    Optional<AssumeEdge> thenEdge =
+        pEdges.stream()
+            .map(AssumeEdge.class::cast)
+            .filter(AssumeEdge::getTruthAssumption)
+            .findAny();
+    if (thenEdge.isEmpty()
+        || CFAUtils.getIdExpressionsOfExpression(thenEdge.orElseThrow().getExpression())
+            .anyMatch(id -> id.getName().startsWith(TEMPORARY_VARIABLE_PREFIX))) {
+      return Optional.empty();
+    }
+    return thenEdge;
+  }
+
+  private static ImmutableList<GhostVariableUpdateRecord> toUpdateRecords(
+      Map<String, String> pUpdates) {
+    return pUpdates.entrySet().stream()
+        .map(update -> GhostVariableUpdateRecord.cExpression(update.getKey(), update.getValue()))
+        .collect(toImmutableList());
+  }
+
+  /** Returns whether {@link #EUC_THREAD} may name a thread after it is set to {@code pValue}. */
+  private static boolean mayForce(@Nullable String pValue) {
+    return pValue != null && !pValue.equals(String.valueOf(NO_THREAD));
   }
 
   /**
@@ -314,12 +456,12 @@ final class ExecuteUntilConflictToWitness {
    * perform with the same value, in the order of the first context switch.
    */
   private static Map<String, String> getCommonGhostUpdates(
-      Collection<ThreadContextSwitch> pContextSwitches) {
+      Collection<ContextSwitch> pContextSwitches) {
 
     Map<String, String> rCommon = null;
-    for (ThreadContextSwitch contextSwitch : pContextSwitches) {
+    for (ContextSwitch contextSwitch : pContextSwitches) {
       Map<String, String> updates = new LinkedHashMap<>();
-      for (GhostUpdate update : contextSwitch.contextSwitch().ghostUpdates()) {
+      for (GhostUpdate update : contextSwitch.ghostUpdates()) {
         updates.put(update.variable(), update.value());
       }
       if (rCommon == null) {

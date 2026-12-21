@@ -19,7 +19,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map.Entry;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.Before;
@@ -46,6 +50,7 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentation
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry.GhostVariableUpdateRecord;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.InvariantEntry;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.InvariantSetEntry;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.LocationRecord;
 
 /**
  * Tests the export of the partial order reduction executeThreadsUntilConflict of a
@@ -65,6 +70,10 @@ public class SequentializedARGToWitnessTest {
   private static final String NO_THREAD = String.valueOf(ExecuteUntilConflictToWitness.NO_THREAD);
 
   private static final Pattern THREAD_ID = Pattern.compile("== (-?[0-9]+)\\)");
+
+  private static final Comparator<LocationRecord> BY_POSITION =
+      Comparator.comparing(LocationRecord::getLine)
+          .thenComparingInt(location -> location.getColumn().orElseThrow());
 
   @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
@@ -200,36 +209,45 @@ public class SequentializedARGToWitnessTest {
   }
 
   @Test
-  public void testGhostValuesAreCExpressions() throws Exception {
+  public void testGhostValuesAreCExpressionsAtTheirLocation() throws Exception {
     GhostInstrumentationEntry ghosts = ghostInstrumentation();
 
-    // a program that declares the ghost variables and executes every ghost update and checks
-    // every invariant must be valid C
-    StringBuilder program = new StringBuilder();
-    for (GhostVariableRecord variable : ghosts.getContent().ghostVariables()) {
-      program
-          .append(variable.type())
-          .append(' ')
-          .append(variable.name())
-          .append(" = ")
-          .append(variable.initial().value())
-          .append(";\n");
-    }
-    program.append("int main() {\n");
+    // the input program with the ghost variables declared, every ghost update performed right
+    // before
+    // the statement at its location, and every invariant evaluated there, must be valid C, i.e. the
+    // values may only use variables that are in scope at their location
+    TreeMap<LocationRecord, StringBuilder> insertions = new TreeMap<>(BY_POSITION);
     for (GhostUpdateRecord update : ghosts.getContent().ghostUpdates()) {
+      StringBuilder insertion =
+          insertions.computeIfAbsent(update.location(), location -> new StringBuilder());
       for (GhostVariableUpdateRecord variableUpdate : update.updates()) {
-        program
-            .append("  ")
-            .append(variableUpdate.variable())
-            .append(" = ")
-            .append(variableUpdate.value())
-            .append(";\n");
+        insertion.append(variableUpdate.variable()).append(" = ");
+        insertion.append(variableUpdate.value()).append("; ");
       }
     }
     for (InvariantEntry invariant : invariants()) {
-      program.append("  if (!(").append(invariant.getValue()).append(")) { return 1; }\n");
+      insertions
+          .computeIfAbsent(invariant.getLocation(), location -> new StringBuilder())
+          .append("(void) (")
+          .append(invariant.getValue())
+          .append("); ");
     }
-    program.append("  return 0;\n}\n");
+    List<String> lines = new ArrayList<>(Files.readAllLines(INPUT_PROGRAM, StandardCharsets.UTF_8));
+    // insert from the end, so that the positions of the other insertions stay the same
+    for (Entry<LocationRecord, StringBuilder> insertion : insertions.descendingMap().entrySet()) {
+      int lineIndex = insertion.getKey().getLine() - 1;
+      int columnIndex = insertion.getKey().getColumn().orElseThrow() - 1;
+      String line = lines.get(lineIndex);
+      lines.set(
+          lineIndex,
+          line.substring(0, columnIndex) + insertion.getValue() + line.substring(columnIndex));
+    }
+    StringBuilder program = new StringBuilder();
+    for (GhostVariableRecord variable : ghosts.getContent().ghostVariables()) {
+      program.append(variable.type()).append(' ').append(variable.name());
+      program.append(" = ").append(variable.initial().value()).append(";\n");
+    }
+    program.append(String.join("\n", lines)).append('\n');
 
     assertThat(TestCfaUtils.makeCfaFromString(program.toString())).isNotNull();
   }
@@ -281,6 +299,29 @@ public class SequentializedARGToWitnessTest {
     assertThat(eucThread.value()).endsWith(" ? " + writerThread + " : " + NO_THREAD);
     // and it updates the bit vectors of what it can still reach
     assertThat(update.updates().size()).isGreaterThan(1);
+  }
+
+  @Test
+  public void testGhostUpdatesTellApartTheBranchesOfAnIfStatement() throws Exception {
+    int line = lineContaining("if (a == 1)");
+    GhostUpdateRecord update =
+        Iterables.getOnlyElement(
+            ghostInstrumentation().getContent().ghostUpdates().stream()
+                .filter(u -> u.location().getLine() == line)
+                .collect(toImmutableList()));
+
+    // the then branch continues the clause of the main thread, so it keeps the values, but the else
+    // branch ends the main thread, so no thread is forced and nothing is reachable anymore
+    assertThat(update.updates().getFirst())
+        .isEqualTo(
+            GhostVariableUpdateRecord.cExpression(
+                EUC_THREAD, "(a == 1) ? (" + EUC_THREAD + ") : (" + NO_THREAD + ")"));
+    assertThat(update.updates().size()).isGreaterThan(1);
+    for (GhostVariableUpdateRecord bitVectorUpdate :
+        update.updates().subList(1, update.updates().size())) {
+      assertThat(bitVectorUpdate.value())
+          .isEqualTo("(a == 1) ? (" + bitVectorUpdate.variable() + ") : (0)");
+    }
   }
 
   @Test
