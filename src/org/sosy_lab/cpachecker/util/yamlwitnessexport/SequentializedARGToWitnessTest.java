@@ -15,6 +15,8 @@ import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCo
 import static org.sosy_lab.cpachecker.util.yamlwitnessexport.SequentializedPartialOrderReductionToWitness.NEXT_THREAD;
 import static org.sosy_lab.cpachecker.util.yamlwitnessexport.SequentializedPartialOrderReductionToWitness.NO_THREAD;
 
+import com.google.common.base.CharMatcher;
+import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
@@ -28,8 +30,6 @@ import java.util.List;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -68,8 +68,6 @@ public class SequentializedARGToWitnessTest {
    */
   private static final Path INPUT_PROGRAM =
       Path.of("./test/programs/simple/concurrent/euc-ghost-witness.c");
-
-  private static final Pattern THREAD_ID = Pattern.compile("== (-?[0-9]+)");
 
   private static final Comparator<LocationRecord> BY_POSITION =
       Comparator.comparing(LocationRecord::getLine)
@@ -147,15 +145,30 @@ public class SequentializedARGToWitnessTest {
     assertThat(invariants).isNotEmpty();
     ImmutableSet.Builder<Integer> rThreads = ImmutableSet.builder();
     for (InvariantEntry invariant : invariants) {
-      // every invariant allows that EUC forces no thread to execute next
-      assertThat(invariant.getValue()).contains(NEXT_THREAD + " == " + NO_THREAD);
-      Matcher matcher = THREAD_ID.matcher(invariant.getValue());
-      while (matcher.find()) {
-        int thread = Integer.parseInt(matcher.group(1));
+      ImmutableSet<Integer> comparedThreads = comparedThreads(invariant.getValue());
+      // every invariant allows that the reduction forces no thread to execute next
+      assertThat(comparedThreads).contains(NO_THREAD);
+      for (int thread : comparedThreads) {
         if (thread != NO_THREAD) {
           rThreads.add(thread);
         }
       }
+    }
+    return rThreads.build();
+  }
+
+  /**
+   * Returns the thread IDs that the location invariant {@code pInvariant} compares {@link
+   * SequentializedPartialOrderReductionToWitness#NEXT_THREAD} with. The invariant must be a
+   * disjunction of such comparisons.
+   */
+  private static ImmutableSet<Integer> comparedThreads(String pInvariant) {
+    String comparison = NEXT_THREAD + " == ";
+    ImmutableSet.Builder<Integer> rThreads = ImmutableSet.builder();
+    for (String disjunct :
+        Splitter.on(" || ").trimResults(CharMatcher.anyOf("()")).split(pInvariant)) {
+      assertThat(disjunct).startsWith(comparison);
+      rThreads.add(Integer.parseInt(disjunct.substring(comparison.length())));
     }
     return rThreads.build();
   }
