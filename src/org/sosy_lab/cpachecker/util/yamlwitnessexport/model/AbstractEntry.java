@@ -18,6 +18,7 @@ import java.util.Objects;
 @JsonTypeInfo(use = Id.NAME, include = As.PROPERTY, property = "entry_type", visible = true)
 @JsonSubTypes({
   @JsonSubTypes.Type(value = InvariantSetEntry.class, name = "invariant_set"),
+  @JsonSubTypes.Type(value = GhostInstrumentationEntry.class, name = "ghost_instrumentation"),
   @JsonSubTypes.Type(value = ViolationSequenceEntry.class, name = "violation_sequence")
 })
 public abstract class AbstractEntry {

@@ -23,6 +23,10 @@ import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Queue;
 import org.junit.Test;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry.GhostInstrumentationContent;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry.GhostUpdateRecord;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry.GhostVariableRecord;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry.GhostVariableUpdateRecord;
 
 public class YAMLWitnessModelTest {
 
@@ -65,6 +69,37 @@ public class YAMLWitnessModelTest {
     // TODO: check also the content for equality once we have decided on default values in case keys
     // are missing:
     // assertThat(entry1.getContent()).isEqualTo(entry2.getContent());
+  }
+
+  @Test
+  public void testParsingGhostWitness() throws IOException {
+    Queue<AbstractEntry> entries = testParsingFile("ghost-witness.yml");
+    assertThat(entries).hasSize(2);
+    assertThat(entries.remove()).isInstanceOf(InvariantSetEntry.class);
+    AbstractEntry entry = entries.remove();
+    assertThat(entry).isInstanceOf(GhostInstrumentationEntry.class);
+
+    GhostInstrumentationContent content = ((GhostInstrumentationEntry) entry).getContent();
+    assertThat(content.ghostVariables())
+        .containsExactly(GhostVariableRecord.global("ghost", "int", "0"));
+    assertThat(content.ghostUpdates()).hasSize(2);
+    GhostUpdateRecord firstUpdate = content.ghostUpdates().getFirst();
+    assertThat(firstUpdate.location().getLine()).isEqualTo(20);
+    assertThat(firstUpdate.updates())
+        .containsExactly(GhostVariableUpdateRecord.cExpression("ghost", "1"));
+  }
+
+  @Test
+  public void testRoundTripParsingOfGhostWitness() throws IOException {
+    List<AbstractEntry> entries1 = ImmutableList.copyOf(testParsingFile("ghost-witness.yml"));
+    ObjectMapper mapper = new ObjectMapper(new YAMLFactory());
+    String yamlString = mapper.writeValueAsString(entries1);
+
+    JavaType entryType =
+        mapper.getTypeFactory().constructCollectionType(List.class, AbstractEntry.class);
+    List<AbstractEntry> entries2 = mapper.readValue(yamlString, entryType);
+    assertThat(entries2).hasSize(2);
+    assertThat(entries2.get(1)).isEqualTo(entries1.get(1));
   }
 
   private Queue<AbstractEntry> testParsingFile(String filename)

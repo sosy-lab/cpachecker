@@ -31,6 +31,7 @@ import org.sosy_lab.cpachecker.cpa.automaton.SourceLocationMatcher.LineMatcher;
 import org.sosy_lab.cpachecker.util.automaton.AutomatonGraphmlCommon.WitnessType;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.YAMLWitnessVersion;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.AbstractEntry;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.InvariantSetEntry;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.ViolationSequenceEntry;
 
@@ -168,7 +169,9 @@ public final class AutomatonWitnessV2ParserUtils {
             (e instanceof ViolationSequenceEntry pViolationEntry
                     && pViolationEntry.getMetadata().getFormatVersion().equals(pVersion))
                 || (e instanceof InvariantSetEntry pInvariantEntry
-                    && pInvariantEntry.getMetadata().getFormatVersion().equals(pVersion)));
+                    && pInvariantEntry.getMetadata().getFormatVersion().equals(pVersion))
+                || (e instanceof GhostInstrumentationEntry pGhostEntry
+                    && pGhostEntry.getMetadata().getFormatVersion().equals(pVersion)));
   }
 
   static Optional<WitnessType> getWitnessTypeIfYAML(List<AbstractEntry> entries) {

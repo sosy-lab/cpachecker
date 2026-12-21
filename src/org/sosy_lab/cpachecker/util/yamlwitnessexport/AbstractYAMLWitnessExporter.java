@@ -103,13 +103,18 @@ abstract class AbstractYAMLWitnessExporter {
   }
 
   protected void exportEntries(AbstractEntry entry, Path outFile) {
+    exportEntries(ImmutableList.of(entry), outFile);
+  }
+
+  /** Exports a witness that consists of {@code pEntries}, in this order. */
+  protected void exportEntries(List<? extends AbstractEntry> pEntries, Path outFile) {
     if (outFile == null) {
       logger.log(Level.FINE, "Output file is null, not exporting witness.");
       return;
     }
 
     try (Writer writer = IO.openOutputFile(outFile, Charset.defaultCharset())) {
-      String entryYaml = mapper.writeValueAsString(ImmutableList.of(entry));
+      String entryYaml = mapper.writeValueAsString(pEntries);
       writer.write(entryYaml);
     } catch (JsonProcessingException e) {
       throw new AssertionError(e);
