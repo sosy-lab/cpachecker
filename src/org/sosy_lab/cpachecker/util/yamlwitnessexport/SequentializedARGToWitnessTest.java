@@ -12,6 +12,8 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
 import static org.sosy_lab.common.collect.Collections3.transformedImmutableListCopy;
 import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCopy;
+import static org.sosy_lab.cpachecker.util.yamlwitnessexport.SequentializedPartialOrderReductionToWitness.NEXT_THREAD;
+import static org.sosy_lab.cpachecker.util.yamlwitnessexport.SequentializedPartialOrderReductionToWitness.NO_THREAD;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
@@ -66,12 +68,6 @@ public class SequentializedARGToWitnessTest {
    */
   private static final Path INPUT_PROGRAM =
       Path.of("./test/programs/simple/concurrent/euc-ghost-witness.c");
-
-  private static final String NEXT_THREAD =
-      SequentializedPartialOrderReductionToWitness.NEXT_THREAD;
-
-  private static final String NO_THREAD =
-      String.valueOf(SequentializedPartialOrderReductionToWitness.NO_THREAD);
 
   private static final Pattern THREAD_ID = Pattern.compile("== (-?[0-9]+)");
 
@@ -156,7 +152,7 @@ public class SequentializedARGToWitnessTest {
       Matcher matcher = THREAD_ID.matcher(invariant.getValue());
       while (matcher.find()) {
         int thread = Integer.parseInt(matcher.group(1));
-        if (thread != SequentializedPartialOrderReductionToWitness.NO_THREAD) {
+        if (thread != NO_THREAD) {
           rThreads.add(thread);
         }
       }
@@ -195,7 +191,7 @@ public class SequentializedARGToWitnessTest {
 
     // the thread that EUC forces to execute next comes first, and no thread is forced initially
     assertThat(variables.getFirst().name()).isEqualTo(NEXT_THREAD);
-    assertThat(variables.getFirst().initial().value()).isEqualTo(NO_THREAD);
+    assertThat(variables.getFirst().initial().value()).isEqualTo(String.valueOf(NO_THREAD));
     ImmutableSet<String> names =
         transformedImmutableSetCopy(variables, v -> Objects.requireNonNull(v).name());
     assertThat(names).hasSize(variables.size());
@@ -277,7 +273,8 @@ public class SequentializedARGToWitnessTest {
     assertThat(sharedUpdates).isNotEmpty();
     for (GhostUpdateRecord update : sharedUpdates) {
       assertThat(update.updates())
-          .containsExactly(GhostVariableUpdateRecord.cExpression(NEXT_THREAD, NO_THREAD));
+          .containsExactly(
+              GhostVariableUpdateRecord.cExpression(NEXT_THREAD, String.valueOf(NO_THREAD)));
     }
   }
 
