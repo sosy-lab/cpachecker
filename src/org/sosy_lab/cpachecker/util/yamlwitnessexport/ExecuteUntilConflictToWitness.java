@@ -9,6 +9,7 @@
 package org.sosy_lab.cpachecker.util.yamlwitnessexport;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
+import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCopy;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -261,9 +262,7 @@ final class ExecuteUntilConflictToWitness {
       Map<ContextSwitch, Optional<LocationRecord>> pUpdateLocations) {
 
     ImmutableSet<Integer> threadIds =
-        pContextSwitches.stream()
-            .map(ThreadContextSwitch::threadId)
-            .collect(ImmutableSet.toImmutableSet());
+        transformedImmutableSetCopy(pContextSwitches, ThreadContextSwitch::threadId);
     // the location must not tell apart several threads
     if (threadIds.size() != 1 || getThreadsExecuting(functionOf(pLocation)).size() != 1) {
       return noThreadUpdate();
@@ -278,7 +277,7 @@ final class ExecuteUntilConflictToWitness {
     }
     // the edges of the input program that leave the location, e.g. the two branches of an if
     ImmutableSet<CFAEdge> edges =
-        pEdgesAtLocation.stream().map(edge -> edge.cfaEdge).collect(ImmutableSet.toImmutableSet());
+        transformedImmutableSetCopy(pEdgesAtLocation, edge -> edge.cfaEdge);
 
     if (edges.size() == 1) {
       Map<CIdExpression, CExportExpression> updates =
@@ -363,9 +362,8 @@ final class ExecuteUntilConflictToWitness {
       return rUpdates;
     }
     ImmutableSet<CExportExpression> eucThreadValues =
-        contextSwitches.stream()
-            .map(c -> eucThreadValue(pThreadId, c, pUpdateLocations))
-            .collect(ImmutableSet.toImmutableSet());
+        transformedImmutableSetCopy(
+            contextSwitches, c -> eucThreadValue(pThreadId, c, pUpdateLocations));
     rUpdates.put(
         EUC_THREAD_VARIABLE,
         eucThreadValues.size() == 1 ? eucThreadValues.iterator().next() : NO_THREAD_VALUE);

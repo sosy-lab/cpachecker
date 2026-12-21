@@ -9,8 +9,9 @@
 package org.sosy_lab.cpachecker.util.yamlwitnessexport;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
-import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import static com.google.common.truth.Truth.assertThat;
+import static org.sosy_lab.common.collect.Collections3.transformedImmutableListCopy;
+import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCopy;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
@@ -135,7 +136,7 @@ public class SequentializedARGToWitnessTest {
     InvariantSetEntry invariantSet =
         Iterables.getOnlyElement(
             Iterables.filter(buildEntries(true, YAMLWitnessVersion.V2d1), InvariantSetEntry.class));
-    return invariantSet.content.stream().map(InvariantEntry.class::cast).collect(toImmutableList());
+    return transformedImmutableListCopy(invariantSet.content, InvariantEntry.class::cast);
   }
 
   /** Returns the threads that the location invariants in {@code pFunction} allow to execute. */
@@ -151,12 +152,13 @@ public class SequentializedARGToWitnessTest {
       assertThat(invariant.getValue()).contains(EUC_THREAD + " == " + NO_THREAD);
       Matcher matcher = THREAD_ID.matcher(invariant.getValue());
       while (matcher.find()) {
-        rThreads.add(Integer.parseInt(matcher.group(1)));
+        int thread = Integer.parseInt(matcher.group(1));
+        if (thread != ExecuteUntilConflictToWitness.NO_THREAD) {
+          rThreads.add(thread);
+        }
       }
     }
-    return rThreads.build().stream()
-        .filter(thread -> thread != ExecuteUntilConflictToWitness.NO_THREAD)
-        .collect(toImmutableSet());
+    return rThreads.build();
   }
 
   private static int lineContaining(String pKeyword) throws IOException {
@@ -191,16 +193,13 @@ public class SequentializedARGToWitnessTest {
     // the thread that EUC forces to execute next comes first, and no thread is forced initially
     assertThat(variables.getFirst().name()).isEqualTo(EUC_THREAD);
     assertThat(variables.getFirst().initial().value()).isEqualTo(NO_THREAD);
-    ImmutableSet<String> names =
-        variables.stream().map(GhostVariableRecord::name).collect(toImmutableSet());
+    ImmutableSet<String> names = transformedImmutableSetCopy(variables, GhostVariableRecord::name);
     assertThat(names).hasSize(variables.size());
 
     assertThat(ghosts.getContent().ghostUpdates()).isNotEmpty();
     for (GhostUpdateRecord update : ghosts.getContent().ghostUpdates()) {
       ImmutableList<String> updatedVariables =
-          update.updates().stream()
-              .map(GhostVariableUpdateRecord::variable)
-              .collect(toImmutableList());
+          transformedImmutableListCopy(update.updates(), GhostVariableUpdateRecord::variable);
       // every update decides anew which thread EUC forces to execute next
       assertThat(updatedVariables.getFirst()).isEqualTo(EUC_THREAD);
       assertThat(updatedVariables).containsNoDuplicates();
@@ -213,28 +212,24 @@ public class SequentializedARGToWitnessTest {
     GhostInstrumentationEntry ghosts = ghostInstrumentation();
 
     // the input program with the ghost variables declared, every ghost update performed right
-    // before
-    // the statement at its location, and every invariant evaluated there, must be valid C, i.e. the
-    // values may only use variables that are in scope at their location
-    TreeMap<LocationRecord, StringBuilder> insertions = new TreeMap<>(BY_POSITION);
+    // before the statement at its location, and every invariant evaluated there, must be valid C,
+    // i.e. the values may only use variables that are in scope at their location
+    TreeMap<LocationRecord, String> insertions = new TreeMap<>(BY_POSITION);
     for (GhostUpdateRecord update : ghosts.getContent().ghostUpdates()) {
-      StringBuilder insertion =
-          insertions.computeIfAbsent(update.location(), location -> new StringBuilder());
+      StringBuilder insertion = new StringBuilder();
       for (GhostVariableUpdateRecord variableUpdate : update.updates()) {
         insertion.append(variableUpdate.variable()).append(" = ");
         insertion.append(variableUpdate.value()).append("; ");
       }
+      insertions.merge(update.location(), insertion.toString(), String::concat);
     }
     for (InvariantEntry invariant : invariants()) {
-      insertions
-          .computeIfAbsent(invariant.getLocation(), location -> new StringBuilder())
-          .append("(void) (")
-          .append(invariant.getValue())
-          .append("); ");
+      insertions.merge(
+          invariant.getLocation(), "(void) (" + invariant.getValue() + "); ", String::concat);
     }
     List<String> lines = new ArrayList<>(Files.readAllLines(INPUT_PROGRAM, StandardCharsets.UTF_8));
     // insert from the end, so that the positions of the other insertions stay the same
-    for (Entry<LocationRecord, StringBuilder> insertion : insertions.descendingMap().entrySet()) {
+    for (Entry<LocationRecord, String> insertion : insertions.reversed().entrySet()) {
       int lineIndex = insertion.getKey().getLine() - 1;
       int columnIndex = insertion.getKey().getColumn().orElseThrow() - 1;
       String line = lines.get(lineIndex);

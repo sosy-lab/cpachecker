@@ -9,6 +9,7 @@
 package org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCopy;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -226,15 +227,13 @@ public class SequentializationMappingTest {
 
     // the ghost variables are bit vectors that the output program declares
     ImmutableSet<String> ghostVariables =
-        instrumentation.orElseThrow().ghostVariables().stream()
-            .map(CVariableDeclaration::getName)
-            .collect(ImmutableSet.toImmutableSet());
+        transformedImmutableSetCopy(
+            instrumentation.orElseThrow().ghostVariables(), CVariableDeclaration::getName);
     assertThat(ghostVariables).isNotEmpty();
     assertThat(ghostVariables).hasSize(instrumentation.orElseThrow().ghostVariables().size());
     ImmutableSet<String> outputGlobals =
-        CFAUtils.getGlobalVariableDeclarations(outputCfa).stream()
-            .map(AVariableDeclaration::getName)
-            .collect(ImmutableSet.toImmutableSet());
+        transformedImmutableSetCopy(
+            CFAUtils.getGlobalVariableDeclarations(outputCfa), AVariableDeclaration::getName);
     assertThat(outputGlobals).containsAtLeastElementsIn(ghostVariables);
 
     // every clause is a block of the output program, and executed by the thread of that block
