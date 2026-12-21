@@ -67,9 +67,10 @@ public class SequentializedARGToWitnessTest {
   private static final Path INPUT_PROGRAM =
       Path.of("./test/programs/simple/concurrent/euc-ghost-witness.c");
 
-  private static final String EUC_THREAD = ExecuteUntilConflictToWitness.EUC_THREAD;
+  private static final String EUC_THREAD = SequentializedPartialOrderReductionToWitness.EUC_THREAD;
 
-  private static final String NO_THREAD = String.valueOf(ExecuteUntilConflictToWitness.NO_THREAD);
+  private static final String NO_THREAD =
+      String.valueOf(SequentializedPartialOrderReductionToWitness.NO_THREAD);
 
   private static final Pattern THREAD_ID = Pattern.compile("== (-?[0-9]+)");
 
@@ -154,7 +155,7 @@ public class SequentializedARGToWitnessTest {
       Matcher matcher = THREAD_ID.matcher(invariant.getValue());
       while (matcher.find()) {
         int thread = Integer.parseInt(matcher.group(1));
-        if (thread != ExecuteUntilConflictToWitness.NO_THREAD) {
+        if (thread != SequentializedPartialOrderReductionToWitness.NO_THREAD) {
           rThreads.add(thread);
         }
       }

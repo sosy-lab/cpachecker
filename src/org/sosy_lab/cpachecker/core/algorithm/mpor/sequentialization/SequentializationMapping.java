@@ -59,21 +59,23 @@ public final class SequentializationMapping {
   private final ImmutableMap<CFAEdgeForThread, Integer> threadIdByCreationEdge;
 
   /**
-   * The instrumentation of the partial order reduction {@code executeThreadsUntilConflict}, or
-   * empty if the sequentialization does not use it.
+   * The instrumentation of the partial order reduction of the sequentialization, or empty if it
+   * does not use one that can be exported.
    */
-  private final Optional<ExecuteUntilConflictInstrumentation> executeUntilConflictInstrumentation;
+  private final Optional<SequentializedPartialOrderReductionInstrumentation>
+      partialOrderReductionInstrumentation;
 
   public SequentializationMapping(
       ImmutableMap<CSimpleDeclaration, CSimpleDeclaration> pSubstituteToOriginalDeclarations,
       ImmutableMap<String, BlockOrigin> pBlockOriginsByLabel,
       ImmutableMap<CFAEdgeForThread, Integer> pThreadIdByCreationEdge,
-      Optional<ExecuteUntilConflictInstrumentation> pExecuteUntilConflictInstrumentation) {
+      Optional<SequentializedPartialOrderReductionInstrumentation>
+          pPartialOrderReductionInstrumentation) {
 
     substituteToOriginalDeclarations = pSubstituteToOriginalDeclarations;
     blockOriginsByLabel = pBlockOriginsByLabel;
     threadIdByCreationEdge = pThreadIdByCreationEdge;
-    executeUntilConflictInstrumentation = pExecuteUntilConflictInstrumentation;
+    partialOrderReductionInstrumentation = pPartialOrderReductionInstrumentation;
   }
 
   public ImmutableMap<String, BlockOrigin> blockOriginsByLabel() {
@@ -84,8 +86,9 @@ public final class SequentializationMapping {
     return threadIdByCreationEdge;
   }
 
-  public Optional<ExecuteUntilConflictInstrumentation> executeUntilConflictInstrumentation() {
-    return executeUntilConflictInstrumentation;
+  public Optional<SequentializedPartialOrderReductionInstrumentation>
+      partialOrderReductionInstrumentation() {
+    return partialOrderReductionInstrumentation;
   }
 
   /**
@@ -132,8 +135,8 @@ public final class SequentializationMapping {
       int threadId, ImmutableList<CFAEdgeForThread> originalEdgeByStatement) {}
 
   /**
-   * The instrumentation of the partial order reduction {@code executeThreadsUntilConflict} (EUC) in
-   * the sequentialization.
+   * The instrumentation of the partial order reduction in the sequentialization. Currently, this is
+   * the reduction {@code executeThreadsUntilConflict} (EUC).
    *
    * <p>A thread executes a <i>clause</i>, i.e. a sequence of statements, without a context switch.
    * For each thread and memory location, ghost variables tell whether a statement that accesses (or
@@ -152,7 +155,7 @@ public final class SequentializationMapping {
    * @param clausesByLabel maps the label of the first block of each clause, cf. {@link
    *     #blockOriginsByLabel()}, to the clause
    */
-  public record ExecuteUntilConflictInstrumentation(
+  public record SequentializedPartialOrderReductionInstrumentation(
       ImmutableList<CVariableDeclaration> ghostVariables,
       ImmutableMap<String, ThreadClause> clausesByLabel) {}
 
@@ -173,8 +176,8 @@ public final class SequentializationMapping {
    * @param originalEdge the edge of the input program that the statement simulates, empty if there
    *     is no single edge
    * @param targetLabel the label of the first block of the clause that the thread executes next,
-   *     cf. {@link ExecuteUntilConflictInstrumentation#clausesByLabel()}, empty if the thread
-   *     terminates
+   *     cf. {@link SequentializedPartialOrderReductionInstrumentation#clausesByLabel()}, empty if
+   *     the thread terminates
    * @param continuationCondition an expression over the ghost variables, under which EUC forces the
    *     thread to execute the clause at {@code targetLabel} next, e.g. {@code 1} if it always does,
    *     or empty if EUC never forces it
@@ -189,7 +192,7 @@ public final class SequentializationMapping {
 
   /**
    * The assignment {@code variable = value;} to a ghost variable, cf. {@link
-   * ExecuteUntilConflictInstrumentation#ghostVariables()}.
+   * SequentializedPartialOrderReductionInstrumentation#ghostVariables()}.
    */
   public record GhostUpdate(CIdExpression variable, CExpression value) {}
 }

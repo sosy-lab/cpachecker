@@ -50,8 +50,8 @@ import org.sosy_lab.cpachecker.cfa.types.c.CNumericTypes;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.BlockOrigin;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ContextSwitch;
-import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ExecuteUntilConflictInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostUpdate;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.SequentializedPartialOrderReductionInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ThreadClause;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.builder.SeqDeclarationBuilder;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.builder.SeqExpressionBuilder;
@@ -73,9 +73,10 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.InvariantEntry.Invar
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.LocationRecord;
 
 /**
- * Translates the partial order reduction {@code executeThreadsUntilConflict} (EUC) of a
- * sequentialization into ghost variables, ghost updates and location invariants for the concurrent
- * input program, see {@link ExecuteUntilConflictInstrumentation} for the reduction itself.
+ * Translates the partial order reduction of a sequentialization into ghost variables, ghost updates
+ * and location invariants for the concurrent input program, see {@link
+ * SequentializedPartialOrderReductionInstrumentation} for the reduction itself. Currently, this is
+ * the reduction {@code executeThreadsUntilConflict} (EUC).
  *
  * <p>The sequentialization simulates the scheduler: after a thread finishes a clause, it either
  * continues or the next thread is chosen, and EUC only allows the latter if the next clause of the
@@ -111,7 +112,7 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.LocationRecord;
  * contains a statement ending it without a ghost update, because then the thread would stay forced
  * after that statement.
  */
-final class ExecuteUntilConflictToWitness {
+final class SequentializedPartialOrderReductionToWitness {
 
   /** The name of the ghost variable that names the thread EUC forces to execute next. */
   static final String EUC_THREAD = "__MPOR__euc_thread";
@@ -159,7 +160,7 @@ final class ExecuteUntilConflictToWitness {
 
   private final SequentializationMapping mapping;
 
-  private final ExecuteUntilConflictInstrumentation instrumentation;
+  private final SequentializedPartialOrderReductionInstrumentation instrumentation;
 
   private final AstCfaRelation astCfaRelation;
 
@@ -168,9 +169,9 @@ final class ExecuteUntilConflictToWitness {
   /** The IDs of the threads that execute a statement of a function, by the name of the function. */
   private final ImmutableSetMultimap<String, Integer> threadIdsByFunction;
 
-  ExecuteUntilConflictToWitness(
+  SequentializedPartialOrderReductionToWitness(
       SequentializationMapping pMapping,
-      ExecuteUntilConflictInstrumentation pInstrumentation,
+      SequentializedPartialOrderReductionInstrumentation pInstrumentation,
       AstCfaRelation pAstCfaRelation,
       CBinaryExpressionBuilder pBinaryExpressionBuilder) {
 

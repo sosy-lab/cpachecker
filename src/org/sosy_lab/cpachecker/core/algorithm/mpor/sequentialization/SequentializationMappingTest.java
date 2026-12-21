@@ -42,8 +42,8 @@ import org.sosy_lab.cpachecker.core.algorithm.mpor.MPOROptions;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.Sequentialization.SequentializationResult;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.BlockOrigin;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ContextSwitch;
-import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ExecuteUntilConflictInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostUpdate;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.SequentializedPartialOrderReductionInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ThreadClause;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.thread.CFAEdgeForThread;
 import org.sosy_lab.cpachecker.util.CFAUtils;
@@ -215,9 +215,9 @@ public class SequentializationMappingTest {
   }
 
   @Test
-  public void testExecuteUntilConflictInstrumentationMatchesOutputProgram() {
-    Optional<ExecuteUntilConflictInstrumentation> instrumentation =
-        mapping.executeUntilConflictInstrumentation();
+  public void testPartialOrderReductionInstrumentationMatchesOutputProgram() {
+    Optional<SequentializedPartialOrderReductionInstrumentation> instrumentation =
+        mapping.partialOrderReductionInstrumentation();
     // only a sequentialization that uses executeThreadsUntilConflict has the instrumentation
     assertThat(instrumentation.isPresent())
         .isEqualTo(encodingOptions.containsKey("executeThreadsUntilConflict"));

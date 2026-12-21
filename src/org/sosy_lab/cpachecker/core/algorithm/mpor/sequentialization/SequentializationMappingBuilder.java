@@ -30,8 +30,8 @@ import org.sosy_lab.cpachecker.core.algorithm.mpor.MPOROptions;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.pointer_aliasing.SeqMemoryReachType;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.BlockOrigin;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ContextSwitch;
-import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ExecuteUntilConflictInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostUpdate;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.SequentializedPartialOrderReductionInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ThreadClause;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.SeqInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.SeqThreadStatement;
@@ -181,7 +181,7 @@ public class SequentializationMappingBuilder {
    * Returns the instrumentation of the partial order reduction {@code executeThreadsUntilConflict},
    * or an empty {@link Optional} if the sequentialization does not use it.
    */
-  private static Optional<ExecuteUntilConflictInstrumentation>
+  private static Optional<SequentializedPartialOrderReductionInstrumentation>
       buildExecuteUntilConflictInstrumentation(
           MPOROptions pOptions, SequentializationFields pFields) throws UnrecognizedCodeException {
 
@@ -235,7 +235,8 @@ public class SequentializationMappingBuilder {
       }
     }
     return Optional.of(
-        new ExecuteUntilConflictInstrumentation(rGhostVariables.build(), rClauses.buildOrThrow()));
+        new SequentializedPartialOrderReductionInstrumentation(
+            rGhostVariables.build(), rClauses.buildOrThrow()));
   }
 
   /**

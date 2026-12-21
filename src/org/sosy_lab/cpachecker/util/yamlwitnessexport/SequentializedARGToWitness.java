@@ -26,12 +26,12 @@ import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpressionBuilder;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping;
-import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ExecuteUntilConflictInstrumentation;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.SequentializedPartialOrderReductionInstrumentation;
 import org.sosy_lab.cpachecker.core.reachedset.UnmodifiableReachedSet;
 import org.sosy_lab.cpachecker.core.specification.Specification;
 import org.sosy_lab.cpachecker.cpa.arg.ARGState;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
-import org.sosy_lab.cpachecker.util.yamlwitnessexport.ExecuteUntilConflictToWitness.GhostWitness;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.SequentializedPartialOrderReductionToWitness.GhostWitness;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.AbstractEntry;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry.GhostInstrumentationContent;
@@ -150,8 +150,8 @@ public class SequentializedARGToWitness extends AbstractARGToCorrectnessWitness 
     if (!sequentializedPartialOrderReduction) {
       return Optional.empty();
     }
-    Optional<ExecuteUntilConflictInstrumentation> instrumentation =
-        mapping.executeUntilConflictInstrumentation();
+    Optional<SequentializedPartialOrderReductionInstrumentation> instrumentation =
+        mapping.partialOrderReductionInstrumentation();
     if (instrumentation.isEmpty()) {
       logger.log(
           Level.WARNING,
@@ -161,7 +161,7 @@ public class SequentializedARGToWitness extends AbstractARGToCorrectnessWitness 
     }
     try {
       return Optional.of(
-          new ExecuteUntilConflictToWitness(
+          new SequentializedPartialOrderReductionToWitness(
                   mapping,
                   instrumentation.orElseThrow(),
                   getASTStructure(),
