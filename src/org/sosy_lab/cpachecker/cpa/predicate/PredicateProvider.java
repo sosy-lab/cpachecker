@@ -15,7 +15,7 @@ import com.google.common.collect.Multimap;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.OptionalInt;
 import java.util.Set;
 import org.sosy_lab.common.Appender;
@@ -87,7 +87,10 @@ final class PredicateProvider {
    */
   public Set<AbstractionPredicate> getPredicates(AbstractState pFullState)
       throws CPATransferException {
-    Set<AbstractionPredicate> result = new HashSet<>();
+    // Insertion-ordered: the predicates are passed on to the abstraction in this order, and the
+    // hash code of a predicate can be the address of a solver term (with symbolic regions), so a
+    // HashSet would make the abstraction formulas nondeterministic.
+    Set<AbstractionPredicate> result = new LinkedHashSet<>();
 
     if (strengthenWithReusedAbstractions) {
       CFANode location = AbstractStates.extractLocation(pFullState);
@@ -125,7 +128,7 @@ final class PredicateProvider {
       }
     }
 
-    Set<AbstractionPredicate> result = new HashSet<>();
+    Set<AbstractionPredicate> result = new LinkedHashSet<>();
     for (BooleanFormula possibleConstraint : abstractions.get(pLocation.getNodeNumber())) {
       // let's try all available abstractions formulas, perhaps more of them are valid
       result.addAll(predFmgr.getPredicatesForAtomsOf(possibleConstraint));
@@ -134,7 +137,7 @@ final class PredicateProvider {
   }
 
   private Set<AbstractionPredicate> getPredicatesFromState(ARGReplayState state) {
-    Set<AbstractionPredicate> result = new HashSet<>();
+    Set<AbstractionPredicate> result = new LinkedHashSet<>();
     for (ARGState innerState : state.getStates()) {
       PredicateAbstractState oldPredicateState =
           AbstractStates.extractStateByType(innerState, PredicateAbstractState.class);
