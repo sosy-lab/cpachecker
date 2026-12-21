@@ -64,7 +64,7 @@ public final class InductionState
 
   private final @Nullable LoopPrecision loopPrecision;
 
-  private final TopAbstraction topAbstraction;
+  private final ComponentAbstraction componentAbstraction;
 
   /**
    * The state that started the block of this state, or null in the first block. Only the
@@ -124,7 +124,7 @@ public final class InductionState
       boolean pReportsTargets,
       @Nullable CFANode pLoopHead,
       @Nullable LoopPrecision pLoopPrecision,
-      TopAbstraction pTopAbstraction,
+      ComponentAbstraction pComponentAbstraction,
       @Nullable InductionState pBlockStart,
       @Nullable InductionPrecision pContinuedPrecision,
       boolean pPredecessorFollowsAbstractionInInductionStep,
@@ -137,7 +137,7 @@ public final class InductionState
     reportsTargets = pReportsTargets;
     loopHead = pLoopHead;
     loopPrecision = pLoopPrecision;
-    topAbstraction = pTopAbstraction;
+    componentAbstraction = pComponentAbstraction;
     blockStart = pBlockStart;
     continuedPrecision = pContinuedPrecision;
     followsAbstractionInInductionStep =
@@ -145,7 +145,7 @@ public final class InductionState
     violatesProperty = pViolatesProperty;
   }
 
-  static InductionState initial(TopAbstraction pTopAbstraction) {
+  static InductionState initial(ComponentAbstraction pComponentAbstraction) {
     return new InductionState(
         PathCopyingPersistentTreeMap.of(),
         PathCopyingPersistentTreeMap.of(),
@@ -155,7 +155,7 @@ public final class InductionState
         true,
         null,
         null,
-        pTopAbstraction,
+        pComponentAbstraction,
         null,
         null,
         false,
@@ -173,7 +173,7 @@ public final class InductionState
         pReportsTargets,
         null,
         null,
-        topAbstraction,
+        componentAbstraction,
         blockStartOfSuccessors(),
         continuedPrecision,
         followsAbstractionInInductionStep,
@@ -194,7 +194,7 @@ public final class InductionState
         pReportsTargets,
         null,
         null,
-        topAbstraction,
+        componentAbstraction,
         blockStartOfSuccessors(),
         pPrecision,
         followsAbstractionInInductionStep,
@@ -248,7 +248,7 @@ public final class InductionState
         pReportsTargets,
         pLoopHead,
         pLoopPrecision,
-        topAbstraction,
+        componentAbstraction,
         blockStartOfSuccessors(),
         null,
         followsAbstractionInInductionStep,
@@ -269,7 +269,7 @@ public final class InductionState
         pReportsTargets,
         pLoopHead,
         pLoopPrecision,
-        topAbstraction,
+        componentAbstraction,
         blockStartOfSuccessors(),
         continuedPrecision,
         followsAbstractionInInductionStep,
@@ -287,7 +287,7 @@ public final class InductionState
         reportsTargets,
         loopHead,
         loopPrecision,
-        topAbstraction,
+        componentAbstraction,
         blockStart,
         continuedPrecision,
         followsAbstractionInInductionStep,
@@ -406,7 +406,8 @@ public final class InductionState
       throws InterruptedException {
     boolean abstracts =
         switch (kind) {
-          case ABSTRACTION, INDUCTION_START -> topAbstraction.abstractsToTop(pCpa, inInductionStep);
+          case ABSTRACTION, INDUCTION_START ->
+              componentAbstraction.abstractsToTop(pCpa, inInductionStep);
           case CONCRETE, CUT_OFF -> false;
         };
     return abstracts

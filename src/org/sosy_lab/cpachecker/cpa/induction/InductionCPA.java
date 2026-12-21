@@ -100,7 +100,7 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
   private List<Class<? extends ConfigurableProgramAnalysis>> inductionStepCPAs = ImmutableList.of();
 
   private final LoopStructure loopStructure;
-  private final TopAbstraction topAbstraction;
+  private final ComponentAbstraction componentAbstraction;
   private final InductionTransferRelation transferRelation;
 
   public static CPAFactory factory() {
@@ -123,8 +123,8 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
                 .tryGetAutomatonTargetLocations(pCfa.getMainFunction(), pSpecification)
                 .isEmpty();
     transferRelation = new InductionTransferRelation(loopStructure, exploresNothing);
-    topAbstraction =
-        new TopAbstraction(
+    componentAbstraction =
+        new ComponentAbstraction(
             ImmutableSet.copyOf(abstractedCPAs), ImmutableSet.copyOf(inductionStepCPAs));
   }
 
@@ -164,7 +164,7 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
 
   @Override
   public AbstractState getInitialState(CFANode pNode, StateSpacePartition pPartition) {
-    return InductionState.initial(topAbstraction);
+    return InductionState.initial(componentAbstraction);
   }
 
   @Override

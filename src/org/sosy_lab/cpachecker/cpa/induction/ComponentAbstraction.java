@@ -11,7 +11,7 @@ import java.util.Set;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 
 /** The CPAs that the abstractions abstract to top, i.e., to their initial state. */
-record TopAbstraction(
+record ComponentAbstraction(
     Set<Class<? extends ConfigurableProgramAnalysis>> atAbstraction,
     Set<Class<? extends ConfigurableProgramAnalysis>> inInductionStep) {
 
