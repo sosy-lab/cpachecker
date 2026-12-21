@@ -34,6 +34,7 @@ import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.Sequentiali
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.SequentializedPartialOrderReductionInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ThreadClause;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.SeqInstrumentation;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.SeqInstrumentationWithConflictCondition;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.SeqThreadStatement;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.SeqThreadStatementBlock;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.SeqThreadStatementClause;
@@ -284,16 +285,14 @@ public class SequentializationMappingBuilder {
     ImmutableList.Builder<GhostUpdate> ghostUpdates = ImmutableList.builder();
     for (SeqInstrumentation instrumentation : pStatement.instrumentation()) {
       switch (instrumentation.type()) {
-        case EXECUTE_UNTIL_CONFLICT_REDUCTION -> {
-          Optional<CExportExpression> conflictCondition = instrumentation.conflictCondition();
-          // without a condition, the next statement accesses no memory location, so the thread
-          // always continues
-          continuationCondition =
-              Optional.of(
-                  conflictCondition.isPresent()
-                      ? conflictCondition.orElseThrow().negate()
-                      : new CExpressionWrapper(CIntegerLiteralExpression.ONE));
-        }
+        case EXECUTE_UNTIL_CONFLICT_REDUCTION ->
+            // without a conflict condition, the next statement accesses no memory location, so the
+            // thread always continues
+            continuationCondition =
+                Optional.of(
+                    instrumentation instanceof SeqInstrumentationWithConflictCondition withCondition
+                        ? withCondition.conflictCondition().negate()
+                        : new CExpressionWrapper(CIntegerLiteralExpression.ONE));
         case BIT_VECTOR_UPDATE -> {
           if (instrumentation.exportStatement() instanceof CStatementWrapper wrapper
               && wrapper.statement() instanceof CExpressionAssignmentStatement assignment

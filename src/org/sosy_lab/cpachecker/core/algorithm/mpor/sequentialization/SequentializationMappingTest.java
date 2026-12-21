@@ -95,6 +95,15 @@ public class SequentializationMappingTest {
               "partialOrderReductionPrecision", "READ_AND_WRITE"),
         },
         new Object[] {
+          "sparse bit vectors with next_thread nondeterminism",
+          ImmutableMap.of(
+              "bitVectorEncoding", "SPARSE",
+              "executeThreadsUntilConflict", "true",
+              "partialOrderReductionPrecision", "READ_AND_WRITE",
+              "nondeterminismSource", "NEXT_THREAD",
+              "selectionEncodingForThreads", "SWITCH_CASE"),
+        },
+        new Object[] {
           "array program counters and long names",
           ImmutableMap.of("scalarProgramCounters", "false", "shortVariableNames", "false"),
         });

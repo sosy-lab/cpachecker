@@ -8,38 +8,48 @@
 
 package org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements;
 
-import static com.google.common.base.Preconditions.checkArgument;
-
-import java.util.Optional;
-import org.sosy_lab.cpachecker.util.cwriter.export.CExportExpression;
+import java.util.Objects;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.util.cwriter.export.CExportStatement;
 
 /**
- * An instrumentation that is added to a {@link SeqThreadStatement}.
- *
- * @param type the type of the instrumentation
- * @param exportStatement the statement that is exported in the sequentialization
- * @param conflictCondition only for {@link
- *     SeqInstrumentationType#EXECUTE_UNTIL_CONFLICT_REDUCTION}: the condition under which the
- *     thread may stop executing, i.e. that its next statement conflicts with another thread. It is
- *     empty if the next statement accesses no memory location, in which case the thread always
- *     continues. It is kept so that the reduction can be exported together with the
- *     sequentialization, without parsing {@code exportStatement}.
+ * An instrumentation that is added to a {@link SeqThreadStatement}. Instrumentations that need
+ * additional data extend this class, e.g. {@link SeqInstrumentationWithConflictCondition}.
  */
-public record SeqInstrumentation(
-    SeqInstrumentationType type,
-    CExportStatement exportStatement,
-    Optional<CExportExpression> conflictCondition) {
+public class SeqInstrumentation {
 
-  public SeqInstrumentation {
-    checkArgument(
-        conflictCondition.isEmpty()
-            || type.equals(SeqInstrumentationType.EXECUTE_UNTIL_CONFLICT_REDUCTION),
-        "only %s can have a conflict condition",
-        SeqInstrumentationType.EXECUTE_UNTIL_CONFLICT_REDUCTION);
+  private final SeqInstrumentationType type;
+
+  private final CExportStatement exportStatement;
+
+  /**
+   * Returns a new {@link SeqInstrumentation} instance.
+   *
+   * @param pType The {@link SeqInstrumentationType} of this instrumentation.
+   * @param pExportStatement The {@link CExportStatement} that is exported in the sequentialization.
+   */
+  public SeqInstrumentation(SeqInstrumentationType pType, CExportStatement pExportStatement) {
+    type = pType;
+    exportStatement = pExportStatement;
   }
 
-  public SeqInstrumentation(SeqInstrumentationType pType, CExportStatement pExportStatement) {
-    this(pType, pExportStatement, Optional.empty());
+  public SeqInstrumentationType type() {
+    return type;
+  }
+
+  public CExportStatement exportStatement() {
+    return exportStatement;
+  }
+
+  @Override
+  public int hashCode() {
+    return Objects.hash(type, exportStatement);
+  }
+
+  @Override
+  public boolean equals(@Nullable Object pOther) {
+    return pOther instanceof SeqInstrumentation other
+        && type.equals(other.type)
+        && exportStatement.equals(other.exportStatement);
   }
 }
