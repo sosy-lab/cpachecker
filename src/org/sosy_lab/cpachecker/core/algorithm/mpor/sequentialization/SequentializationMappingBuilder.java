@@ -179,8 +179,19 @@ public class SequentializationMappingBuilder {
   // executeThreadsUntilConflict ==================================================================
 
   /**
-   * Returns the instrumentation of the partial order reduction {@code executeThreadsUntilConflict},
-   * or an empty {@link Optional} if the sequentialization does not use it.
+   * Returns the instrumentation of the partial order reduction {@code executeThreadsUntilConflict}
+   * (EUC), or an empty {@link Optional} if the sequentialization does not use it.
+   *
+   * <p>For each thread and memory location, the ghost variables of EUC tell whether a statement
+   * that accesses (or writes) it is reachable from the current location of the thread. They are
+   * updated whenever the thread finishes a clause, and only by the thread itself. Then EUC forces
+   * the thread to execute its next clause as well, unless the next clause accesses a memory
+   * location that is accessed by a reachable statement of another thread, i.e. unless it conflicts
+   * with another thread.
+   *
+   * <p>The reachable accesses of a thread can only shrink while it executes, so outdated values of
+   * these ghost variables overapproximate the reachable accesses, i.e. they only prevent
+   * reductions.
    */
   private static Optional<SequentializedPartialOrderReductionInstrumentation>
       buildExecuteUntilConflictInstrumentation(

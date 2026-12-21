@@ -135,23 +135,15 @@ public final class SequentializationMapping {
       int threadId, ImmutableList<CFAEdgeForThread> originalEdgeByStatement) {}
 
   /**
-   * The instrumentation of the partial order reduction in the sequentialization. Currently, this is
-   * the reduction {@code executeThreadsUntilConflict} (EUC).
+   * The instrumentation of a partial order reduction in the sequentialization.
    *
    * <p>A thread executes a <i>clause</i>, i.e. a sequence of statements, without a context switch.
-   * For each thread and memory location, ghost variables tell whether a statement that accesses (or
-   * writes) it is reachable from the current location of the thread. They are updated whenever the
-   * thread finishes a clause, and only by the thread itself. Then EUC forces the thread to execute
-   * its next clause as well, unless the next clause accesses a memory location that is accessed by
-   * a reachable statement of another thread, i.e. unless it conflicts with another thread.
+   * When a thread finishes a clause, the reduction may force it to execute its next clause as well,
+   * depending on ghost variables that only the reduction uses.
    *
-   * <p>The reachable accesses of a thread can only shrink while it executes, so outdated values of
-   * these ghost variables overapproximate the reachable accesses, i.e. they only prevent
-   * reductions.
-   *
-   * @param ghostVariables the declarations of the ghost variables that track the reachable accesses
-   *     of all threads. Their names do not occur in the input program, their types are primitive,
-   *     and each has an initializer expression.
+   * @param ghostVariables the declarations of the ghost variables that the reduction uses. Their
+   *     names do not occur in the input program, their types are primitive, and each has an
+   *     initializer expression.
    * @param clausesByLabel maps the label of the first block of each clause, cf. {@link
    *     #blockOriginsByLabel()}, to the clause
    */
@@ -178,11 +170,11 @@ public final class SequentializationMapping {
    * @param targetLabel the label of the first block of the clause that the thread executes next,
    *     cf. {@link SequentializedPartialOrderReductionInstrumentation#clausesByLabel()}, empty if
    *     the thread terminates
-   * @param continuationCondition an expression over the ghost variables, under which EUC forces the
-   *     thread to execute the clause at {@code targetLabel} next, e.g. {@code 1} if it always does,
-   *     or empty if EUC never forces it
-   * @param ghostUpdates the updates of the ghost variables of the thread, in execution order. They
-   *     only use constants.
+   * @param continuationCondition an expression over the ghost variables, under which the reduction
+   *     forces the thread to execute the clause at {@code targetLabel} next, e.g. {@code 1} if it
+   *     always does, or empty if the reduction never forces it
+   * @param ghostUpdates the updates of the ghost variables, in execution order. They only use
+   *     constants.
    */
   public record ContextSwitch(
       Optional<CFAEdgeForThread> originalEdge,
