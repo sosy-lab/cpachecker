@@ -12,12 +12,15 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import java.util.Optional;
+import org.sosy_lab.cpachecker.cfa.ast.c.CExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CInitializer;
 import org.sosy_lab.cpachecker.cfa.ast.c.CSimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.MPORUtil;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.thread.CFAEdgeForThread;
+import org.sosy_lab.cpachecker.util.cwriter.export.CExportExpression;
 
 /**
  * Information that relates elements of a sequentialized program to the concurrent input program it
@@ -143,22 +146,15 @@ public final class SequentializationMapping {
    * these ghost variables overapproximate the reachable accesses, i.e. they only prevent
    * reductions.
    *
-   * @param ghostVariables the ghost variables that track the reachable accesses of all threads
+   * @param ghostVariables the declarations of the ghost variables that track the reachable accesses
+   *     of all threads. Their names do not occur in the input program, their types are primitive,
+   *     and each has an initializer expression.
    * @param clausesByLabel maps the label of the first block of each clause, cf. {@link
    *     #blockOriginsByLabel()}, to the clause
    */
   public record ExecuteUntilConflictInstrumentation(
-      ImmutableList<GhostVariable> ghostVariables,
+      ImmutableList<CVariableDeclaration> ghostVariables,
       ImmutableMap<String, ThreadClause> clausesByLabel) {}
-
-  /**
-   * A ghost variable of the sequentialization.
-   *
-   * @param name its name, which does not occur in the input program
-   * @param type its C type, which is a primitive type
-   * @param initialValue the C expression it is initialized with
-   */
-  public record GhostVariable(String name, String type, String initialValue) {}
 
   /**
    * The statements that a thread executes without a context switch, starting at the first block of
@@ -179,17 +175,21 @@ public final class SequentializationMapping {
    * @param targetLabel the label of the first block of the clause that the thread executes next,
    *     cf. {@link ExecuteUntilConflictInstrumentation#clausesByLabel()}, empty if the thread
    *     terminates
-   * @param continuationCondition a C expression over the ghost variables, under which EUC forces
-   *     the thread to execute the clause at {@code targetLabel} next, empty if EUC never forces it
+   * @param continuationCondition an expression over the ghost variables, under which EUC forces the
+   *     thread to execute the clause at {@code targetLabel} next, e.g. {@code 1} if it always does,
+   *     or empty if EUC never forces it
    * @param ghostUpdates the updates of the ghost variables of the thread, in execution order. They
    *     only use constants.
    */
   public record ContextSwitch(
       Optional<CFAEdgeForThread> originalEdge,
       Optional<String> targetLabel,
-      Optional<String> continuationCondition,
+      Optional<CExportExpression> continuationCondition,
       ImmutableList<GhostUpdate> ghostUpdates) {}
 
-  /** The assignment {@code variable = value;} to a ghost variable. */
-  public record GhostUpdate(String variable, String value) {}
+  /**
+   * The assignment {@code variable = value;} to a ghost variable, cf. {@link
+   * ExecuteUntilConflictInstrumentation#ghostVariables()}.
+   */
+  public record GhostUpdate(CIdExpression variable, CExpression value) {}
 }

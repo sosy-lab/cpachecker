@@ -22,6 +22,7 @@ import java.util.Set;
 import org.sosy_lab.cpachecker.cfa.ast.c.CExpressionAssignmentStatement;
 import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CInitializerExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CIntegerLiteralExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CParameterDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CSimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
@@ -31,7 +32,6 @@ import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.Sequentiali
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ContextSwitch;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ExecuteUntilConflictInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostUpdate;
-import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostVariable;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ThreadClause;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.SeqInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.custom_statements.SeqThreadStatement;
@@ -54,6 +54,7 @@ import org.sosy_lab.cpachecker.core.algorithm.mpor.thread.MPORThread;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.thread.SeqCallContext;
 import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
 import org.sosy_lab.cpachecker.util.cwriter.export.CExportExpression;
+import org.sosy_lab.cpachecker.util.cwriter.export.CExpressionWrapper;
 import org.sosy_lab.cpachecker.util.cwriter.export.CStatementWrapper;
 
 /** Builds the {@link SequentializationMapping} back to the input program of a sequentialization. */
@@ -197,7 +198,7 @@ public class SequentializationMappingBuilder {
     ImmutableSet<String> reachableBitVectorNames =
         getReachableBitVectorNames(pOptions, pFields.threads, bitVectorVariables);
 
-    ImmutableList.Builder<GhostVariable> rGhostVariables = ImmutableList.builder();
+    ImmutableList.Builder<CVariableDeclaration> rGhostVariables = ImmutableList.builder();
     SeqBitVectorDeclarationBuilder declarationBuilder =
         new SeqBitVectorDeclarationBuilder(
             pOptions,
@@ -208,12 +209,8 @@ public class SequentializationMappingBuilder {
     for (CVariableDeclaration declaration :
         declarationBuilder.buildBitVectorDeclarationsByEncoding()) {
       if (reachableBitVectorNames.contains(declaration.getName())
-          && declaration.getInitializer() instanceof CInitializerExpression initializer) {
-        rGhostVariables.add(
-            new GhostVariable(
-                declaration.getName(),
-                declaration.getType().toASTString("").trim(),
-                initializer.getExpression().toASTString()));
+          && declaration.getInitializer() instanceof CInitializerExpression) {
+        rGhostVariables.add(declaration);
       }
     }
 
@@ -264,8 +261,7 @@ public class SequentializationMappingBuilder {
       MPORThread pThread,
       SeqThreadStatement pStatement,
       ImmutableMap<Integer, SeqThreadStatementClause> pLabelClauseMap,
-      ImmutableSet<String> pReachableBitVectorNames)
-      throws UnrecognizedCodeException {
+      ImmutableSet<String> pReachableBitVectorNames) {
 
     // a statement simulates several edges only when returning from a function
     ImmutableSet<SubstituteEdge> substituteEdges = pStatement.data().getSubstituteEdges();
@@ -283,7 +279,7 @@ public class SequentializationMappingBuilder {
                         pLabelClauseMap.get(pStatement.targetPc().orElseThrow()))))
             : Optional.empty();
 
-    Optional<String> continuationCondition = Optional.empty();
+    Optional<CExportExpression> continuationCondition = Optional.empty();
     ImmutableList.Builder<GhostUpdate> ghostUpdates = ImmutableList.builder();
     for (SeqInstrumentation instrumentation : pStatement.instrumentation()) {
       switch (instrumentation.type()) {
@@ -294,17 +290,15 @@ public class SequentializationMappingBuilder {
           continuationCondition =
               Optional.of(
                   conflictCondition.isPresent()
-                      ? conflictCondition.orElseThrow().negate().toASTString()
-                      : "1");
+                      ? conflictCondition.orElseThrow().negate()
+                      : new CExpressionWrapper(CIntegerLiteralExpression.ONE));
         }
         case BIT_VECTOR_UPDATE -> {
           if (instrumentation.exportStatement() instanceof CStatementWrapper wrapper
               && wrapper.statement() instanceof CExpressionAssignmentStatement assignment
-              && pReachableBitVectorNames.contains(assignment.getLeftHandSide().toASTString())) {
-            ghostUpdates.add(
-                new GhostUpdate(
-                    assignment.getLeftHandSide().toASTString(),
-                    assignment.getRightHandSide().toASTString()));
+              && assignment.getLeftHandSide() instanceof CIdExpression variable
+              && pReachableBitVectorNames.contains(variable.getName())) {
+            ghostUpdates.add(new GhostUpdate(variable, assignment.getRightHandSide()));
           }
         }
         default -> {}

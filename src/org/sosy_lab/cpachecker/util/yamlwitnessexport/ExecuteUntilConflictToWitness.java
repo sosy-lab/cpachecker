@@ -32,6 +32,12 @@ import java.util.Set;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.ast.AAstNode.AAstNodeRepresentation;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
+import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpression.BinaryOperator;
+import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpressionBuilder;
+import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CInitializerExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CIntegerLiteralExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.model.AssumeEdge;
 import org.sosy_lab.cpachecker.cfa.model.BlankEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
@@ -39,18 +45,26 @@ import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.cfa.model.FunctionCallEdge;
 import org.sosy_lab.cpachecker.cfa.model.FunctionReturnEdge;
 import org.sosy_lab.cpachecker.cfa.model.FunctionSummaryEdge;
+import org.sosy_lab.cpachecker.cfa.model.c.CAssumeEdge;
+import org.sosy_lab.cpachecker.cfa.types.c.CNumericTypes;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.BlockOrigin;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ContextSwitch;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ExecuteUntilConflictInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostUpdate;
-import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostVariable;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ThreadClause;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.builder.SeqDeclarationBuilder;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.builder.SeqExpressionBuilder;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.thread.CFAEdgeForThread;
+import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
 import org.sosy_lab.cpachecker.util.CFAUtils;
 import org.sosy_lab.cpachecker.util.ast.ASTElement;
 import org.sosy_lab.cpachecker.util.ast.AstCfaRelation;
 import org.sosy_lab.cpachecker.util.ast.IfElement;
+import org.sosy_lab.cpachecker.util.cwriter.export.CConditionalExpression;
+import org.sosy_lab.cpachecker.util.cwriter.export.CExportExpression;
+import org.sosy_lab.cpachecker.util.cwriter.export.CExpressionWrapper;
+import org.sosy_lab.cpachecker.util.cwriter.export.CLogicalOrExpression;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry.GhostUpdateRecord;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry.GhostVariableRecord;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry.GhostVariableUpdateRecord;
@@ -99,13 +113,31 @@ import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.LocationRecord;
  */
 final class ExecuteUntilConflictToWitness {
 
-  /** The ghost variable that names the thread EUC forces to execute next. */
+  /** The name of the ghost variable that names the thread EUC forces to execute next. */
   static final String EUC_THREAD = "__MPOR__euc_thread";
 
   /** The value of {@link #EUC_THREAD} if EUC allows any thread to execute next. */
   static final int NO_THREAD = -1;
 
-  private static final String EUC_THREAD_TYPE = "int";
+  private static final CIntegerLiteralExpression NO_THREAD_LITERAL =
+      SeqExpressionBuilder.buildIntegerLiteralExpression(NO_THREAD);
+
+  private static final CVariableDeclaration EUC_THREAD_DECLARATION =
+      SeqDeclarationBuilder.buildVariableDeclaration(
+          true,
+          CNumericTypes.INT,
+          EUC_THREAD,
+          new CInitializerExpression(FileLocation.DUMMY, NO_THREAD_LITERAL));
+
+  private static final CIdExpression EUC_THREAD_VARIABLE =
+      SeqExpressionBuilder.buildIdExpression(EUC_THREAD_DECLARATION);
+
+  private static final CExportExpression NO_THREAD_VALUE =
+      new CExpressionWrapper(NO_THREAD_LITERAL);
+
+  /** The continuation condition of a context switch after which the thread always continues. */
+  private static final CExportExpression ALWAYS =
+      new CExpressionWrapper(CIntegerLiteralExpression.ONE);
 
   /** The prefix of the variables that the CFA introduces, which the input program does not have. */
   private static final String TEMPORARY_VARIABLE_PREFIX = "__CPAchecker_TMP";
@@ -147,36 +179,38 @@ final class ExecuteUntilConflictToWitness {
 
   private final AstCfaRelation astCfaRelation;
 
+  private final CBinaryExpressionBuilder binaryExpressionBuilder;
+
   /** The IDs of the threads that execute a statement of a function, by the name of the function. */
   private final ImmutableSetMultimap<String, Integer> threadIdsByFunction;
 
   ExecuteUntilConflictToWitness(
       SequentializationMapping pMapping,
       ExecuteUntilConflictInstrumentation pInstrumentation,
-      AstCfaRelation pAstCfaRelation) {
+      AstCfaRelation pAstCfaRelation,
+      CBinaryExpressionBuilder pBinaryExpressionBuilder) {
 
     mapping = pMapping;
     instrumentation = pInstrumentation;
     astCfaRelation = pAstCfaRelation;
+    binaryExpressionBuilder = pBinaryExpressionBuilder;
     threadIdsByFunction = buildThreadIdsByFunction(pMapping);
   }
 
-  GhostWitness buildGhostWitness() {
+  GhostWitness buildGhostWitness() throws UnrecognizedCodeException {
     ImmutableList.Builder<GhostVariableRecord> ghostVariables = ImmutableList.builder();
-    ghostVariables.add(
-        GhostVariableRecord.global(EUC_THREAD, EUC_THREAD_TYPE, String.valueOf(NO_THREAD)));
-    for (GhostVariable ghostVariable : instrumentation.ghostVariables()) {
-      ghostVariables.add(
-          GhostVariableRecord.global(
-              ghostVariable.name(), ghostVariable.type(), ghostVariable.initialValue()));
+    ghostVariables.add(toGhostVariableRecord(EUC_THREAD_DECLARATION));
+    for (CVariableDeclaration ghostVariable : instrumentation.ghostVariables()) {
+      ghostVariables.add(toGhostVariableRecord(ghostVariable));
     }
     Map<ContextSwitch, Optional<LocationRecord>> updateLocations = buildUpdateLocations();
     ImmutableMap<LocationRecord, LocationUpdates> updatesByLocation =
         buildGhostUpdates(updateLocations);
-    ImmutableList<GhostUpdateRecord> ghostUpdates =
-        updatesByLocation.entrySet().stream()
-            .map(entry -> new GhostUpdateRecord(entry.getKey(), entry.getValue().updates()))
-            .collect(toImmutableList());
+    ImmutableList.Builder<GhostUpdateRecord> ghostUpdates = ImmutableList.builder();
+    for (Entry<LocationRecord, LocationUpdates> entry : updatesByLocation.entrySet()) {
+      ghostUpdates.add(
+          new GhostUpdateRecord(entry.getKey(), toUpdateRecords(entry.getValue().updates())));
+    }
     Statistics statistics =
         new Statistics(
             updateLocations.size(),
@@ -191,7 +225,8 @@ final class ExecuteUntilConflictToWitness {
                         .map(edge -> edge.cfaEdge.toString())
                         .orElse("<no single edge>"))
                 .collect(toImmutableList()));
-    return new GhostWitness(ghostVariables.build(), ghostUpdates, buildInvariants(), statistics);
+    return new GhostWitness(
+        ghostVariables.build(), ghostUpdates.build(), buildInvariants(), statistics);
   }
 
   // Ghost updates =================================================================================
@@ -245,11 +280,12 @@ final class ExecuteUntilConflictToWitness {
   /**
    * The ghost updates at one location.
    *
-   * @param updates the updates, the first one is that of {@link #EUC_THREAD}
+   * @param updates the new values of the ghost variables, the first one is that of {@link
+   *     #EUC_THREAD}
    * @param mayForce whether the updates may force a thread to continue
    */
   private record LocationUpdates(
-      ImmutableList<GhostVariableUpdateRecord> updates, boolean mayForce) {}
+      ImmutableMap<CIdExpression, CExportExpression> updates, boolean mayForce) {}
 
   /**
    * Returns the ghost updates at {@code pLocation}, where the clauses of {@code pContextSwitches}
@@ -270,7 +306,7 @@ final class ExecuteUntilConflictToWitness {
             .collect(ImmutableSet.toImmutableSet());
     // the location must not tell apart several threads
     if (threadIds.size() != 1 || getThreadsExecuting(functionOf(pLocation)).size() != 1) {
-      return new LocationUpdates(ImmutableList.of(noThreadUpdate()), false);
+      return new LocationUpdates(noThreadUpdate(), false);
     }
     int threadId = threadIds.iterator().next();
     ListMultimap<CFAEdgeForThread, ContextSwitch> contextSwitchesByEdge =
@@ -285,68 +321,67 @@ final class ExecuteUntilConflictToWitness {
         pEdgesAtLocation.stream().map(edge -> edge.cfaEdge).collect(ImmutableSet.toImmutableSet());
 
     if (edges.size() == 1) {
-      Map<String, String> updates =
+      Map<CIdExpression, CExportExpression> updates =
           buildUpdatesAfterEdge(
               threadId,
               edges.iterator().next(),
               pEdgesAtLocation,
               contextSwitchesByEdge,
               pUpdateLocations);
-      return new LocationUpdates(toUpdateRecords(updates), mayForce(updates.get(EUC_THREAD)));
+      return new LocationUpdates(
+          ImmutableMap.copyOf(updates), mayForce(updates.get(EUC_THREAD_VARIABLE)));
     }
-    Optional<AssumeEdge> thenEdge = getExportableThenEdge(edges);
+    Optional<CAssumeEdge> thenEdge = getExportableThenEdge(edges);
     if (thenEdge.isEmpty()) {
-      return new LocationUpdates(ImmutableList.of(noThreadUpdate()), false);
+      return new LocationUpdates(noThreadUpdate(), false);
     }
-    AssumeEdge elseEdge =
-        (AssumeEdge)
+    CAssumeEdge elseEdge =
+        (CAssumeEdge)
             edges.stream()
                 .filter(edge -> !edge.equals(thenEdge.orElseThrow()))
                 .findAny()
                 .orElseThrow();
-    Map<String, String> thenUpdates =
+    Map<CIdExpression, CExportExpression> thenUpdates =
         buildUpdatesAfterEdge(
             threadId,
             thenEdge.orElseThrow(),
             pEdgesAtLocation,
             contextSwitchesByEdge,
             pUpdateLocations);
-    Map<String, String> elseUpdates =
+    Map<CIdExpression, CExportExpression> elseUpdates =
         buildUpdatesAfterEdge(
             threadId, elseEdge, pEdgesAtLocation, contextSwitchesByEdge, pUpdateLocations);
 
     // a ghost variable that a branch does not update keeps its value there
-    String condition =
-        thenEdge
-            .orElseThrow()
-            .getExpression()
-            .toParenthesizedASTString(AAstNodeRepresentation.ORIGINAL_NAMES);
-    Set<String> variables = new LinkedHashSet<>();
-    variables.add(EUC_THREAD);
+    CExportExpression condition = new CExpressionWrapper(thenEdge.orElseThrow().getExpression());
+    Set<CIdExpression> variables = new LinkedHashSet<>();
+    variables.add(EUC_THREAD_VARIABLE);
     variables.addAll(thenUpdates.keySet());
     variables.addAll(elseUpdates.keySet());
-    Map<String, String> rUpdates = new LinkedHashMap<>();
-    for (String variable : variables) {
-      String thenValue = thenUpdates.getOrDefault(variable, variable);
-      String elseValue = elseUpdates.getOrDefault(variable, variable);
+    ImmutableMap.Builder<CIdExpression, CExportExpression> rUpdates = ImmutableMap.builder();
+    for (CIdExpression variable : variables) {
+      CExportExpression unchanged = new CExpressionWrapper(variable);
+      CExportExpression thenValue = thenUpdates.getOrDefault(variable, unchanged);
+      CExportExpression elseValue = elseUpdates.getOrDefault(variable, unchanged);
       if (thenValue.equals(elseValue)) {
-        if (!thenValue.equals(variable)) {
+        if (!thenValue.equals(unchanged)) {
           rUpdates.put(variable, thenValue);
         }
       } else {
-        rUpdates.put(variable, condition + " ? (" + thenValue + ") : (" + elseValue + ")");
+        rUpdates.put(variable, new CConditionalExpression(condition, thenValue, elseValue));
       }
     }
     return new LocationUpdates(
-        toUpdateRecords(rUpdates),
-        mayForce(thenUpdates.get(EUC_THREAD)) || mayForce(elseUpdates.get(EUC_THREAD)));
+        rUpdates.buildOrThrow(),
+        mayForce(thenUpdates.get(EUC_THREAD_VARIABLE))
+            || mayForce(elseUpdates.get(EUC_THREAD_VARIABLE)));
   }
 
   /**
    * Returns the new values of the ghost variables after the thread {@code pThreadId} executes
    * {@code pEdge}, by ghost variable. A ghost variable that is not in the result keeps its value.
    */
-  private Map<String, String> buildUpdatesAfterEdge(
+  private Map<CIdExpression, CExportExpression> buildUpdatesAfterEdge(
       int pThreadId,
       CFAEdge pEdge,
       Collection<CFAEdgeForThread> pEdgesAtLocation,
@@ -361,25 +396,23 @@ final class ExecuteUntilConflictToWitness {
         threadEdges.stream()
             .flatMap(edge -> pContextSwitchesByEdge.get(edge).stream())
             .collect(toImmutableList());
-    Map<String, String> rUpdates = new LinkedHashMap<>();
+    Map<CIdExpression, CExportExpression> rUpdates = new LinkedHashMap<>();
     if (contextSwitches.isEmpty()) {
       // the thread continues its clause, so nothing changes
       return rUpdates;
     }
     if (!pContextSwitchesByEdge.keySet().containsAll(threadEdges)) {
       // the edge ends a clause only in some call contexts, e.g. a function that is called twice
-      rUpdates.put(EUC_THREAD, String.valueOf(NO_THREAD));
+      rUpdates.put(EUC_THREAD_VARIABLE, NO_THREAD_VALUE);
       return rUpdates;
     }
-    ImmutableSet<String> eucThreadValues =
+    ImmutableSet<CExportExpression> eucThreadValues =
         contextSwitches.stream()
             .map(c -> eucThreadValue(pThreadId, c, pUpdateLocations))
             .collect(ImmutableSet.toImmutableSet());
     rUpdates.put(
-        EUC_THREAD,
-        eucThreadValues.size() == 1
-            ? eucThreadValues.iterator().next()
-            : String.valueOf(NO_THREAD));
+        EUC_THREAD_VARIABLE,
+        eucThreadValues.size() == 1 ? eucThreadValues.iterator().next() : NO_THREAD_VALUE);
     // a ghost variable of the reachable accesses is only updated if all context switches agree on
     // its new value, otherwise it keeps its previous value, which overapproximates the new one
     rUpdates.putAll(getCommonGhostUpdates(contextSwitches));
@@ -391,49 +424,43 @@ final class ExecuteUntilConflictToWitness {
    * if} statement, and its condition can be exported, i.e. it uses no variable that the input
    * program does not have.
    */
-  private static Optional<AssumeEdge> getExportableThenEdge(Set<CFAEdge> pEdges) {
+  private static Optional<CAssumeEdge> getExportableThenEdge(Set<CFAEdge> pEdges) {
     if (pEdges.size() != 2
-        || !pEdges.stream().allMatch(edge -> edge instanceof AssumeEdge)
+        || !pEdges.stream().allMatch(edge -> edge instanceof CAssumeEdge)
         || pEdges.stream().map(CFAEdge::getPredecessor).distinct().count() != 1) {
       return Optional.empty();
     }
-    Optional<AssumeEdge> thenEdge =
+    Optional<CAssumeEdge> thenEdge =
         pEdges.stream()
-            .map(AssumeEdge.class::cast)
-            .filter(AssumeEdge::getTruthAssumption)
+            .map(CAssumeEdge.class::cast)
+            .filter(CAssumeEdge::getTruthAssumption)
             .findAny();
     if (thenEdge.isEmpty()
         || CFAUtils.getIdExpressionsOfExpression(thenEdge.orElseThrow().getExpression())
-            .anyMatch(id -> id.getName().startsWith(TEMPORARY_VARIABLE_PREFIX))) {
+            .anyMatch(
+                id -> Objects.requireNonNull(id).getName().startsWith(TEMPORARY_VARIABLE_PREFIX))) {
       return Optional.empty();
     }
     return thenEdge;
   }
 
-  private static ImmutableList<GhostVariableUpdateRecord> toUpdateRecords(
-      Map<String, String> pUpdates) {
-    return pUpdates.entrySet().stream()
-        .map(update -> GhostVariableUpdateRecord.cExpression(update.getKey(), update.getValue()))
-        .collect(toImmutableList());
-  }
-
   /** Returns whether {@link #EUC_THREAD} may name a thread after it is set to {@code pValue}. */
-  private static boolean mayForce(@Nullable String pValue) {
-    return pValue != null && !pValue.equals(String.valueOf(NO_THREAD));
+  private static boolean mayForce(@Nullable CExportExpression pValue) {
+    return pValue != null && !pValue.equals(NO_THREAD_VALUE);
   }
 
   /**
    * Returns the value that {@link #EUC_THREAD} takes after the clause of {@code pThreadId} ends
    * with {@code pContextSwitch}.
    */
-  private String eucThreadValue(
+  private CExportExpression eucThreadValue(
       int pThreadId,
       ContextSwitch pContextSwitch,
       Map<ContextSwitch, Optional<LocationRecord>> pUpdateLocations) {
 
     if (pContextSwitch.continuationCondition().isEmpty()
         || pContextSwitch.targetLabel().isEmpty()) {
-      return String.valueOf(NO_THREAD);
+      return NO_THREAD_VALUE;
     }
     // if the next clause can end without a ghost update, the thread would stay forced after it
     ThreadClause targetClause =
@@ -441,28 +468,29 @@ final class ExecuteUntilConflictToWitness {
             instrumentation.clausesByLabel().get(pContextSwitch.targetLabel().orElseThrow()));
     for (ContextSwitch targetContextSwitch : targetClause.contextSwitches()) {
       if (Objects.requireNonNull(pUpdateLocations.get(targetContextSwitch)).isEmpty()) {
-        return String.valueOf(NO_THREAD);
+        return NO_THREAD_VALUE;
       }
     }
-    String condition = pContextSwitch.continuationCondition().orElseThrow();
-    if (condition.equals("1")) {
-      return String.valueOf(pThreadId);
-    }
-    return "(" + condition + ") ? " + pThreadId + " : " + NO_THREAD;
+    CExportExpression condition = pContextSwitch.continuationCondition().orElseThrow();
+    CExportExpression thread =
+        new CExpressionWrapper(SeqExpressionBuilder.buildIntegerLiteralExpression(pThreadId));
+    return condition.equals(ALWAYS)
+        ? thread
+        : new CConditionalExpression(condition, thread, NO_THREAD_VALUE);
   }
 
   /**
    * Returns the ghost updates of the reachable accesses that all of {@code pContextSwitches}
    * perform with the same value, in the order of the first context switch.
    */
-  private static Map<String, String> getCommonGhostUpdates(
+  private static Map<CIdExpression, CExportExpression> getCommonGhostUpdates(
       Collection<ContextSwitch> pContextSwitches) {
 
-    Map<String, String> rCommon = null;
+    Map<CIdExpression, CExportExpression> rCommon = null;
     for (ContextSwitch contextSwitch : pContextSwitches) {
-      Map<String, String> updates = new LinkedHashMap<>();
+      Map<CIdExpression, CExportExpression> updates = new LinkedHashMap<>();
       for (GhostUpdate update : contextSwitch.ghostUpdates()) {
-        updates.put(update.variable(), update.value());
+        updates.put(update.variable(), new CExpressionWrapper(update.value()));
       }
       if (rCommon == null) {
         rCommon = updates;
@@ -473,8 +501,8 @@ final class ExecuteUntilConflictToWitness {
     return Objects.requireNonNull(rCommon);
   }
 
-  private static GhostVariableUpdateRecord noThreadUpdate() {
-    return GhostVariableUpdateRecord.cExpression(EUC_THREAD, String.valueOf(NO_THREAD));
+  private static ImmutableMap<CIdExpression, CExportExpression> noThreadUpdate() {
+    return ImmutableMap.of(EUC_THREAD_VARIABLE, NO_THREAD_VALUE);
   }
 
   /**
@@ -548,7 +576,7 @@ final class ExecuteUntilConflictToWitness {
    * Returns a location invariant at the first statement of each clause, which asserts that EUC
    * allows the threads that may execute it to do so.
    */
-  private ImmutableList<InvariantEntry> buildInvariants() {
+  private ImmutableList<InvariantEntry> buildInvariants() throws UnrecognizedCodeException {
     Set<LocationRecord> locations = new LinkedHashSet<>();
     for (Entry<String, ThreadClause> clause : instrumentation.clausesByLabel().entrySet()) {
       BlockOrigin firstBlock = mapping.blockOriginsByLabel().get(clause.getKey());
@@ -564,25 +592,39 @@ final class ExecuteUntilConflictToWitness {
           .ifPresent(location -> locations.add(toLocationRecord(location, node)));
     }
 
-    return locations.stream()
-        .sorted(LOCATION_ORDER)
-        .map(location ->
-            new InvariantEntry(
-                buildInvariant(getThreadsExecuting(functionOf(location))),
-                InvariantRecordType.LOCATION_INVARIANT.getKeyword(),
-                YAMLWitnessExpressionType.C,
-                location))
-        .collect(toImmutableList());
+    ImmutableList.Builder<InvariantEntry> rInvariants = ImmutableList.builder();
+    for (LocationRecord location : ImmutableList.sortedCopyOf(LOCATION_ORDER, locations)) {
+      rInvariants.add(
+          new InvariantEntry(
+              toCExpression(buildInvariant(getThreadsExecuting(functionOf(location)))),
+              InvariantRecordType.LOCATION_INVARIANT.getKeyword(),
+              YAMLWitnessExpressionType.C,
+              location));
+    }
+    return rInvariants.build();
   }
 
   /** Returns {@code euc_thread == -1 || euc_thread == j0 || ...} for all {@code pThreadIds}. */
-  private static String buildInvariant(ImmutableSet<Integer> pThreadIds) {
-    StringBuilder rInvariant = new StringBuilder();
-    rInvariant.append("(").append(EUC_THREAD).append(" == ").append(NO_THREAD).append(")");
+  private CExportExpression buildInvariant(ImmutableSet<Integer> pThreadIds)
+      throws UnrecognizedCodeException {
+
+    ImmutableList.Builder<CExportExpression> disjuncts = ImmutableList.builder();
+    disjuncts.add(buildEucThreadEquals(NO_THREAD_LITERAL));
     for (int threadId : pThreadIds) {
-      rInvariant.append(" || (").append(EUC_THREAD).append(" == ").append(threadId).append(")");
+      disjuncts.add(
+          buildEucThreadEquals(SeqExpressionBuilder.buildIntegerLiteralExpression(threadId)));
     }
-    return rInvariant.toString();
+    ImmutableList<CExportExpression> rDisjuncts = disjuncts.build();
+    return rDisjuncts.size() == 1 ? rDisjuncts.getFirst() : new CLogicalOrExpression(rDisjuncts);
+  }
+
+  /** Returns {@code euc_thread == pValue}. */
+  private CExportExpression buildEucThreadEquals(CIntegerLiteralExpression pValue)
+      throws UnrecognizedCodeException {
+
+    return new CExpressionWrapper(
+        binaryExpressionBuilder.buildBinaryExpression(
+            EUC_THREAD_VARIABLE, pValue, BinaryOperator.EQUALS));
   }
 
   // Helpers =======================================================================================
@@ -611,6 +653,36 @@ final class ExecuteUntilConflictToWitness {
 
   private static String functionOf(LocationRecord pLocation) {
     return pLocation.getFunction();
+  }
+
+  // Conversion to the witness format ==============================================================
+
+  /** Returns the C expression of {@code pExpression} in terms of the input program. */
+  private static String toCExpression(CExportExpression pExpression)
+      throws UnrecognizedCodeException {
+
+    return pExpression.toASTString(AAstNodeRepresentation.ORIGINAL_NAMES);
+  }
+
+  private static GhostVariableRecord toGhostVariableRecord(CVariableDeclaration pDeclaration) {
+    return GhostVariableRecord.global(
+        pDeclaration.getOrigName(),
+        pDeclaration.getType().toASTString("").trim(),
+        Objects.requireNonNull(pDeclaration.getInitializer())
+            .toASTString(AAstNodeRepresentation.ORIGINAL_NAMES));
+  }
+
+  private static ImmutableList<GhostVariableUpdateRecord> toUpdateRecords(
+      Map<CIdExpression, CExportExpression> pUpdates) throws UnrecognizedCodeException {
+
+    ImmutableList.Builder<GhostVariableUpdateRecord> rRecords = ImmutableList.builder();
+    for (Entry<CIdExpression, CExportExpression> update : pUpdates.entrySet()) {
+      rRecords.add(
+          GhostVariableUpdateRecord.cExpression(
+              update.getKey().toASTString(AAstNodeRepresentation.ORIGINAL_NAMES),
+              toCExpression(update.getValue())));
+    }
+    return rRecords.build();
   }
 
   private static LocationRecord toLocationRecord(FileLocation pLocation, CFANode pNode) {

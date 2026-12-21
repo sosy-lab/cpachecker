@@ -69,7 +69,7 @@ public class SequentializedARGToWitnessTest {
 
   private static final String NO_THREAD = String.valueOf(ExecuteUntilConflictToWitness.NO_THREAD);
 
-  private static final Pattern THREAD_ID = Pattern.compile("== (-?[0-9]+)\\)");
+  private static final Pattern THREAD_ID = Pattern.compile("== (-?[0-9]+)");
 
   private static final Comparator<LocationRecord> BY_POSITION =
       Comparator.comparing(LocationRecord::getLine)
@@ -148,7 +148,7 @@ public class SequentializedARGToWitnessTest {
     ImmutableSet.Builder<Integer> rThreads = ImmutableSet.builder();
     for (InvariantEntry invariant : invariants) {
       // every invariant allows that EUC forces no thread to execute next
-      assertThat(invariant.getValue()).contains("(" + EUC_THREAD + " == " + NO_THREAD + ")");
+      assertThat(invariant.getValue()).contains(EUC_THREAD + " == " + NO_THREAD);
       Matcher matcher = THREAD_ID.matcher(invariant.getValue());
       while (matcher.find()) {
         rThreads.add(Integer.parseInt(matcher.group(1)));
@@ -296,7 +296,7 @@ public class SequentializedARGToWitnessTest {
     GhostVariableUpdateRecord eucThread = update.updates().getFirst();
     assertThat(eucThread.variable()).isEqualTo(EUC_THREAD);
     assertThat(eucThread.value()).startsWith("(!(");
-    assertThat(eucThread.value()).endsWith(" ? " + writerThread + " : " + NO_THREAD);
+    assertThat(eucThread.value()).endsWith(" ? " + writerThread + " : " + NO_THREAD + ")");
     // and it updates the bit vectors of what it can still reach
     assertThat(update.updates().size()).isGreaterThan(1);
   }
@@ -315,12 +315,12 @@ public class SequentializedARGToWitnessTest {
     assertThat(update.updates().getFirst())
         .isEqualTo(
             GhostVariableUpdateRecord.cExpression(
-                EUC_THREAD, "(a == 1) ? (" + EUC_THREAD + ") : (" + NO_THREAD + ")"));
+                EUC_THREAD, "(a == 1 ? " + EUC_THREAD + " : " + NO_THREAD + ")"));
     assertThat(update.updates().size()).isGreaterThan(1);
     for (GhostVariableUpdateRecord bitVectorUpdate :
         update.updates().subList(1, update.updates().size())) {
       assertThat(bitVectorUpdate.value())
-          .isEqualTo("(a == 1) ? (" + bitVectorUpdate.variable() + ") : (0)");
+          .isEqualTo("(a == 1 ? " + bitVectorUpdate.variable() + " : 0)");
     }
   }
 

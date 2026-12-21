@@ -23,6 +23,6 @@ public record CLogicalNotExpression(CExportExpression expressionToNegate)
   public String toASTString(AAstNodeRepresentation pAAstNodeRepresentation)
       throws UnrecognizedCodeException {
 
-    return "!(" + expressionToNegate.toASTString() + ")";
+    return "!(" + expressionToNegate.toASTString(pAAstNodeRepresentation) + ")";
   }
 }

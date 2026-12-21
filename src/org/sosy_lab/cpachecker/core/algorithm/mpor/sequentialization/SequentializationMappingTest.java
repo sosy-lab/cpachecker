@@ -33,6 +33,8 @@ import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.CFACreator;
 import org.sosy_lab.cpachecker.cfa.ast.AVariableDeclaration;
+import org.sosy_lab.cpachecker.cfa.ast.c.CIntegerLiteralExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFALabelNode;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.MPOROptions;
@@ -41,10 +43,10 @@ import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.Sequentiali
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ContextSwitch;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ExecuteUntilConflictInstrumentation;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostUpdate;
-import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.GhostVariable;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ThreadClause;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.thread.CFAEdgeForThread;
 import org.sosy_lab.cpachecker.util.CFAUtils;
+import org.sosy_lab.cpachecker.util.cwriter.export.CExpressionWrapper;
 import org.sosy_lab.cpachecker.util.test.TestCfaUtils;
 import org.sosy_lab.cpachecker.util.test.TestUtils;
 
@@ -225,7 +227,7 @@ public class SequentializationMappingTest {
     // the ghost variables are bit vectors that the output program declares
     ImmutableSet<String> ghostVariables =
         instrumentation.orElseThrow().ghostVariables().stream()
-            .map(GhostVariable::name)
+            .map(CVariableDeclaration::getName)
             .collect(ImmutableSet.toImmutableSet());
     assertThat(ghostVariables).isNotEmpty();
     assertThat(ghostVariables).hasSize(instrumentation.orElseThrow().ghostVariables().size());
@@ -257,10 +259,13 @@ public class SequentializationMappingTest {
           assertThat(inputEdges).contains(contextSwitch.originalEdge().orElseThrow().cfaEdge);
         }
         for (GhostUpdate ghostUpdate : contextSwitch.ghostUpdates()) {
-          assertThat(ghostVariables).contains(ghostUpdate.variable());
+          assertThat(ghostVariables).contains(ghostUpdate.variable().getName());
         }
         if (contextSwitch.continuationCondition().isPresent()
-            && !contextSwitch.continuationCondition().orElseThrow().equals("1")) {
+            && !contextSwitch
+                .continuationCondition()
+                .orElseThrow()
+                .equals(new CExpressionWrapper(CIntegerLiteralExpression.ONE))) {
           foundConflictCondition = true;
         }
       }

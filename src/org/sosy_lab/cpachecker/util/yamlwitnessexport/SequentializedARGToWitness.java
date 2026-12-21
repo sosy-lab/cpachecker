@@ -23,11 +23,13 @@ import org.sosy_lab.common.configuration.Options;
 import org.sosy_lab.common.io.PathTemplate;
 import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.CFA;
+import org.sosy_lab.cpachecker.cfa.ast.c.CBinaryExpressionBuilder;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping.ExecuteUntilConflictInstrumentation;
 import org.sosy_lab.cpachecker.core.reachedset.UnmodifiableReachedSet;
 import org.sosy_lab.cpachecker.core.specification.Specification;
 import org.sosy_lab.cpachecker.cpa.arg.ARGState;
+import org.sosy_lab.cpachecker.exceptions.UnrecognizedCodeException;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.ExecuteUntilConflictToWitness.GhostWitness;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.AbstractEntry;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.GhostInstrumentationEntry;
@@ -142,9 +144,23 @@ public class SequentializedARGToWitness extends AbstractARGToCorrectnessWitness 
               + " does not use executeThreadsUntilConflict.");
       return Optional.empty();
     }
-    GhostWitness witness =
-        new ExecuteUntilConflictToWitness(mapping, instrumentation.orElseThrow(), getASTStructure())
-            .buildGhostWitness();
+    GhostWitness witness;
+    try {
+      witness =
+          new ExecuteUntilConflictToWitness(
+                  mapping,
+                  instrumentation.orElseThrow(),
+                  getASTStructure(),
+                  new CBinaryExpressionBuilder(cfa.getMachineModel(), logger))
+              .buildGhostWitness();
+    } catch (UnrecognizedCodeException e) {
+      logger.logUserException(
+          Level.WARNING,
+          e,
+          "The partial order reduction of the sequentialization cannot be exported in the"
+              + " correctness witness");
+      return Optional.empty();
+    }
     logger.logf(
         Level.INFO,
         "Exporting the partial order reduction of the sequentialization: %d of %d context switches"
