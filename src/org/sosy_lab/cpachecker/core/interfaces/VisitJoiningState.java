@@ -18,8 +18,8 @@ import org.sosy_lab.cpachecker.exceptions.CPAException;
  * A component state of a composite state that lets the composite analysis replace other components
  * by their join over earlier states at the same location, e.g., so that an induction step starts
  * from every state that the path reached at a loop head. The composite analysis joins in its
- * precision adjustment, before the components adjust their states, because only there the earlier
- * states are available.
+ * precision adjustment, because only there the earlier states are available, and after the
+ * components adjust their states, so that the join contains the adjusted ones.
  */
 public interface VisitJoiningState extends AbstractState {
 
@@ -33,7 +33,7 @@ public interface VisitJoiningState extends AbstractState {
 
   /**
    * The join of the given states of the given CPA, or empty to keep the component. The states are
-   * ordered oldest first and end with the component of this composite state.
+   * ordered oldest first and end with the adjusted component of this composite state.
    */
   Optional<AbstractState> join(
       ConfigurableProgramAnalysis pCpa, List<AbstractState> pStates, CFANode pLocation)

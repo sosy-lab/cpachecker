@@ -61,7 +61,7 @@ class CompositePrecisionAdjustment implements PrecisionAdjustment {
       AbstractState fullState)
       throws CPAException, InterruptedException {
 
-    CompositeState comp = joinComponentsOverVisits((CompositeState) pElement, fullState);
+    CompositeState comp = (CompositeState) pElement;
     CompositePrecision prec = (CompositePrecision) pPrecision;
     assert (comp.getWrappedStates().size() == prec.getWrappedPrecisions().size());
     int dim = comp.getWrappedStates().size();
@@ -107,6 +107,7 @@ class CompositePrecisionAdjustment implements PrecisionAdjustment {
     CompositeState outElement = modified ? new CompositeState(outElements.build()) : comp;
     CompositePrecision outPrecision =
         modified ? new CompositePrecision(outPrecisions.build()) : prec;
+    outElement = joinComponentsOverVisits(outElement, fullState);
     Optional<CompositeState> outElementStrengthened = callStrengthen(outElement, outPrecision);
     if (!outElementStrengthened.isPresent()) {
       return Optional.empty();
