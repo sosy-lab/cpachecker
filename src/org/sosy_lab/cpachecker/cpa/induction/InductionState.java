@@ -405,11 +405,6 @@ public final class InductionState
   }
 
   @Override
-  public boolean mustCoverEveryVisit() {
-    return kind == Kind.INDUCTION_START;
-  }
-
-  @Override
   public Optional<AbstractState> topStateOf(ConfigurableProgramAnalysis pCpa, CFANode pLocation)
       throws InterruptedException {
     boolean abstracts =

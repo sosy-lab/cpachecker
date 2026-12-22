@@ -19,10 +19,4 @@ public interface AbstractionControllingState extends AbstractState {
 
   /** Whether to compute an abstraction here, or empty if the block operator decides. */
   Optional<Boolean> shouldComputeAbstraction();
-
-  /**
-   * Whether the abstraction has to hold at every visit of the current location since the last
-   * abstraction, instead of only at the current one.
-   */
-  boolean mustCoverEveryVisit();
 }
