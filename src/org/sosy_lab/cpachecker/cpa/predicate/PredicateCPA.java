@@ -10,9 +10,11 @@ package org.sosy_lab.cpachecker.cpa.predicate;
 
 import com.google.common.base.Joiner;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Lists;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.SequencedSet;
 import java.util.logging.Level;
@@ -33,7 +35,7 @@ import org.sosy_lab.cpachecker.core.defaults.MergeSepOperator;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractDomain;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.core.interfaces.CPAFactory;
-import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
+import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysisWithVisitJoin;
 import org.sosy_lab.cpachecker.core.interfaces.MergeOperator;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
 import org.sosy_lab.cpachecker.core.interfaces.PrecisionAdjustment;
@@ -64,7 +66,10 @@ import org.sosy_lab.java_smt.api.SolverException;
 /** CPA that defines symbolic predicate abstraction. */
 @Options(prefix = "cpa.predicate")
 public class PredicateCPA
-    implements ConfigurableProgramAnalysis, StatisticsProvider, ProofChecker, AutoCloseable {
+    implements ConfigurableProgramAnalysisWithVisitJoin,
+        StatisticsProvider,
+        ProofChecker,
+        AutoCloseable {
 
   public static CPAFactory factory() {
     return AutomaticCPAFactory.forType(PredicateCPA.class).withOptions(BlockOperator.class);
@@ -328,6 +333,19 @@ public class PredicateCPA
   @Override
   public PrecisionAdjustment getPrecisionAdjustment() {
     return prec;
+  }
+
+  @Override
+  public AbstractState joinVisits(
+      List<AbstractState> pStates, Precision pPrecision, CFANode pLocation)
+      throws CPAException, InterruptedException {
+    List<PredicateAbstractState> states =
+        Lists.transform(pStates, PredicateAbstractState.class::cast);
+    return prec.joinVisits(
+        states.subList(0, states.size() - 1),
+        states.getLast(),
+        (PredicatePrecision) pPrecision,
+        pLocation);
   }
 
   @Override

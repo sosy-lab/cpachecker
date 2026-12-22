@@ -1311,7 +1311,7 @@ public final class PredicateAbstractionManager {
         fmgr, region, formula, instantiatedFormula, newBlockFormula, noAbstractionReuse);
   }
 
-  /** Disjoin the regions of abstractions of the same block, keeping the given block formula. */
+  /** Disjoin the regions of abstractions at the same location, keeping the given block formula. */
   AbstractionFormula makeOrOfRegions(
       Iterable<AbstractionFormula> pAbstractions, PathFormula pBlockFormula)
       throws InterruptedException {

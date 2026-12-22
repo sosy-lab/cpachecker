@@ -14,6 +14,8 @@ import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractDomain;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
+import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysisWithVisitJoin;
+import org.sosy_lab.cpachecker.core.interfaces.Precision;
 import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
 import org.sosy_lab.cpachecker.cpa.callstack.CallstackState;
 import org.sosy_lab.cpachecker.cpa.callstack.CallstackStateEqualsWrapper;
@@ -42,14 +44,21 @@ record ComponentAbstraction(
   }
 
   /**
-   * The join of the given states of the CPA, oldest first. If neither of two states covers the
-   * other and the CPA cannot join them, the join is the initial state of the CPA at the location.
-   * Callstacks with the same calls are equal, and the join keeps the older one, so that the
-   * abstractions of an induction step share one callstack, which coverage compares by identity.
+   * The join of the given states of the CPA, oldest first, by the CPA itself if it can join visits.
+   * Otherwise, if neither of two states covers the other and the domain cannot join them, the join
+   * is the initial state of the CPA at the location. Callstacks with the same calls are equal, and
+   * the join keeps the older one, so that the abstractions of an induction step share one
+   * callstack, which coverage compares by identity.
    */
   static AbstractState join(
-      ConfigurableProgramAnalysis pCpa, List<AbstractState> pStates, CFANode pLocation)
+      ConfigurableProgramAnalysis pCpa,
+      List<AbstractState> pStates,
+      Precision pPrecision,
+      CFANode pLocation)
       throws CPAException, InterruptedException {
+    if (pCpa instanceof ConfigurableProgramAnalysisWithVisitJoin joiningCpa) {
+      return joiningCpa.joinVisits(pStates, pPrecision, pLocation);
+    }
     AbstractDomain domain = pCpa.getAbstractDomain();
     AbstractState joined = pStates.getFirst();
     for (AbstractState state : pStates.subList(1, pStates.size())) {

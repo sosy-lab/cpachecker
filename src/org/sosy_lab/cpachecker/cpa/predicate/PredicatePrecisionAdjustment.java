@@ -8,10 +8,12 @@
 
 package org.sosy_lab.cpachecker.cpa.predicate;
 
+import static com.google.common.base.Preconditions.checkArgument;
 import static org.sosy_lab.cpachecker.cpa.predicate.PredicateAbstractState.getPredicateState;
 
 import com.google.common.base.Function;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -163,6 +165,60 @@ final class PredicatePrecisionAdjustment implements PrecisionAdjustment {
       waitlist.addAll(ancestor.getParents());
     }
     return visits.build();
+  }
+
+  /**
+   * The given abstraction state with an abstraction that also contains the given earlier states at
+   * its location. The block formula stays, so that a refinement sees only the path to the
+   * abstraction state. Each earlier state is abstracted with the predicates of the abstraction
+   * state: in the current block only on the paths that continue to the abstraction state, in an
+   * earlier block from the start of that block.
+   */
+  PredicateAbstractState joinVisits(
+      List<PredicateAbstractState> pEarlierStates,
+      PredicateAbstractState pAbstractionState,
+      PredicatePrecision pPrecision,
+      CFANode pLocation)
+      throws CPAException, InterruptedException {
+    checkArgument(pAbstractionState.isAbstractionState(), "Only an abstraction can join visits");
+    AbstractionFormula abstraction = pAbstractionState.getAbstractionFormula();
+    if (abstraction.isTrue()) {
+      return pAbstractionState;
+    }
+    PathFormula blockFormula = abstraction.getBlockFormula();
+    AbstractionFormula blockStart =
+        pAbstractionState.getPreviousAbstractionState().getAbstractionFormula();
+    ImmutableSet<AbstractionPredicate> predicates =
+        pPrecision.getPredicates(
+            pLocation, pAbstractionState.getAbstractionLocationsOnPath().get(pLocation));
+    List<AbstractionFormula> abstractions = new ArrayList<>();
+    abstractions.add(abstraction);
+    computingAbstractionTime.start();
+    try {
+      for (PredicateAbstractState earlierState : pEarlierStates) {
+        PathFormula pathFormula = earlierState.getPathFormula();
+        if (earlierState.getAbstractionFormula().equals(blockStart)) {
+          pathFormula =
+              blockFormula.withContext(pathFormula.getSsa(), pathFormula.getPointerTargetSet());
+        }
+        abstractions.add(
+            formulaManager.buildAbstraction(
+                ImmutableList.of(pLocation),
+                Optional.empty(),
+                earlierState.getAbstractionFormula(),
+                pathFormula,
+                predicates));
+      }
+    } catch (SolverException e) {
+      throw new CPAException("Solver Failure: " + e.getMessage(), e);
+    } finally {
+      computingAbstractionTime.stop();
+    }
+    return PredicateAbstractState.mkAbstractionState(
+        pAbstractionState.getPathFormula(),
+        formulaManager.makeOrOfRegions(abstractions, blockFormula),
+        pAbstractionState.getAbstractionLocationsOnPath(),
+        pAbstractionState.getPreviousAbstractionState());
   }
 
   /** Compute an abstraction. */

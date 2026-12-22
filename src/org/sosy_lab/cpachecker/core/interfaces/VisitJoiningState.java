@@ -34,8 +34,13 @@ public interface VisitJoiningState extends AbstractState {
   /**
    * The join of the given states of the given CPA, or empty to keep the component. The states are
    * ordered oldest first and end with the adjusted component of this composite state.
+   *
+   * @param pPrecision the precision with which the CPA adjusted the last state
    */
   Optional<AbstractState> join(
-      ConfigurableProgramAnalysis pCpa, List<AbstractState> pStates, CFANode pLocation)
+      ConfigurableProgramAnalysis pCpa,
+      List<AbstractState> pStates,
+      Precision pPrecision,
+      CFANode pLocation)
       throws CPAException, InterruptedException;
 }

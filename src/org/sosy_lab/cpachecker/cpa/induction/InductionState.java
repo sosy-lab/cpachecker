@@ -27,6 +27,7 @@ import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.core.interfaces.ConfigurableProgramAnalysis;
 import org.sosy_lab.cpachecker.core.interfaces.Graphable;
 import org.sosy_lab.cpachecker.core.interfaces.LoopIterationReportingState;
+import org.sosy_lab.cpachecker.core.interfaces.Precision;
 import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
 import org.sosy_lab.cpachecker.core.interfaces.Targetable;
 import org.sosy_lab.cpachecker.core.interfaces.TopAbstractingState;
@@ -438,10 +439,13 @@ public final class InductionState
 
   @Override
   public Optional<AbstractState> join(
-      ConfigurableProgramAnalysis pCpa, List<AbstractState> pStates, CFANode pLocation)
+      ConfigurableProgramAnalysis pCpa,
+      List<AbstractState> pStates,
+      Precision pPrecision,
+      CFANode pLocation)
       throws CPAException, InterruptedException {
     return componentAbstraction.joins(pCpa)
-        ? Optional.of(ComponentAbstraction.join(pCpa, pStates, pLocation))
+        ? Optional.of(ComponentAbstraction.join(pCpa, pStates, pPrecision, pLocation))
         : Optional.empty();
   }
 

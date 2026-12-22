@@ -106,8 +106,9 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
           "CPAs (as in CompositeCPA.cpas) whose state at an induction start and at every"
               + " abstraction in an induction step is the join of their states at the visits of"
               + " the loop head since the last abstraction there, but not before the start of the"
-              + " step. If the CPA cannot join two states, the join is its initial state at the"
-              + " loop head.")
+              + " step. The predicate analysis joins the abstractions of the visits with its"
+              + " precision. Another CPA joins two states that it cannot join to its initial state"
+              + " at the loop head.")
   @ClassOption(packagePrefix = "org.sosy_lab.cpachecker")
   private List<Class<? extends ConfigurableProgramAnalysis>> joinedCPAs = ImmutableList.of();
 

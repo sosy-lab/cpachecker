@@ -107,7 +107,7 @@ class CompositePrecisionAdjustment implements PrecisionAdjustment {
     CompositeState outElement = modified ? new CompositeState(outElements.build()) : comp;
     CompositePrecision outPrecision =
         modified ? new CompositePrecision(outPrecisions.build()) : prec;
-    outElement = joinComponentsOverVisits(outElement, fullState);
+    outElement = joinComponentsOverVisits(outElement, outPrecision, fullState);
     Optional<CompositeState> outElementStrengthened = callStrengthen(outElement, outPrecision);
     if (!outElementStrengthened.isPresent()) {
       return Optional.empty();
@@ -120,14 +120,15 @@ class CompositePrecisionAdjustment implements PrecisionAdjustment {
   }
 
   /** Join the components over the earlier visits that a {@link VisitJoiningState} asks for. */
-  private CompositeState joinComponentsOverVisits(CompositeState pState, AbstractState pFullState)
+  private CompositeState joinComponentsOverVisits(
+      CompositeState pState, CompositePrecision pPrecision, AbstractState pFullState)
       throws CPAException, InterruptedException {
     CompositeState result = pState;
     for (AbstractState component : pState.getWrappedStates()) {
       if (component instanceof VisitJoiningState joiningState) {
         ImmutableList<AbstractState> visits = joiningState.earlierVisits(pFullState);
         if (!visits.isEmpty()) {
-          result = joinComponents(result, joiningState, visits);
+          result = joinComponents(result, pPrecision, joiningState, visits);
         }
       }
     }
@@ -135,7 +136,10 @@ class CompositePrecisionAdjustment implements PrecisionAdjustment {
   }
 
   private CompositeState joinComponents(
-      CompositeState pState, VisitJoiningState pJoiningState, List<AbstractState> pVisits)
+      CompositeState pState,
+      CompositePrecision pPrecision,
+      VisitJoiningState pJoiningState,
+      List<AbstractState> pVisits)
       throws CPAException, InterruptedException {
     ImmutableList<CompositeState> visits =
         transformedImmutableListCopy(
@@ -148,7 +152,8 @@ class CompositePrecisionAdjustment implements PrecisionAdjustment {
         states.add(visit.get(i));
       }
       states.add(components.get(i));
-      Optional<AbstractState> joined = pJoiningState.join(cpas.get(i), states, location);
+      Optional<AbstractState> joined =
+          pJoiningState.join(cpas.get(i), states, pPrecision.get(i), location);
       if (joined.isPresent()) {
         components.set(i, joined.orElseThrow());
       }
