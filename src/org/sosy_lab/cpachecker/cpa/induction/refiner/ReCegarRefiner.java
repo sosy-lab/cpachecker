@@ -116,11 +116,34 @@ public final class ReCegarRefiner extends InductionRefiner {
   /** The predicates that were dropped at a loop head once, and stay if they are learned again. */
   private final SetMultimap<CFANode, AbstractionPredicate> droppedBefore = HashMultimap.create();
 
-  private final StatCounter raisedK = new StatCounter("Loop heads with a larger k");
-  private final StatCounter startedInductions = new StatCounter("Loop heads that start induction");
-  private final StatCounter droppedPredicates = new StatCounter("Dropped predicates");
+  private final StatCounter checkedConcreteTargets =
+      new StatCounter("Concrete targets checked as BMC");
+  private final StatCounter unreachableConcreteTargets = new StatCounter("unreachable");
+  private final StatCounter interpolatedBaseCaseTargets =
+      new StatCounter("Base-case targets checked with interpolation");
+  private final StatCounter interpolatedStepTargets =
+      new StatCounter("Induction-step targets checked with interpolation");
+  private final StatCounter checkedStepTargets =
+      new StatCounter("Induction-step targets checked as in k-induction");
+  private final StatCounter removedInductionStarts =
+      new StatCounter("Induction starts removed by bounding assertions");
+  private final StatCounter unreachableStepTargets =
+      new StatCounter("Induction-step targets unreachable from the region");
   private final StatCounter refinementsWithoutPredicates =
       new StatCounter("Refinements that learned no predicate");
+  private final StatCounter pathsToOtherCallers = new StatCounter("path returns to another caller");
+  private final StatCounter failedPredicateRefinements =
+      new StatCounter("predicate refinement failed");
+  private final StatCounter spuriousStepTargets =
+      new StatCounter("induction step failed without counterexample");
+  private final StatCounter raisedK = new StatCounter("Loop heads with a larger k");
+  private final StatCounter raisedKWithoutLearning = new StatCounter("after learning nothing");
+  private final StatCounter raisedKForSingleVisits =
+      new StatCounter("for predicates about single visits");
+  private final StatCounter raisedKForOpenLoops =
+      new StatCounter("for induction as no abstraction closes its loop");
+  private final StatCounter startedInductions = new StatCounter("Loop heads that start induction");
+  private final StatCounter droppedPredicates = new StatCounter("Dropped predicates");
 
   private ReCegarRefiner(
       ConfigurableProgramAnalysis pCpa, LogManager pLogger, Configuration pConfig)
@@ -155,10 +178,12 @@ public final class ReCegarRefiner extends InductionRefiner {
       List<ARGState> concreteTargets =
           from(targets).filter(t -> firstLoopHeadAbstraction(t).isEmpty()).toList();
       if (!concreteTargets.isEmpty()) {
+        checkedConcreteTargets.add(concreteTargets.size());
         Optional<ARGState> counterexample = findFeasibleTarget(concreteTargets);
         if (counterexample.isPresent()) {
           return counterexample;
         }
+        unreachableConcreteTargets.add(concreteTargets.size());
         removeConcreteTargets(pReached, concreteTargets);
         targets = from(targets).filter(t -> !t.isDestroyed()).toList();
       }
@@ -166,6 +191,7 @@ public final class ReCegarRefiner extends InductionRefiner {
     Optional<ARGState> baseCaseTarget =
         from(targets).firstMatch(t -> !hasInductionStart(t)).toJavaUtil();
     if (baseCaseTarget.isPresent()) {
+      interpolatedBaseCaseTargets.inc();
       return refinePath(pReached, baseCaseTarget.orElseThrow());
     }
 
@@ -181,21 +207,26 @@ public final class ReCegarRefiner extends InductionRefiner {
             .filter(s -> firstLoopHeadAbstraction(s).orElseThrow() == s)
             .toSet();
     if (!inductionStarts.isEmpty() && removeIfNoneReachable(pReached, inductionStarts)) {
+      removedInductionStarts.add(inductionStarts.size());
       return Optional.empty();
     }
     for (ARGState target : targets) {
       if (!target.isDestroyed() && !solver.isUnsat(lastBlockFromRegion(target))) {
         if (interpolateInductionSteps) {
+          interpolatedStepTargets.inc();
           return refinePath(pReached, target);
         }
         // as k-induction: a counterexample if the path is feasible, otherwise a longer step
+        checkedStepTargets.inc();
         Optional<ARGState> counterexample = findFeasibleTarget(ImmutableList.of(target));
         if (counterexample.isEmpty()) {
+          spuriousStepTargets.inc();
           strategy.refineWithoutPredicates(pReached, target);
         }
         return counterexample;
       }
     }
+    unreachableStepTargets.add(from(targets).filter(t -> !t.isDestroyed()).size());
     removeUnreachable(pReached, targets);
     return Optional.empty();
   }
@@ -234,6 +265,7 @@ public final class ReCegarRefiner extends InductionRefiner {
       throws CPAException, InterruptedException {
     if (!isRealPath(pTarget)) {
       // a path formula that returns to another caller than the one of the call
+      pathsToOtherCallers.inc();
       strategy.refineWithoutPredicates(pReached, pTarget);
       return Optional.empty();
     }
@@ -244,6 +276,7 @@ public final class ReCegarRefiner extends InductionRefiner {
     } catch (RefinementFailedException e) {
       // the interpolation failed or learned nothing, so only the induction can make progress
       logger.logDebugException(e, "Predicate refinement failed");
+      failedPredicateRefinements.inc();
       strategy.refineWithoutPredicates(pReached, pTarget);
       return Optional.empty();
     }
@@ -381,17 +414,21 @@ public final class ReCegarRefiner extends InductionRefiner {
         boolean base = exploration.unrolledInBaseCase.contains(loopHead);
 
         LoopPrecision changed = precision;
+        @Nullable StatCounter reason = null;
         if (!pLearned) {
           // nothing learned: only the induction can make progress
           changed = precision.withK(precision.k() + 1).withInduction(precision.induction() || base);
+          reason = raisedKWithoutLearning;
         } else if (aboutOneVisit > Math.max(aboutTheLoop, precision.k() + 1)) {
           // the predicates describe single visits: move the abstractions apart
           if (moveApartForSingleVisits) {
             changed = precision.withK(precision.k() + 1);
+            reason = raisedKForSingleVisits;
           }
         } else if (abstractions > precision.k() + 3 && notClosing >= abstractions - 1 && base) {
           // no abstraction closes its loop: use the induction
           changed = precision.withK(precision.k() + 1).withInduction(true);
+          reason = raisedKForOpenLoops;
         }
         if (!changed.equals(precision)) {
           logger.logf(
@@ -407,6 +444,7 @@ public final class ReCegarRefiner extends InductionRefiner {
               notClosing);
           if (changed.k() > precision.k()) {
             raisedK.inc();
+            checkNotNull(reason).inc();
           }
           if (changed.induction() && !precision.induction()) {
             startedInductions.inc();
@@ -628,9 +666,28 @@ public final class ReCegarRefiner extends InductionRefiner {
   @Override
   protected void printRefinerStatistics(StatisticsWriter pWriter) {
     pWriter
+        .put(checkedConcreteTargets)
+        .beginLevel()
+        .put(unreachableConcreteTargets)
+        .endLevel()
+        .put(interpolatedBaseCaseTargets)
+        .put(interpolatedStepTargets)
+        .put(checkedStepTargets)
+        .put(removedInductionStarts)
+        .put(unreachableStepTargets)
+        .put(refinementsWithoutPredicates)
+        .beginLevel()
+        .put(pathsToOtherCallers)
+        .put(failedPredicateRefinements)
+        .put(spuriousStepTargets)
+        .endLevel()
         .put(raisedK)
+        .beginLevel()
+        .put(raisedKWithoutLearning)
+        .put(raisedKForSingleVisits)
+        .put(raisedKForOpenLoops)
+        .endLevel()
         .put(startedInductions)
-        .put(droppedPredicates)
-        .put(refinementsWithoutPredicates);
+        .put(droppedPredicates);
   }
 }
