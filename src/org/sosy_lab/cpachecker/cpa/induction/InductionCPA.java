@@ -10,6 +10,7 @@ package org.sosy_lab.cpachecker.cpa.induction;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Multiset;
 import java.io.PrintStream;
 import java.util.Collection;
 import java.util.Collections;
@@ -145,7 +146,8 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
         new ComponentAbstraction(
             ImmutableSet.copyOf(abstractedCPAs),
             ImmutableSet.copyOf(inductionStepCPAs),
-            ImmutableSet.copyOf(joinedCPAs));
+            ImmutableSet.copyOf(joinedCPAs),
+            new ComponentAbstraction.JoinStatistics());
   }
 
   @Override
@@ -202,12 +204,19 @@ public class InductionCPA extends AbstractCPA implements StatisticsProvider, Sta
 
   @Override
   public void printStatistics(PrintStream pOut, Result pResult, UnmodifiableReachedSet pReached) {
-    StatisticsWriter.writingStatisticsTo(pOut)
-        .put(transferRelation.abstractions)
-        .put(transferRelation.inductionStarts)
-        .put(transferRelation.earlyInductionSteps)
-        .put(transferRelation.cutOffs)
-        .put(transferRelation.suppressedTargets);
+    ComponentAbstraction.JoinStatistics joinStatistics = componentAbstraction.statistics();
+    StatisticsWriter writer =
+        StatisticsWriter.writingStatisticsTo(pOut)
+            .put(transferRelation.abstractions)
+            .put(transferRelation.inductionStarts)
+            .put(transferRelation.earlyInductionSteps)
+            .put(transferRelation.cutOffs)
+            .put(transferRelation.suppressedTargets)
+            .put(joinStatistics.joinedVisits)
+            .beginLevel();
+    for (Multiset.Entry<String> cpa : joinStatistics.joinsToInitialState.entrySet()) {
+      writer.put("of " + cpa.getElement() + " to its initial state", cpa.getCount());
+    }
   }
 
   @Override

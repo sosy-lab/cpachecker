@@ -320,6 +320,9 @@ final class PredicateCPAStatistics implements Statistics {
       out.println(
           "  Times result was 'false':        "
               + valueWithPercentage(prec.numAbstractionsFalse, numAbstractions));
+      if (prec.numVisitAbstractions > 0) {
+        out.println("  Abstractions of joined visits:   " + prec.numVisitAbstractions);
+      }
       if (as.inductivePredicatesTime.getNumberOfIntervals() > 0) {
         out.println(
             "  Times inductive cache was used:  "

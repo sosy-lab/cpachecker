@@ -60,6 +60,7 @@ final class PredicatePrecisionAdjustment implements PrecisionAdjustment {
   int numAbstractions = 0;
   int numTargetAbstractions = 0;
   int numAbstractionsFalse = 0;
+  int numVisitAbstractions = 0;
   final StatInt blockSize = new StatInt(StatKind.AVG, "Avg ABE block size");
 
   PredicatePrecisionAdjustment(
@@ -169,6 +170,7 @@ final class PredicatePrecisionAdjustment implements PrecisionAdjustment {
           pathFormula =
               blockFormula.withContext(pathFormula.getSsa(), pathFormula.getPointerTargetSet());
         }
+        numVisitAbstractions++;
         abstractions.add(
             formulaManager.buildAbstraction(
                 ImmutableList.of(pLocation),

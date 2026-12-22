@@ -429,7 +429,12 @@ public final class InductionState
     }
     ARGState argState = AbstractStates.extractStateByType(pFullState, ARGState.class);
     checkState(argState != null, "Joining the visits of a loop head needs the ARG");
-    return LoopHeadVisits.sinceLastAbstraction(argState, getLoopHead());
+    ImmutableList<AbstractState> visits =
+        LoopHeadVisits.sinceLastAbstraction(argState, getLoopHead());
+    if (!visits.isEmpty()) {
+      componentAbstraction.statistics().joinedVisits.setNextValue(visits.size() + 1);
+    }
+    return visits;
   }
 
   @Override
@@ -440,7 +445,7 @@ public final class InductionState
       CFANode pLocation)
       throws CPAException, InterruptedException {
     return componentAbstraction.joins(pCpa)
-        ? Optional.of(ComponentAbstraction.join(pCpa, pStates, pPrecision, pLocation))
+        ? Optional.of(componentAbstraction.join(pCpa, pStates, pPrecision, pLocation))
         : Optional.empty();
   }
 

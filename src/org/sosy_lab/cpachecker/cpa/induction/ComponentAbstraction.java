@@ -7,6 +7,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.sosy_lab.cpachecker.cpa.induction;
 
+import com.google.common.collect.HashMultiset;
+import com.google.common.collect.Multiset;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -20,6 +22,8 @@ import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
 import org.sosy_lab.cpachecker.cpa.callstack.CallstackState;
 import org.sosy_lab.cpachecker.cpa.callstack.CallstackStateEqualsWrapper;
 import org.sosy_lab.cpachecker.exceptions.CPAException;
+import org.sosy_lab.cpachecker.util.statistics.StatInt;
+import org.sosy_lab.cpachecker.util.statistics.StatKind;
 
 /**
  * The CPAs whose states the abstractions change: to top, i.e., to their initial state at the loop
@@ -28,7 +32,16 @@ import org.sosy_lab.cpachecker.exceptions.CPAException;
 record ComponentAbstraction(
     Set<Class<? extends ConfigurableProgramAnalysis>> atAbstraction,
     Set<Class<? extends ConfigurableProgramAnalysis>> inInductionStep,
-    Set<Class<? extends ConfigurableProgramAnalysis>> joinedInInductionStep) {
+    Set<Class<? extends ConfigurableProgramAnalysis>> joinedInInductionStep,
+    JoinStatistics statistics) {
+
+  static final class JoinStatistics {
+    /** The number of visits of each join. */
+    final StatInt joinedVisits = new StatInt(StatKind.COUNT, "Joins of the visits of a loop head");
+
+    /** The names of the CPAs whose join is their initial state, once per such join. */
+    final Multiset<String> joinsToInitialState = HashMultiset.create();
+  }
 
   boolean abstractsToTop(ConfigurableProgramAnalysis pCpa, boolean pInInductionStep) {
     return atAbstraction.contains(pCpa.getClass())
@@ -50,7 +63,7 @@ record ComponentAbstraction(
    * the join keeps the older one, so that the abstractions of an induction step share one
    * callstack, which coverage compares by identity.
    */
-  static AbstractState join(
+  AbstractState join(
       ConfigurableProgramAnalysis pCpa,
       List<AbstractState> pStates,
       Precision pPrecision,
@@ -64,6 +77,7 @@ record ComponentAbstraction(
     for (AbstractState state : pStates.subList(1, pStates.size())) {
       Optional<AbstractState> pairJoin = joinPair(domain, joined, state);
       if (pairJoin.isEmpty()) {
+        statistics.joinsToInitialState.add(pCpa.getClass().getSimpleName());
         return pCpa.getInitialState(pLocation, StateSpacePartition.getDefaultPartition());
       }
       joined = pairJoin.orElseThrow();
