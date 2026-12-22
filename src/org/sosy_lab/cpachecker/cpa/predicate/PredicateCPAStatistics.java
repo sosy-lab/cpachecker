@@ -57,6 +57,8 @@ import org.sosy_lab.cpachecker.util.predicates.pathformula.PathFormulaManager;
 import org.sosy_lab.cpachecker.util.predicates.regions.RegionManager;
 import org.sosy_lab.cpachecker.util.predicates.smt.FormulaManagerView;
 import org.sosy_lab.cpachecker.util.predicates.smt.Solver;
+import org.sosy_lab.cpachecker.util.statistics.StatTimer;
+import org.sosy_lab.cpachecker.util.statistics.StatisticsWriter;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.YAMLWitnessVersion;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.MetadataRecord;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.ProducerRecord;
@@ -146,6 +148,11 @@ final class PredicateCPAStatistics implements Statistics {
   private final PredicateAbstractionsWriter abstractionsWriter;
   private Optional<MetadataRecord> metadataRecord = Optional.empty();
 
+  private final StatTimer precisionImportTime;
+  private final StatTimer precisionExportTime = new StatTimer("Time for exporting the precision");
+  private final StatTimer witnessExportTime =
+      new StatTimer("Time for exporting the precision as witness");
+
   PredicateCPAStatistics(
       Configuration pConfig,
       LogManager pLogger,
@@ -161,6 +168,7 @@ final class PredicateCPAStatistics implements Statistics {
       AbstractionManager pAbsmgr,
       PredicateAbstractionManager pPredAbsMgr,
       PredicatePrecision pInitialPrecision,
+      StatTimer pPrecisionImportTime,
       Specification pSpecification)
       throws InvalidConfigurationException {
     pConfig.inject(this, PredicateCPAStatistics.class);
@@ -177,6 +185,7 @@ final class PredicateCPAStatistics implements Statistics {
     absmgr = pAbsmgr;
     predAbsMgr = pPredAbsMgr;
     initialPrecision = pInitialPrecision;
+    precisionImportTime = pPrecisionImportTime;
 
     FormulaManagerView fmgr = pSolver.getFormulaManager();
     loopInvariantsWriter = new LoopInvariantsWriter(pCfa, pLogger, pAbsmgr, fmgr, pRmgr);
@@ -288,10 +297,22 @@ final class PredicateCPAStatistics implements Statistics {
       // check if/where to dump the predicate map
       if (exportPredmap) {
         if (predmapFile != null) {
+          precisionExportTime.start();
           exportPredmapToFile(predmapFile, predicates);
+          precisionExportTime.stop();
+          logger.log(
+              Level.INFO,
+              "Time for exporting the predicate precision:",
+              precisionExportTime.getConsumedTime());
         }
         if (predmapWitnessFile != null && metadataRecord.isPresent()) {
+          witnessExportTime.start();
           exportPredmapAsWitness(predmapWitnessFile, predicates, metadataRecord.orElseThrow());
+          witnessExportTime.stop();
+          logger.log(
+              Level.INFO,
+              "Time for exporting the predicate precision as witness:",
+              witnessExportTime.getConsumedTime());
         }
       }
 
@@ -557,6 +578,11 @@ final class PredicateCPAStatistics implements Statistics {
               + transfer.satCheckTimer.getNumberOfIntervals()
               + ")");
     }
+    out.println();
+    StatisticsWriter.writingStatisticsTo(out)
+        .putIfUpdatedAtLeastOnce(precisionImportTime)
+        .putIfUpdatedAtLeastOnce(precisionExportTime)
+        .putIfUpdatedAtLeastOnce(witnessExportTime);
     out.println();
     rmgr.printStatistics(out);
     solver.printStatistics(out);

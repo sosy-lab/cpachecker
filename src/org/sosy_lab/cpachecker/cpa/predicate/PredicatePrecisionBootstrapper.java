@@ -76,6 +76,7 @@ import org.sosy_lab.cpachecker.util.predicates.AbstractionPredicate;
 import org.sosy_lab.cpachecker.util.predicates.pathformula.PathFormulaManager;
 import org.sosy_lab.cpachecker.util.predicates.precisionConverter.Converter.PrecisionConverter;
 import org.sosy_lab.cpachecker.util.predicates.smt.FormulaManagerView;
+import org.sosy_lab.cpachecker.util.statistics.StatTimer;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.PrecisionScopeVariables;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.YAMLWitnessExpressionType;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.exchange.Invariant;
@@ -167,6 +168,8 @@ public final class PredicatePrecisionBootstrapper {
 
   private final InitialPredicatesOptions options;
 
+  private final StatTimer importTime = new StatTimer("Time for importing the precision");
+
   public PredicatePrecisionBootstrapper(
       Configuration config,
       LogManager logger,
@@ -194,7 +197,27 @@ public final class PredicatePrecisionBootstrapper {
     config.inject(options);
   }
 
+  /** The time for reading the precision from files, not updated without such files. */
+  StatTimer getImportTime() {
+    return importTime;
+  }
+
   public PredicatePrecision prepareInitialPredicates()
+      throws InvalidConfigurationException, InterruptedException {
+    if (predicatesFiles.isEmpty()) {
+      return createInitialPrecision();
+    }
+    importTime.start();
+    try {
+      return createInitialPrecision();
+    } finally {
+      importTime.stop();
+      logger.log(
+          Level.INFO, "Time for importing the predicate precision:", importTime.getConsumedTime());
+    }
+  }
+
+  private PredicatePrecision createInitialPrecision()
       throws InvalidConfigurationException, InterruptedException {
 
     PredicatePrecision result = PredicatePrecision.empty();

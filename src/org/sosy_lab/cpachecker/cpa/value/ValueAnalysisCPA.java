@@ -77,6 +77,7 @@ import org.sosy_lab.cpachecker.util.StateToFormulaWriter;
 import org.sosy_lab.cpachecker.util.ast.AstCfaRelation;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
 import org.sosy_lab.cpachecker.util.states.MemoryLocationValueHandler;
+import org.sosy_lab.cpachecker.util.statistics.StatTimer;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.PrecisionScopeVariables;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.YAMLWitnessExpressionType;
 import org.sosy_lab.cpachecker.util.yamlwitnessexport.model.AbstractEntry;
@@ -144,6 +145,9 @@ public class ValueAnalysisCPA extends AbstractCPA
     return AutomaticCPAFactory.forType(ValueAnalysisCPA.class);
   }
 
+  /** The time for reading the precision from files, not updated without such files. */
+  final StatTimer precisionImportTime = new StatTimer("Time for importing the precision");
+
   private VariableTrackingPrecision precision;
   private final ValueAnalysisCPAStatistics statistics;
   private final StateToFormulaWriter writer;
@@ -182,7 +186,7 @@ public class ValueAnalysisCPA extends AbstractCPA
 
     converterToValPrec = new ToValuePrecisionConverter(config, logger, pShutdownNotifier, cfa);
 
-    precision = initializePrecision(config, cfa);
+    precision = importInitialPrecision();
     statistics =
         new ValueAnalysisCPAStatistics(
             this, cfa, config, logger, pShutdownNotifier, pSpecification);
@@ -204,6 +208,25 @@ public class ValueAnalysisCPA extends AbstractCPA
       case DISCARD -> new UnknownValueAssigner();
       case INTRODUCE_SYMBOLIC -> new SymbolicValueAssigner(config);
     };
+  }
+
+  private VariableTrackingPrecision importInitialPrecision()
+      throws InvalidConfigurationException, InterruptedException {
+    if (initialPrecisionFile == null
+        && initialPredicatePrecisionFile == null
+        && witnessFileForInitialPrecision == null) {
+      return initializePrecision(config, cfa);
+    }
+    precisionImportTime.start();
+    try {
+      return initializePrecision(config, cfa);
+    } finally {
+      precisionImportTime.stop();
+      logger.log(
+          Level.INFO,
+          "Time for importing the value precision:",
+          precisionImportTime.getConsumedTime());
+    }
   }
 
   private VariableTrackingPrecision initializePrecision(Configuration pConfig, CFA pCfa)

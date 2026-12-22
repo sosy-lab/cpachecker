@@ -266,6 +266,7 @@ public class PredicateCPA
             abstractionManager,
             predAbsManager,
             initialPrecision,
+            precisionBootstraper.getImportTime(),
             specification);
   }
 

@@ -97,6 +97,9 @@ public class ValueAnalysisCPAStatistics implements Statistics {
   private final ValueAnalysisResultToLoopInvariants loopInvGenExporter;
 
   final StatTimer transferTime = new StatTimer("Time for transfer relation");
+  private final StatTimer precisionExportTime = new StatTimer("Time for exporting the precision");
+  private final StatTimer witnessExportTime =
+      new StatTimer("Time for exporting the precision as witness");
 
   public ValueAnalysisCPAStatistics(
       ValueAnalysisCPA cpa,
@@ -193,7 +196,12 @@ public class ValueAnalysisCPAStatistics implements Statistics {
       }
     }
 
-    writer.spacer().put(transferTime);
+    writer
+        .spacer()
+        .put(transferTime)
+        .putIfUpdatedAtLeastOnce(cpa.precisionImportTime)
+        .putIfUpdatedAtLeastOnce(precisionExportTime)
+        .putIfUpdatedAtLeastOnce(witnessExportTime);
   }
 
   private boolean shouldExportLoopInvariants(final Result result) {
@@ -215,19 +223,32 @@ public class ValueAnalysisCPAStatistics implements Statistics {
     VariableTrackingPrecision consolidatedPrecision =
         VariableTrackingPrecision.joinVariableTrackingPrecisionsInReachedSet(reached);
     if (precisionFile != null) {
+      precisionExportTime.start();
       try (Writer writer = IO.openOutputFile(precisionFile, Charset.defaultCharset())) {
         consolidatedPrecision.serialize(writer);
       } catch (IOException e) {
         cpa.getLogger()
             .logUserException(Level.WARNING, e, "Could not write value-analysis precision to file");
+      } finally {
+        precisionExportTime.stop();
       }
+      logger.log(
+          Level.INFO,
+          "Time for exporting the value precision:",
+          precisionExportTime.getConsumedTime());
     }
     if (witnessPrecisionFile != null && metadataRecord.isPresent()) {
+      witnessExportTime.start();
       List<PrecisionExchangeEntry> entries = consolidatedPrecision.asWitnessEntries(cfa);
       PrecisionExchangeSetEntry precisionExchangeSetEntry =
           new PrecisionExchangeSetEntry(metadataRecord.orElseThrow(), ImmutableList.of(), entries);
       AbstractYAMLWitnessExporter.exportEntries(
           ImmutableList.of(precisionExchangeSetEntry), witnessPrecisionFile, logger);
+      witnessExportTime.stop();
+      logger.log(
+          Level.INFO,
+          "Time for exporting the value precision as witness:",
+          witnessExportTime.getConsumedTime());
     }
   }
 
