@@ -717,13 +717,13 @@ public final class AstCfaRelation {
     return Optional.of(globalVariables);
   }
 
-  public ImmutableSet<AVariableDeclaration> getAstLocalVariablesInScopeByCfaNode(CFANode pCfaNode) {
-    CFANode originalNode = pCfaNode.getOriginal();
-    if (!cfaNodeToAstLocalVariablesInScope.containsKey(originalNode)) {
-      return ImmutableSet.of();
-    }
-    return ImmutableSet.copyOf(
-        Objects.requireNonNull(cfaNodeToAstLocalVariablesInScope.get(originalNode)));
+  /**
+   * Returns the local variables in scope at the node, see {@link
+   * #getVariablesAndParametersInScope}. The set cannot be modified.
+   */
+  public Set<AVariableDeclaration> getAstLocalVariablesInScopeByCfaNode(CFANode pCfaNode) {
+    return cfaNodeToAstLocalVariablesInScope.getOrDefault(
+        pCfaNode.getOriginal(), ImmutableSet.of());
   }
 
   public ImmutableSet<AParameterDeclaration> getAstParametersInScopeByCfaNode(CFANode pCfaNode) {
@@ -738,14 +738,12 @@ public final class AstCfaRelation {
   /**
    * Returns the local variables declared in the blocks around the node, as recorded by the CFA
    * builder. Unlike {@link #getVariablesAndParametersInScope}, they include the ones that go out of
-   * scope at the node and the ones hidden by another declaration with the same name.
+   * scope at the node and the ones hidden by another declaration with the same name. The set cannot
+   * be modified.
    */
-  public ImmutableSet<AVariableDeclaration> getDeclaredLocalVariablesByCfaNode(CFANode pCfaNode) {
-    if (!cfaNodeToDeclaredLocalVariables.containsKey(pCfaNode)) {
-      return ImmutableSet.of();
-    }
-    return ImmutableSet.copyOf(
-        Objects.requireNonNull(cfaNodeToDeclaredLocalVariables.get(pCfaNode)));
+  public Set<AVariableDeclaration> getDeclaredLocalVariablesByCfaNode(CFANode pCfaNode) {
+    // Not a copy, because the number of variables times the number of nodes can be large
+    return cfaNodeToDeclaredLocalVariables.getOrDefault(pCfaNode, ImmutableSet.of());
   }
 
   /**

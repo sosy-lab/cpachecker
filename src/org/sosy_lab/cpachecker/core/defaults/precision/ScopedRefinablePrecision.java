@@ -135,12 +135,13 @@ public class ScopedRefinablePrecision extends RefinablePrecision {
           // One location is enough, a precision of scopes reads it back for the whole function
           variables
               .firstNodeNamingAfterDeclaration(location.getQualifiedName())
-              .ifPresent(node ->
+              .ifPresent(named ->
                   entries.add(
-                      PrecisionScope.localPrecisionScopeFor(node, pCfa, loopHeads).orElseThrow(),
+                      PrecisionScope.localPrecisionScopeFor(named.node(), pCfa, loopHeads)
+                          .orElseThrow(),
                       asCExpressions(
                           ImmutableList.of(location),
-                          variables.variablesAt(node).orElseThrow(),
+                          ImmutableMap.of(named.variable().getOrigName(), named.variable()),
                           machineModel)));
         }
       }

@@ -20,6 +20,7 @@ import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.ast.AbstractSimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.util.test.TestCfaUtils;
+import org.sosy_lab.cpachecker.util.yamlwitnessexport.PrecisionScopeVariables.NamedVariable;
 
 public class PrecisionScopeVariablesTest {
 
@@ -87,19 +88,19 @@ public class PrecisionScopeVariablesTest {
 
   @Test
   public void localVariableIsNamedAtStatementAfterItsDeclaration() {
-    assertThat(variables.firstNodeNamingAfterDeclaration("main::i"))
+    assertThat(variables.firstNodeNamingAfterDeclaration("main::i").map(NamedVariable::node))
         .hasValue(TestCfaUtils.getEdge("int shadowed__1 = 1;", cfa).getPredecessor());
   }
 
   @Test
   public void variableOfForLoopIsNamedAtLoopHead() {
-    assertThat(variables.firstNodeNamingAfterDeclaration("main::i__1"))
+    assertThat(variables.firstNodeNamingAfterDeclaration("main::i__1").map(NamedVariable::node))
         .hasValue(Iterables.getOnlyElement(cfa.getLoopStructure().orElseThrow().getAllLoopHeads()));
   }
 
   @Test
   public void hidingVariableIsNamedInItsBlock() {
-    assertThat(variables.firstNodeNamingAfterDeclaration("main::i__2"))
+    assertThat(variables.firstNodeNamingAfterDeclaration("main::i__2").map(NamedVariable::node))
         .hasValue(TestCfaUtils.getEdge("p.y = i__2;", cfa).getPredecessor());
   }
 

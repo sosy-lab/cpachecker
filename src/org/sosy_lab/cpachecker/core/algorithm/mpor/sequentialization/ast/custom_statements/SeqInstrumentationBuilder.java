@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import org.sosy_lab.cpachecker.cfa.ast.AParameterDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.AVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
@@ -366,7 +367,7 @@ public class SeqInstrumentationBuilder {
     // }
     ImmutableTable<SeqCallContext, CVariableDeclaration, LocalVariableDeclarationSubstitute>
         localVariableSubstituteTable = pSubstitution.getLocalVariableSubstituteTable();
-    ImmutableSet<AVariableDeclaration> localVariablesInScope =
+    Set<AVariableDeclaration> localVariablesInScope =
         pAstCfaRelation.getDeclaredLocalVariablesByCfaNode(cfaNode);
 
     for (AVariableDeclaration localVariableInScope : localVariablesInScope) {
