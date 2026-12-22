@@ -23,9 +23,9 @@ import org.sosy_lab.cpachecker.util.CFAUtils;
 
 public class LocationTransferRelationBackwards implements TransferRelation {
 
-  private final LocationStateProvider factory;
+  private final LocationStateFactory factory;
 
-  public LocationTransferRelationBackwards(LocationStateProvider pFactory) {
+  public LocationTransferRelationBackwards(LocationStateFactory pFactory) {
     factory = pFactory;
   }
 

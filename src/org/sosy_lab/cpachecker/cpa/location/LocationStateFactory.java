@@ -25,11 +25,14 @@ import org.sosy_lab.cpachecker.core.AnalysisDirection;
 import org.sosy_lab.cpachecker.cpa.location.LocationState.BackwardsLocationState;
 
 @Options(prefix = "cpa.location")
-public class LocationStateFactory implements LocationStateProvider {
+public class LocationStateFactory {
 
-  private final LocationState[] states;
-  // Thread-cloned nodes are created after the initial CFA has been indexed above.
-  private final ConcurrentMap<CFANode, LocationState> threadCloneStates = new ConcurrentHashMap<>();
+  // States are created when they are first requested. Some analyses create many location CPAs for
+  // the same CFA, each of which only reaches a small part of it, for example the block analyses of
+  // distributed summary synthesis.
+  private final ConcurrentMap<CFANode, LocationState> states = new ConcurrentHashMap<>();
+  private final ImmutableSortedSet<CFANode> allNodes;
+  private final int maxNodeNumber;
 
   private final AnalysisDirection locationType;
 
@@ -46,41 +49,39 @@ public class LocationStateFactory implements LocationStateProvider {
     config.inject(this);
     locationType = checkNotNull(pLocationType);
 
-    ImmutableSortedSet<CFANode> allNodes;
     Collection<CFANode> tmpNodes = pCfa.nodes();
     if (tmpNodes instanceof ImmutableSortedSet) {
       allNodes = (ImmutableSortedSet<CFANode>) tmpNodes;
     } else {
       allNodes = ImmutableSortedSet.copyOf(tmpNodes);
     }
-
-    int maxNodeNumber = allNodes.getLast().getNodeNumber();
-    states = new LocationState[maxNodeNumber + 1];
-    for (CFANode node : allNodes) {
-      LocationState state = createLocationState(node);
-      states[node.getNodeNumber()] = state;
-    }
+    maxNodeNumber = allNodes.getLast().getNodeNumber();
   }
 
-  @Override
   public LocationState getState(CFANode node) {
     if (checkNotNull(node).getCloneThreadId().isPresent()) {
-      return threadCloneStates.computeIfAbsent(node, this::createLocationState);
+      // Thread-cloned nodes are created after the CFA and are not part of it.
+      return states.computeIfAbsent(node, this::createLocationState);
     }
 
-    int nodeNumber = checkNotNull(node).getNodeNumber();
+    int nodeNumber = node.getNodeNumber();
 
-    if (nodeNumber >= 0 && nodeNumber < states.length) {
-      return Preconditions.checkNotNull(
-          states[nodeNumber],
-          "LocationState for CFANode %s in function %s requested,"
-              + " but this node is not part of the current CFA.",
-          node,
-          node.getFunctionName());
+    if (nodeNumber >= 0 && nodeNumber <= maxNodeNumber) {
+      return states.computeIfAbsent(node, this::createLocationStateOfCfaNode);
 
     } else {
       return createLocationState(node);
     }
+  }
+
+  private LocationState createLocationStateOfCfaNode(CFANode node) {
+    Preconditions.checkNotNull(
+        allNodes.contains(node) ? node : null,
+        "LocationState for CFANode %s in function %s requested,"
+            + " but this node is not part of the current CFA.",
+        node,
+        node.getFunctionName());
+    return createLocationState(node);
   }
 
   private LocationState createLocationState(CFANode node) {

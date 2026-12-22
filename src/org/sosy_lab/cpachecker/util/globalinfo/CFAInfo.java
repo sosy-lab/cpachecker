@@ -11,11 +11,11 @@ package org.sosy_lab.cpachecker.util.globalinfo;
 import com.google.common.collect.ImmutableMap;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
-import org.sosy_lab.cpachecker.cpa.location.LocationStateProvider;
+import org.sosy_lab.cpachecker.cpa.location.LocationStateFactory;
 
 public class CFAInfo {
   private final ImmutableMap<Integer, CFANode> nodeNumberToNode;
-  private LocationStateProvider locationStateFactory;
+  private LocationStateFactory locationStateFactory;
 
   CFAInfo(CFA cfa) {
     ImmutableMap.Builder<Integer, CFANode> nodeNumberToNode0 = ImmutableMap.builder();
@@ -31,11 +31,11 @@ public class CFAInfo {
     return nodeNumberToNode.get(nodeNumber);
   }
 
-  public void storeLocationStateFactory(LocationStateProvider pElementFactory) {
+  public void storeLocationStateFactory(LocationStateFactory pElementFactory) {
     locationStateFactory = pElementFactory;
   }
 
-  public LocationStateProvider getLocationStateFactory() {
+  public LocationStateFactory getLocationStateFactory() {
     return locationStateFactory;
   }
 }

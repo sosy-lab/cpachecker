@@ -2479,13 +2479,6 @@ cpa.local.localvariables = {}
 # following function calls (in this case FunctionSummaryEdges are used)
 cpa.location.followFunctionCalls = true
 
-# Create the location state of a CFA node when the analysis first reaches the
-# node, instead of creating the states of all nodes at the start. This saves
-# memory if many location CPAs exist for the same CFA and each of them
-# reaches only a small part of it, like the block analyses of distributed
-# summary synthesis.
-cpa.location.lazyStates = false
-
 # What are we searching for: race or deadlock
 cpa.lock.analysisMode = RACE
   enum:     [RACE, DEADLOCK]

@@ -28,9 +28,9 @@ import org.sosy_lab.cpachecker.exceptions.CPATransferException;
 public class LocationCPA extends AbstractCPA
     implements ConfigurableProgramAnalysisWithBAM, ProofCheckerCPA {
 
-  private final LocationStateProvider stateFactory;
+  private final LocationStateFactory stateFactory;
 
-  private LocationCPA(LocationStateProvider pStateFactory) {
+  private LocationCPA(LocationStateFactory pStateFactory) {
     super("sep", "sep", new LocationTransferRelation(pStateFactory));
     stateFactory = pStateFactory;
   }
@@ -41,8 +41,7 @@ public class LocationCPA extends AbstractCPA
 
   public static LocationCPA create(CFA pCFA, Configuration pConfig)
       throws InvalidConfigurationException {
-    return new LocationCPA(
-        LocationStateOptions.createProvider(pCFA, AnalysisDirection.FORWARD, pConfig));
+    return new LocationCPA(new LocationStateFactory(pCFA, AnalysisDirection.FORWARD, pConfig));
   }
 
   @Override
@@ -63,7 +62,7 @@ public class LocationCPA extends AbstractCPA
     return successors.equals(actualSuccessors);
   }
 
-  public LocationStateProvider getStateFactory() {
+  public LocationStateFactory getStateFactory() {
     return stateFactory;
   }
 }

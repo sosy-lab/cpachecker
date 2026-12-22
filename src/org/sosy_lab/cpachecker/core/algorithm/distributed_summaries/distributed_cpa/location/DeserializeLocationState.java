@@ -14,15 +14,15 @@ import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.communicatio
 import org.sosy_lab.cpachecker.core.algorithm.distributed_summaries.distributed_cpa.operators.deserialize.DeserializeOperator;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.cpa.location.LocationState;
-import org.sosy_lab.cpachecker.cpa.location.LocationStateProvider;
+import org.sosy_lab.cpachecker.cpa.location.LocationStateFactory;
 
 public class DeserializeLocationState implements DeserializeOperator {
 
-  private final LocationStateProvider locationStateFactory;
+  private final LocationStateFactory locationStateFactory;
   private final Map<Integer, CFANode> availableNodes;
 
   public DeserializeLocationState(
-      LocationStateProvider pLocationStateFactory, Map<Integer, CFANode> pAvailableNodes) {
+      LocationStateFactory pLocationStateFactory, Map<Integer, CFANode> pAvailableNodes) {
     locationStateFactory = pLocationStateFactory;
     availableNodes = pAvailableNodes;
   }

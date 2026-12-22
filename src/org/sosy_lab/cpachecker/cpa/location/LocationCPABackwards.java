@@ -20,9 +20,9 @@ import org.sosy_lab.cpachecker.core.interfaces.StateSpacePartition;
 
 public class LocationCPABackwards extends AbstractCPA {
 
-  private final LocationStateProvider stateFactory;
+  private final LocationStateFactory stateFactory;
 
-  private LocationCPABackwards(LocationStateProvider pStateFactory) {
+  private LocationCPABackwards(LocationStateFactory pStateFactory) {
     super("sep", "sep", new LocationTransferRelationBackwards(pStateFactory));
     stateFactory = pStateFactory;
   }
@@ -34,10 +34,10 @@ public class LocationCPABackwards extends AbstractCPA {
   public static LocationCPABackwards create(CFA pCFA, Configuration pConfig)
       throws InvalidConfigurationException {
     return new LocationCPABackwards(
-        LocationStateOptions.createProvider(pCFA, AnalysisDirection.BACKWARD, pConfig));
+        new LocationStateFactory(pCFA, AnalysisDirection.BACKWARD, pConfig));
   }
 
-  public LocationStateProvider getStateFactory() {
+  public LocationStateFactory getStateFactory() {
     return stateFactory;
   }
 
