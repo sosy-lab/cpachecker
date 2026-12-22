@@ -5949,9 +5949,9 @@ termination.considerRecursion = false
 # termination.supportingInvariantsCheckConfig.
 termination.exportSupportingInvariantsInWitness = true
 
-# Consider variables with unsigned types in ranking function synthesis.This
-# can lead to unsound results as LassoRanker assumes infinite domain for
-# these variables.
+# Consider variables with unsigned types in termination and non-termination
+# arguments. This can lead to unsound results as LassoRanker assumes infinite
+# domain for these variables.
 termination.ignoreOverflowsForUnsignedVariables = false
 
 # Number of generalized eigenvectors in the geometric nontermination
