@@ -37,6 +37,7 @@ import java.util.Set;
 import java.util.logging.Level;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.eclipse.cdt.core.dom.ast.ASTVisitor;
 import org.eclipse.cdt.core.dom.ast.IASTAlignmentSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTArrayDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTArrayModifier;
@@ -87,7 +88,9 @@ import org.eclipse.cdt.core.dom.ast.IASTTypeIdInitializerExpression;
 import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
 import org.eclipse.cdt.core.dom.ast.IBasicType;
 import org.eclipse.cdt.core.dom.ast.IBasicType.Kind;
+import org.eclipse.cdt.core.dom.ast.IBinding;
 import org.eclipse.cdt.core.dom.ast.IPointerType;
+import org.eclipse.cdt.core.dom.ast.IProblemBinding;
 import org.eclipse.cdt.core.dom.ast.IProblemType;
 import org.eclipse.cdt.core.dom.ast.c.ICASTArrayDesignator;
 import org.eclipse.cdt.core.dom.ast.c.ICASTArrayModifier;
@@ -663,19 +666,23 @@ class ASTConverter {
       };
 
     } else {
-      sideAssignmentStack.enterBlock();
       // Here we call simplify manually, because for conditional expressions
       // we always want a full evaluation because we might be able to prevent
       // a branch in the CFA.
       // In global scope, this is even required because there cannot be any branches.
-      CExpression simplifiedExp =
-          simplifyExpressionRecursively(convertExpressionWithoutSideEffects(exp));
-      sideAssignmentStack.getAndResetConditionalExpressions();
-      sideAssignmentStack.getAndResetPostSideAssignments();
-      sideAssignmentStack.getAndResetPreSideAssignments();
-      sideAssignmentStack.leaveBlock();
-      return getConditionKind(simplifiedExp);
+      return getConditionKind(simplifyExpressionRecursively(convertAndDropSideEffects(exp)));
     }
+  }
+
+  /** Convert an expression only to inspect the result, without keeping its side effects. */
+  private CExpression convertAndDropSideEffects(IASTExpression exp) {
+    sideAssignmentStack.enterBlock();
+    CExpression result = convertExpressionWithoutSideEffects(exp);
+    sideAssignmentStack.getAndResetConditionalExpressions();
+    sideAssignmentStack.getAndResetPostSideAssignments();
+    sideAssignmentStack.getAndResetPreSideAssignments();
+    sideAssignmentStack.leaveBlock();
+    return result;
   }
 
   private boolean isZero(CExpression exp) {
@@ -798,12 +805,14 @@ class ASTConverter {
         return CNumericTypes.INT;
       }
 
+    } else if (e instanceof IASTConditionalExpression conditionalExpression) {
+      if (type instanceof CProblemType || hasUnresolvedName(e)) {
+        return typeOfConditionalExpression(conditionalExpression);
+      }
+
       // workaround for strange CDT behaviour
     } else if (type instanceof CProblemType) {
-      if (e instanceof IASTConditionalExpression iASTConditionalExpression) {
-        return typeConverter.convert(
-            iASTConditionalExpression.getNegativeResultExpression().getExpressionType());
-      } else if (e instanceof IGNUASTCompoundStatementExpression statementExpression) {
+      if (e instanceof IGNUASTCompoundStatementExpression statementExpression) {
         // manually ceck whether type of compundStatementExpression is void
         IASTStatement[] statements = statementExpression.getCompoundStatement().getStatements();
 
@@ -824,6 +833,70 @@ class ASTConverter {
       }
     }
     return type;
+  }
+
+  /**
+   * Check for a name that Eclipse cannot resolve, e.g., in a code fragment without its
+   * declarations. The type that Eclipse gives for an expression with such a name can be wrong.
+   */
+  private static boolean hasUnresolvedName(IASTExpression e) {
+    ASTVisitor visitor =
+        new ASTVisitor() {
+          {
+            shouldVisitNames = true;
+          }
+
+          @Override
+          public int visit(IASTName name) {
+            IBinding binding = name.resolveBinding();
+            return binding == null || binding instanceof IProblemBinding
+                ? PROCESS_ABORT
+                : PROCESS_CONTINUE;
+          }
+        };
+    return !e.accept(visitor);
+  }
+
+  /**
+   * Determine the type of a conditional expression from its converted operands (C11 § 6.5.15 (5)
+   * and (6)).
+   */
+  private CType typeOfConditionalExpression(IASTConditionalExpression e) {
+    // GNU C allows to omit the second operand: "a ?: b" is "a ? a : b"
+    IASTExpression positiveOperand =
+        e.getPositiveResultExpression() != null
+            ? e.getPositiveResultExpression()
+            : e.getLogicalConditionExpression();
+    IASTExpression negativeOperand = e.getNegativeResultExpression();
+    if (isVoid(positiveOperand) || isVoid(negativeOperand)) {
+      return CVoidType.VOID;
+    }
+
+    CExpression positive = convertAndDropSideEffects(positiveOperand);
+    CExpression negative = convertAndDropSideEffects(negativeOperand);
+    CType positiveType = positive.getExpressionType();
+    CType negativeType = negative.getExpressionType();
+    if (CTypes.isArithmeticType(positiveType) && CTypes.isArithmeticType(negativeType)) {
+      // The usual arithmetic conversions, which are the same for "+"
+      return buildBinaryExpression(positive, negative, BinaryOperator.PLUS).getExpressionType();
+    }
+    return negativeType instanceof CProblemType || isNullPointerConstant(negative)
+        ? positiveType
+        : negativeType;
+  }
+
+  private boolean isVoid(IASTExpression e) {
+    return typeConverter.convert(e.getExpressionType()).getCanonicalType() instanceof CVoidType;
+  }
+
+  /** Check for a null pointer constant, i.e., 0 or (void*)0 (C11 § 6.3.2.3 (3)). */
+  private boolean isNullPointerConstant(CExpression exp) {
+    if (exp instanceof CCastExpression cast
+        && cast.getExpressionType().getCanonicalType() instanceof CPointerType pointerType
+        && pointerType.getType() instanceof CVoidType) {
+      return isNullPointerConstant(cast.getOperand());
+    }
+    return isZero(exp);
   }
 
   private CIdExpression createTemporaryVariableWithoutInitializer(

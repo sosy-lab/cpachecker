@@ -28,6 +28,7 @@ import org.sosy_lab.cpachecker.cfa.ast.c.CLiteralExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
 import org.sosy_lab.cpachecker.cfa.types.MachineModel;
 import org.sosy_lab.cpachecker.cfa.types.c.CNumericTypes;
+import org.sosy_lab.cpachecker.cfa.types.c.CPointerType;
 import org.sosy_lab.cpachecker.cfa.types.c.CStorageClass;
 import org.sosy_lab.cpachecker.cfa.types.c.CType;
 import org.sosy_lab.cpachecker.cfa.types.c.CTypeQualifiers;
@@ -86,6 +87,34 @@ public class ASTConverterTest {
   @Test
   public void negationOfTypedefVariableHasItsPromotedType() throws Exception {
     assertThat(typeOfExpression("-x", UNSIGNED_CHAR_TYPEDEF)).isEqualTo(CNumericTypes.SIGNED_INT);
+  }
+
+  @Test
+  public void conditionalExpressionHasCommonTypeOfItsOperands() throws Exception {
+    assertThat(typeOfExpression("x ? x : 1", CNumericTypes.UNSIGNED_LONG_INT))
+        .isEqualTo(CNumericTypes.UNSIGNED_LONG_INT);
+    assertThat(typeOfExpression("x ? 1 : x", CNumericTypes.UNSIGNED_LONG_INT))
+        .isEqualTo(CNumericTypes.UNSIGNED_LONG_INT);
+    assertThat(typeOfExpression("x ? 5 : -1 * x", CNumericTypes.DOUBLE))
+        .isEqualTo(CNumericTypes.DOUBLE);
+    assertThat(typeOfExpression("x ? x : x", CNumericTypes.UNSIGNED_CHAR))
+        .isEqualTo(CNumericTypes.SIGNED_INT);
+  }
+
+  @Test
+  public void nestedConditionalExpressionHasCommonTypeOfItsOperands() throws Exception {
+    assertThat(
+            typeOfExpression(
+                "x >= 0 ? x / 2 : (x % 2 == 0 ? x / 2 : 1 + x / 2)", CNumericTypes.LONG_INT))
+        .isEqualTo(CNumericTypes.SIGNED_LONG_INT);
+  }
+
+  @Test
+  public void conditionalExpressionWithNullPointerHasPointerType() throws Exception {
+    assertThat(typeOfExpression("x ? x : 0", CPointerType.POINTER_TO_CHAR))
+        .isEqualTo(CPointerType.POINTER_TO_CHAR);
+    assertThat(typeOfExpression("x ? (void *) 0 : x", CPointerType.POINTER_TO_CHAR))
+        .isEqualTo(CPointerType.POINTER_TO_CHAR);
   }
 
   @Test
