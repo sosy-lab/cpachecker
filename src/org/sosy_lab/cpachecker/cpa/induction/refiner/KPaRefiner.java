@@ -72,7 +72,7 @@ import org.sosy_lab.java_smt.api.BooleanFormula;
 import org.sosy_lab.java_smt.api.SolverException;
 
 /**
- * The refiner of ReCEGAR. It refines one counterexample like native predicate analysis, and then
+ * The refiner of k-PA. It refines one counterexample like native predicate analysis, and then
  * decides per loop head with the heuristic of the paper: if the predicates mostly hold at single
  * visits, the abstractions move further apart; if almost no abstraction closes its loop, or if the
  * interpolation learned nothing, an induction step takes over. Predicates that occur in no
@@ -84,8 +84,8 @@ import org.sosy_lab.java_smt.api.SolverException;
  * abstraction as BMC does, make spurious induction steps longer as k-induction does instead of
  * interpolating them, and only refine where the predicates describe single visits.
  */
-@Options(prefix = "cpa.induction.refinement.recegar")
-public final class ReCegarRefiner extends InductionRefiner {
+@Options(prefix = "cpa.induction.refinement.kPa")
+public final class KPaRefiner extends InductionRefiner {
 
   @Option(
       secure = true,
@@ -108,7 +108,7 @@ public final class ReCegarRefiner extends InductionRefiner {
               + " abstractions apart. Otherwise, the refinement only adds the predicates.")
   private boolean moveApartForSingleVisits = true;
 
-  private final ReCegarStrategy strategy;
+  private final KPaStrategy strategy;
   private final ARGBasedRefiner predicateRefiner;
   private final AbstractionManager abstractionManager;
   private final LoopStructure loopStructure;
@@ -145,20 +145,20 @@ public final class ReCegarRefiner extends InductionRefiner {
   private final StatCounter startedInductions = new StatCounter("Loop heads that start induction");
   private final StatCounter droppedPredicates = new StatCounter("Dropped predicates");
 
-  private ReCegarRefiner(
+  private KPaRefiner(
       ConfigurableProgramAnalysis pCpa, LogManager pLogger, Configuration pConfig)
       throws InvalidConfigurationException {
     super(pCpa, pLogger, pConfig);
     pConfig.inject(this);
     abstractionManager = predicateCpa.getAbstractionManager();
     loopStructure = predicateCpa.getCfa().getLoopStructure().orElseThrow();
-    strategy = new ReCegarStrategy(pConfig, pLogger, predicateCpa.getPredicateManager(), solver);
+    strategy = new KPaStrategy(pConfig, pLogger, predicateCpa.getPredicateManager(), solver);
     predicateRefiner = new PredicateCPARefinerFactory(pCpa).create(strategy);
   }
 
   public static Refiner create(ConfigurableProgramAnalysis pCpa, LogManager pLogger)
       throws InvalidConfigurationException {
-    return new ReCegarRefiner(pCpa, pLogger, configurationOf(pCpa, ReCegarRefiner.class));
+    return new KPaRefiner(pCpa, pLogger, configurationOf(pCpa, KPaRefiner.class));
   }
 
   private static boolean hasInductionStart(ARGState pState) {
@@ -170,7 +170,7 @@ public final class ReCegarRefiner extends InductionRefiner {
       ARGReachedSet pReached, List<ARGState> pTargets, List<ARGState> pCutOffs)
       throws CPAException, InterruptedException, SolverException {
     if (!pCutOffs.isEmpty()) {
-      throw new CPAException("ReCEGAR needs a precision that describes all abstractions");
+      throw new CPAException("k-PA needs a precision that describes all abstractions");
     }
     List<ARGState> targets = pTargets;
     if (checkConcreteTargetsAsBmc) {
@@ -289,9 +289,9 @@ public final class ReCegarRefiner extends InductionRefiner {
 
   /**
    * The refinement strategy of native predicate analysis, whose update of the ARG applies the
-   * heuristic of ReCEGAR to the new precision.
+   * heuristic of k-PA to the new precision.
    */
-  private final class ReCegarStrategy extends PredicateAbstractionRefinementStrategy {
+  private final class KPaStrategy extends PredicateAbstractionRefinementStrategy {
 
     /** The abstraction states of the path that is refined. */
     private @Nullable List<ARGState> trace = null;
@@ -299,7 +299,7 @@ public final class ReCegarRefiner extends InductionRefiner {
     /** The predicates of the interpolants of that path. */
     private PredicatePrecision interpolantPredicates = PredicatePrecision.empty();
 
-    private ReCegarStrategy(
+    private KPaStrategy(
         Configuration pConfig,
         LogManager pLogger,
         PredicateAbstractionManager pPredicateManager,
@@ -383,7 +383,7 @@ public final class ReCegarRefiner extends InductionRefiner {
   }
 
   /**
-   * Decide k and the induction of every loop head (Alg. recegar-heuristic), drop the predicates
+   * Decide k and the induction of every loop head (the heuristic of k-PA), drop the predicates
    * that occur in no abstraction, and re-add the parents of the earliest state the change concerns.
    */
   private void applyHeuristic(
@@ -634,7 +634,7 @@ public final class ReCegarRefiner extends InductionRefiner {
     SetMultimap<ARGState, ARGState> next =
         ARGUtils.projectARG(
             (ARGState) pReached.getFirstState(),
-            ReCegarRefiner::successorsWithCoverage,
+            KPaRefiner::successorsWithCoverage,
             s -> getPredicateState(s).isAbstractionState());
     return from(SccFinder.findSCCs(next.keySet(), next::get))
         .filter(

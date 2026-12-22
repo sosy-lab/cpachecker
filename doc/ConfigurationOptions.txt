@@ -2428,23 +2428,23 @@ cpa.induction.refinement.kInduction.combineCases = false
 # checks them only before the step case, for all states at the bound.
 cpa.induction.refinement.kInduction.targetedBoundingAssertions = false
 
-# continue as BMC if no spurious counterexample can be blocked because an
-# interpolation failed, as the refiners of IMC and ISMC do
-cpa.induction.refinement.pdr.bmcFallback = false
-
 # check the targets whose paths contain no abstraction at a loop head with
 # one SAT query, as BMC does, and remove the unreachable ones without
 # interpolation
-cpa.induction.refinement.recegar.checkConcreteTargetsAsBmc = false
+cpa.induction.refinement.kPa.checkConcreteTargetsAsBmc = false
 
 # refine a spurious target of an induction step by interpolation. Otherwise,
 # the induction step gets longer, as in k-induction.
-cpa.induction.refinement.recegar.interpolateInductionSteps = true
+cpa.induction.refinement.kPa.interpolateInductionSteps = true
 
 # raise k at a loop head whose predicates mostly describe single visits,
 # which moves its abstractions apart. Otherwise, the refinement only adds the
 # predicates.
-cpa.induction.refinement.recegar.moveApartForSingleVisits = true
+cpa.induction.refinement.kPa.moveApartForSingleVisits = true
+
+# continue as BMC if no spurious counterexample can be blocked because an
+# interpolation failed, as the refiners of IMC and ISMC do
+cpa.induction.refinement.pdr.bmcFallback = false
 
 # explore nothing if no target location of the specification is reachable, as
 # native BMC, k-induction, IMC and ISMC do
