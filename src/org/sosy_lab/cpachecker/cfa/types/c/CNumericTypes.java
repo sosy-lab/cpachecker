@@ -75,6 +75,13 @@ public final class CNumericTypes {
       new CSimpleType(
           CTypeQualifiers.NONE, CBasicType.INT, false, false, false, true, false, false, true);
 
+  public static final CSimpleType INT128 =
+      new CSimpleType(
+          CTypeQualifiers.NONE, CBasicType.INT128, false, false, false, false, false, false, false);
+  public static final CSimpleType UNSIGNED_INT128 =
+      new CSimpleType(
+          CTypeQualifiers.NONE, CBasicType.INT128, false, false, false, true, false, false, false);
+
   public static final CSimpleType FLOAT =
       new CSimpleType(
           CTypeQualifiers.NONE, CBasicType.FLOAT, false, false, false, false, false, false, false);

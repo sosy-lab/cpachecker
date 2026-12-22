@@ -22,11 +22,14 @@ import org.sosy_lab.cpachecker.cfa.types.c.CNumericTypes;
 import org.sosy_lab.cpachecker.cfa.types.c.CSimpleType;
 import org.sosy_lab.java_smt.api.BitvectorFormula;
 import org.sosy_lab.java_smt.api.BooleanFormula;
+import org.sosy_lab.java_smt.api.FloatingPointNumber;
+import org.sosy_lab.java_smt.api.FloatingPointRoundingMode;
 import org.sosy_lab.java_smt.api.Formula;
 import org.sosy_lab.java_smt.api.FormulaType;
 import org.sosy_lab.java_smt.api.FunctionDeclaration;
 import org.sosy_lab.java_smt.api.FunctionDeclarationKind;
 import org.sosy_lab.java_smt.api.QuantifiedFormulaManager.Quantifier;
+import org.sosy_lab.java_smt.api.visitors.DefaultFormulaVisitor;
 import org.sosy_lab.java_smt.api.visitors.FormulaVisitor;
 
 /**
@@ -54,7 +57,8 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
           CNumericTypes.SHORT_INT,
           CNumericTypes.INT,
           CNumericTypes.LONG_INT,
-          CNumericTypes.LONG_LONG_INT);
+          CNumericTypes.LONG_LONG_INT,
+          CNumericTypes.INT128);
 
   /** The unsigned C types that we can use for casting a bitvector, cf. {@link #integerTypeOf}. */
   private static final ImmutableList<CSimpleType> UNSIGNED_TYPES =
@@ -63,7 +67,8 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
           CNumericTypes.UNSIGNED_SHORT_INT,
           CNumericTypes.UNSIGNED_INT,
           CNumericTypes.UNSIGNED_LONG_INT,
-          CNumericTypes.UNSIGNED_LONG_LONG_INT);
+          CNumericTypes.UNSIGNED_LONG_LONG_INT,
+          CNumericTypes.UNSIGNED_INT128);
 
   /**
    * Longer C code is not useful as invariant or predicate, and the C parser of CPAchecker cannot
@@ -126,6 +131,14 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
           FunctionDeclarationKind.BV_XOR,
           FunctionDeclarationKind.ITE);
 
+  /** Operations whose first operand is the rounding mode. */
+  private static final ImmutableSet<FunctionDeclarationKind> ROUNDING_OPS =
+      Sets.immutableEnumSet(
+          FunctionDeclarationKind.FP_ADD,
+          FunctionDeclarationKind.FP_SUB,
+          FunctionDeclarationKind.FP_MUL,
+          FunctionDeclarationKind.FP_DIV);
+
   private static final ImmutableSet<FunctionDeclarationKind> N_ARY_OPS =
       Sets.immutableEnumSet(
           FunctionDeclarationKind.AND,
@@ -180,6 +193,8 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
    *   <li>{@code #xFFFFFFFF} becomes {@code -1}
    *   <li>{@code #x0000000000000001} becomes {@code 1LL}
    *   <li>{@code true} becomes {@code 1}
+   *   <li>the {@code double} constant 0.5 becomes {@code 0.5}, and the {@code float} constant
+   *       {@code 0.5f}
    * </ul>
    */
   @Override
@@ -188,9 +203,15 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
 
     if (type.isBitvectorType() && pValue instanceof BigInteger value) {
       final int size = ((FormulaType.BitvectorType) type).getSize();
-      appendLiteral(interpretBitvectorValue(value, size), size);
+      return appendLiteral(interpretBitvectorValue(value, size), size);
+    } else if (pValue instanceof FloatingPointNumber value) {
+      return appendLiteral(value);
     } else if (pValue instanceof Boolean value) {
       builder.append(value ? "1" : "0");
+    } else if (pValue instanceof BigInteger value
+        && value.bitLength() > machineModel.getSizeofInBits(CNumericTypes.LONG_LONG_INT)) {
+      // no C literal can have this value
+      return false;
     } else {
       builder.append(pValue);
     }
@@ -240,13 +261,79 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
    * bitvector needs a suffix, for example as left operand of a shift: {@code (bvshl
    * #x0000000000000001 ll)} becomes {@code ( 1LL << ll )}.
    */
-  private void appendLiteral(BigInteger pValue, int pSize) {
+  private boolean appendLiteral(BigInteger pValue, int pSize) {
+    int longLongWidth = machineModel.getSizeofInBits(CNumericTypes.LONG_LONG_INT);
+    if (pSize > longLongWidth) {
+      return appendWideLiteral(pValue, pSize, longLongWidth);
+    }
     String suffix = literalSuffixOf(pSize);
     if (pValue.negate().equals(BigInteger.ONE.shiftLeft(pSize - 1)) && pSize >= intWidthInBits) {
       builder.append("( ( ").append(pValue.add(BigInteger.ONE)).append(suffix).append(" ) - 1 )");
     } else {
       builder.append(pValue).append(suffix);
     }
+    return true;
+  }
+
+  /**
+   * Appends the value of a bitvector that is wider than {@code long long}. C has no literal of such
+   * a type, so a value that does not fit into {@code long long} is composed of two literals. For
+   * example, 2^64 + 5 becomes {@code ( __int128 ) ( ( ( unsigned __int128 ) 1ULL << 64 ) | 5ULL )}.
+   *
+   * @return whether C has a type with the given bit-width
+   */
+  private boolean appendWideLiteral(BigInteger pValue, int pSize, int pLongLongWidth) {
+    Optional<CSimpleType> signedType = integerTypeOf(pSize, true);
+    if (signedType.isEmpty()) {
+      return false;
+    }
+    builder.append("( ").append(signedType.orElseThrow()).append(" ) ");
+    if (pValue.bitLength() < pLongLongWidth) {
+      return appendLiteral(pValue, pLongLongWidth);
+    }
+    BigInteger bits = pValue.mod(BigInteger.ONE.shiftLeft(pSize));
+    BigInteger lowerBits = bits.mod(BigInteger.ONE.shiftLeft(pLongLongWidth));
+    builder
+        .append("( ( ( ")
+        .append(integerTypeOf(pSize, false).orElseThrow())
+        .append(" ) ")
+        .append(bits.shiftRight(pLongLongWidth))
+        .append("ULL << ")
+        .append(pLongLongWidth)
+        .append(" ) | ")
+        .append(lowerBits)
+        .append("ULL )");
+    return true;
+  }
+
+  /**
+   * Appends a decimal literal, which C rounds to exactly the given value. The infinities and NaN
+   * have no literal, so they become a division by zero, e.g., {@code ( 1.0 / 0.0 )}.
+   *
+   * @return whether C has a literal of the type of the value
+   */
+  private boolean appendLiteral(FloatingPointNumber pValue) {
+    double value;
+    String digits;
+    String suffix;
+    if (pValue.isIEEE754SinglePrecision()) {
+      value = pValue.floatValue();
+      digits = Float.toString(pValue.floatValue());
+      suffix = "f";
+    } else if (pValue.isIEEE754DoublePrecision()) {
+      value = pValue.doubleValue();
+      digits = Double.toString(value);
+      suffix = "";
+    } else {
+      return false;
+    }
+    if (Double.isNaN(value) || Double.isInfinite(value)) {
+      String dividend = Double.isNaN(value) ? "0.0" : value > 0 ? "1.0" : "-1.0";
+      builder.append("( " + dividend + suffix + " / 0.0" + suffix + " )");
+    } else {
+      builder.append(digits).append(suffix);
+    }
+    return true;
   }
 
   /**
@@ -264,6 +351,17 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
   private Optional<CSimpleType> integerTypeOf(int pBitWidth, boolean pSigned) {
     return (pSigned ? SIGNED_TYPES : UNSIGNED_TYPES)
         .stream().filter(type -> machineModel.getSizeofInBits(type) == pBitWidth).findFirst();
+  }
+
+  /** Returns the C type of the given floating-point formula, if there is one. */
+  private Optional<CSimpleType> floatTypeOf(Formula pFloat) {
+    FormulaType<?> type = fmgr.getFormulaType(pFloat);
+    if (type.equals(FormulaType.getSinglePrecisionFloatingPointType())) {
+      return Optional.of(CNumericTypes.FLOAT);
+    } else if (type.equals(FormulaType.getDoublePrecisionFloatingPointType())) {
+      return Optional.of(CNumericTypes.DOUBLE);
+    }
+    return Optional.empty();
   }
 
   /**
@@ -391,10 +489,33 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
       case BV_CONCAT -> {
         return appendConcatenation(pF, pArgs);
       }
+      case FP_CASTTO_FP, BV_SCASTTO_FP -> {
+        return appendConversionToFloat(pF, pArgs, true);
+      }
+      case BV_UCASTTO_FP -> {
+        return appendConversionToFloat(pF, pArgs, false);
+      }
+      case FP_CASTTO_SBV -> {
+        return appendConversionToInteger(pF, pArgs, true);
+      }
+      case FP_CASTTO_UBV -> {
+        return appendConversionToInteger(pF, pArgs, false);
+      }
+      case FP_IS_NAN -> {
+        return appendIsNaN(pArgs.getFirst());
+      }
       default -> {
         return false;
       }
     }
+    List<Formula> operands = pArgs;
+    if (ROUNDING_OPS.contains(kind)) {
+      if (!roundsTo(pArgs.getFirst(), FloatingPointRoundingMode.NEAREST_TIES_TO_EVEN)) {
+        return false;
+      }
+      operands = pArgs.subList(1, pArgs.size());
+    }
+
     // all other operations do not interpret the sign bit themselves,
     // so their operands keep the signedness of the surrounding context
     bvSigned = SIGNED_OPS.contains(kind) || (signedCarryThrough && !UNSIGNED_OPS.contains(kind));
@@ -403,7 +524,7 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
     // operands as unsigned numbers need an explicit cast.
     String cast = "";
     if (UNSIGNED_OPS.contains(kind)) {
-      Optional<CSimpleType> unsignedType = integerTypeOf(bitWidthOf(pArgs.getFirst()), false);
+      Optional<CSimpleType> unsignedType = integerTypeOf(bitWidthOf(operands.getFirst()), false);
       if (unsignedType.isEmpty()) {
         // there is no C type with the bit-width of the operands
         return false;
@@ -413,46 +534,46 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
 
     int start = builder.length();
     builder.append("( ");
-    if (pArgs.size() == 3 && pFunctionDeclaration.getKind() == FunctionDeclarationKind.ITE) {
-      if (!fmgr.visit(pArgs.getFirst(), this)) {
+    if (operands.size() == 3 && pFunctionDeclaration.getKind() == FunctionDeclarationKind.ITE) {
+      if (!fmgr.visit(operands.getFirst(), this)) {
         return false;
       }
       builder.append(" ? ");
-      if (!fmgr.visit(pArgs.get(1), this)) {
+      if (!fmgr.visit(operands.get(1), this)) {
         return false;
       }
       builder.append(" : ");
-      if (!fmgr.visit(pArgs.get(2), this)) {
+      if (!fmgr.visit(operands.get(2), this)) {
         return false;
       }
-    } else if (pArgs.size() == 1 && UNARY_OPS.contains(kind)) {
+    } else if (operands.size() == 1 && UNARY_OPS.contains(kind)) {
       builder.append(op).append(" ");
-      if (!fmgr.visit(pArgs.getFirst(), this)) {
+      if (!fmgr.visit(operands.getFirst(), this)) {
         return false;
       }
     } else if (N_ARY_OPS.contains(kind)) {
-      for (int i = 0; i < pArgs.size(); i++) {
-        if (!fmgr.visit(pArgs.get(i), this)) {
+      for (int i = 0; i < operands.size(); i++) {
+        if (!fmgr.visit(operands.get(i), this)) {
           return false;
         }
-        if (i != pArgs.size() - 1) {
+        if (i != operands.size() - 1) {
           builder.append(" ").append(op).append(" ");
         }
       }
-    } else if (pArgs.size() == 2) {
+    } else if (operands.size() == 2) {
       builder.append(cast);
-      if (!fmgr.visit(pArgs.getFirst(), this)) {
+      if (!fmgr.visit(operands.getFirst(), this)) {
         return false;
       }
       builder.append(" ").append(op).append(" ").append(cast);
-      if (!fmgr.visit(pArgs.get(1), this)) {
+      if (!fmgr.visit(operands.get(1), this)) {
         return false;
       }
     } else {
       throw new AssertionError(
           String.format(
               "Function call '%s' with unexpected number of arguments: %s",
-              pFunctionDeclaration.getName(), pArgs));
+              pFunctionDeclaration.getName(), operands));
     }
     builder.append(" )");
 
@@ -488,6 +609,79 @@ public final class FormulaToCVisitor implements FormulaVisitor<Boolean> {
       return true;
     }
     return convertToBitWidth(start, bitWidth, isReadAsSigned(bitWidth));
+  }
+
+  /** Whether the given operand of an operation is the given rounding mode. */
+  private boolean roundsTo(Formula pRoundingMode, FloatingPointRoundingMode pExpected) {
+    return fmgr.visit(
+        pRoundingMode,
+        new DefaultFormulaVisitor<>() {
+          @Override
+          protected Boolean visitDefault(Formula pF) {
+            return false;
+          }
+
+          @Override
+          public Boolean visitConstant(Formula pF, Object pValue) {
+            return pValue == pExpected;
+          }
+        });
+  }
+
+  /**
+   * Appends the conversion of a number to a floating-point type. C rounds to the nearest value:
+   *
+   * <ul>
+   *   <li>{@code ((_ to_fp 11 53) RNE f)} becomes {@code ( double ) f}
+   *   <li>{@code ((_ to_fp 11 53) RNE x)} becomes {@code ( double ) ( int ) x}
+   *   <li>{@code ((_ to_fp_unsigned 11 53) RNE x)} becomes {@code ( double ) ( unsigned int ) x}
+   * </ul>
+   */
+  private boolean appendConversionToFloat(
+      Formula pConversion, List<Formula> pArguments, boolean pSigned) {
+    Optional<CSimpleType> type = floatTypeOf(pConversion);
+    if (type.isEmpty()
+        || pArguments.size() != 2
+        || !roundsTo(pArguments.getFirst(), FloatingPointRoundingMode.NEAREST_TIES_TO_EVEN)) {
+      return false;
+    }
+    Formula operand = pArguments.get(1);
+    builder.append("( ").append(type.orElseThrow()).append(" ) ");
+    return fmgr.getFormulaType(operand).isBitvectorType()
+        ? appendValueOf(operand, pSigned)
+        : floatTypeOf(operand).isPresent() && fmgr.visit(operand, this);
+  }
+
+  /**
+   * Appends the conversion of a floating-point number to an integer, for which C rounds towards
+   * zero: {@code ((_ fp.to_sbv 32) RTZ d)} becomes {@code ( int ) d}, and {@code ((_ fp.to_ubv 32)
+   * RTZ d)} becomes {@code ( int ) ( unsigned int ) d}.
+   */
+  private boolean appendConversionToInteger(
+      Formula pConversion, List<Formula> pArguments, boolean pSigned) {
+    if (pArguments.size() != 2
+        || !roundsTo(pArguments.getFirst(), FloatingPointRoundingMode.TOWARD_ZERO)) {
+      return false;
+    }
+    int start = builder.length();
+    int bitWidth = bitWidthOf(pConversion);
+    if (integerTypeOf(bitWidth, pSigned).isEmpty() || !fmgr.visit(pArguments.get(1), this)) {
+      return false;
+    }
+    return convertToBitWidth(start, bitWidth, pSigned)
+        && (pSigned == isReadAsSigned(bitWidth)
+            || convertToBitWidth(start, bitWidth, isReadAsSigned(bitWidth)));
+  }
+
+  /** Appends a comparison that only holds for NaN: {@code ( d != d )}. */
+  private boolean appendIsNaN(Formula pFloat) {
+    int start = builder.length();
+    if (!fmgr.visit(pFloat, this)) {
+      return false;
+    }
+    String operand = builder.substring(start);
+    builder.insert(start, "( ").append(" != ").append(operand).append(" )");
+    return true;
   }
 
   /**
