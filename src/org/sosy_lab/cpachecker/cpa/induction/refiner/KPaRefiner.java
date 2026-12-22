@@ -145,8 +145,7 @@ public final class KPaRefiner extends InductionRefiner {
   private final StatCounter startedInductions = new StatCounter("Loop heads that start induction");
   private final StatCounter droppedPredicates = new StatCounter("Dropped predicates");
 
-  private KPaRefiner(
-      ConfigurableProgramAnalysis pCpa, LogManager pLogger, Configuration pConfig)
+  private KPaRefiner(ConfigurableProgramAnalysis pCpa, LogManager pLogger, Configuration pConfig)
       throws InvalidConfigurationException {
     super(pCpa, pLogger, pConfig);
     pConfig.inject(this);
@@ -383,8 +382,8 @@ public final class KPaRefiner extends InductionRefiner {
   }
 
   /**
-   * Decide k and the induction of every loop head (the heuristic of k-PA), drop the predicates
-   * that occur in no abstraction, and re-add the parents of the earliest state the change concerns.
+   * Decide k and the induction of every loop head (the heuristic of k-PA), drop the predicates that
+   * occur in no abstraction, and re-add the parents of the earliest state the change concerns.
    */
   private void applyHeuristic(
       ARGReachedSet pReached,
