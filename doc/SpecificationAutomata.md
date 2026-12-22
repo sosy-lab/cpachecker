@@ -77,7 +77,7 @@ _Assertions_ ::= _Assertion_ _Assertions_ |
 
 _Assertion_ ::= **ASSERT** _Bool_
 
-_Assume_ ::= **ASSUME** CURLYEXPR |
+_Assume_ ::= **ASSUME** CURLYEXPR | **ASSUME** STRING\_LITERAL CURLYEXPR |
 
 _Actions_ ::= _Action_ _Actions_ |
 
@@ -303,6 +303,9 @@ The automaton actions may not be specified on automaton transition.
 If trigger is evaluated as true and assertion holds for an automaton transition, then transition to the other automaton state will be created on transfer relation computation, but it may contain additional assumption (the _Assume_ section):
 
 `ASSUME {expr_1; expr_2; ...; expr_n}`, where `n>=1`, `expr_i` is a C-expression.
+
+The variables of an expression are looked up in the whole program, so a local variable is only found if no other function has a variable with this name.
+With `ASSUME "f" {expr_1; ...; expr_n}`, they are looked up in the function `f` first. There, a variable that hides another one has its name of the CFA, e.g., `i__1`.
 
 This assumption represent a conjunction of `expr_i` C-expressions, which are evaluated by other CPAs in general case.
 

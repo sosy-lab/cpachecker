@@ -1210,9 +1210,10 @@ public class ARGUtils {
 
     if (pCFAEdgeWithAssignments != null) {
       String code = pCFAEdgeWithAssignments.getAsCode();
+      String function = pCFAEdgeWithAssignments.getCFAEdge().getPredecessor().getFunctionName();
 
       if (!code.isEmpty()) {
-        sb.append("ASSUME {" + code + "} ");
+        sb.append("ASSUME \"" + function + "\" {" + code + "} ");
       }
     }
   }

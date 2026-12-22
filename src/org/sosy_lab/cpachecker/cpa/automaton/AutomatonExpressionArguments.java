@@ -322,13 +322,7 @@ final class AutomatonExpressionArguments {
     SubstitutingCAstNodeVisitor visitor = new SubstitutingCAstNodeVisitor(this::findSubstitute);
     for (AExpression expr : pAssumptions) {
       if ((expr instanceof CExpression cExpression)) {
-        CExpression substitutedExpr = (CExpression) cExpression.accept(visitor);
-        if (substitutedExpr.getExpressionType() instanceof CProblemType) {
-          logger.log(
-              Level.WARNING,
-              "Type of automaton assumption '" + substitutedExpr + "' cannot be evaluated");
-        }
-        builder.add(substitutedExpr);
+        builder.add((CExpression) cExpression.accept(visitor));
       } else {
         logger.log(Level.WARNING, "could not instantiate transition assumption");
         builder.add(expr);

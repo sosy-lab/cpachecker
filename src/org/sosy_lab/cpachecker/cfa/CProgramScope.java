@@ -284,6 +284,26 @@ public class CProgramScope implements Scope {
   }
 
   /**
+   * Copies the given program scope but with the given index of the variables by qualified name.
+   *
+   * @param pScope the old scope.
+   * @param pQualifiedDeclarations the variables by the qualified name to look them up.
+   */
+  private CProgramScope(
+      CProgramScope pScope, Multimap<String, CSimpleDeclaration> pQualifiedDeclarations) {
+    variableNames = pScope.variableNames;
+    simpleDeclarations = pScope.simpleDeclarations;
+    functionDeclarations = pScope.functionDeclarations;
+    qualifiedDeclarations = pQualifiedDeclarations;
+    qualifiedTypes = pScope.qualifiedTypes;
+    qualifiedTypeDefs = pScope.qualifiedTypeDefs;
+    retValDeclarations = pScope.retValDeclarations;
+    uses = pScope.uses;
+    functionName = pScope.functionName;
+    locationDescriptor = pScope.locationDescriptor;
+  }
+
+  /**
    * Creates an object of this class.
    *
    * <p>When a single or a block of statements is supposed to be parsed, first a CFA for the whole
@@ -541,6 +561,20 @@ public class CProgramScope implements Scope {
                         || declaration instanceof CParameterDeclaration)
                     || retValDeclarations.containsValue(declaration))
         .withAdditionalDeclarations(pVariablesInScope);
+  }
+
+  /**
+   * Create a CProgramScope that looks up a variable by its name in the CFA, which is unique in its
+   * function, instead of its name in the input program. The names differ for a variable that hides
+   * another one, e.g., i__1 instead of i.
+   */
+  public CProgramScope withNamesOfCfa() {
+    return new CProgramScope(
+        this,
+        // A type has no qualified name
+        from(qualifiedDeclarations.values())
+            .filter(not(instanceOf(CTypeDeclaration.class)))
+            .index(CSimpleDeclaration::getQualifiedName));
   }
 
   /**
