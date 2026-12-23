@@ -87,9 +87,6 @@ final class PredicateProvider {
    */
   public Set<AbstractionPredicate> getPredicates(AbstractState pFullState)
       throws CPATransferException {
-    // Insertion-ordered: the predicates are passed on to the abstraction in this order, and the
-    // hash code of a predicate can be the address of a solver term (with symbolic regions), so a
-    // HashSet would make the abstraction formulas nondeterministic.
     Set<AbstractionPredicate> result = new LinkedHashSet<>();
 
     if (strengthenWithReusedAbstractions) {

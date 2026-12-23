@@ -17,14 +17,8 @@ import org.sosy_lab.cpachecker.util.predicates.smt.FormulaManagerView;
 import org.sosy_lab.java_smt.api.BooleanFormula;
 
 /**
- * Sorts formulas into an order that only depends on the formulas, so that the same formulas in any
- * order are combined into the same formula, and that is the same in every run.
- *
- * <p>The hash code of a formula is not suitable: for some solvers, e.g., MathSAT, it is derived
- * from the address of the term in native memory, which differs from run to run. Instead, the
- * formulas are sorted by the hash code of their SMT-LIB representation. That representation shares
- * common subterms, so it is linear in the size of the formula, and it is computed only once per
- * formula and stored until {@link #clear()}. Formulas with the same key keep their order.
+ * Sorts formulas by a key that depends only on the formula, so that the order is the same in every
+ * run. Keys are cached until {@link #clear()}.
  */
 final class FormulaOrder {
 

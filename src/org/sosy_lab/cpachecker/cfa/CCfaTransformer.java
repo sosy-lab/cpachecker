@@ -16,8 +16,8 @@ import com.google.common.graph.EndpointPair;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -143,9 +143,6 @@ public final class CCfaTransformer {
     private final BiFunction<CFAEdge, CAstNode, CAstNode> cfaEdgeAstNodeSubstitution;
     private final BiFunction<CFANode, CAstNode, CAstNode> cfaNodeAstNodeSubstitution;
 
-    // Insertion-ordered: the edges of the new CFA are created by iterating these nodes, and
-    // CFANode uses identity hash codes, so a HashMap would make the order of entering and leaving
-    // edges, and thus every analysis on the new CFA, nondeterministic.
     private final Map<CFANode, CFANode> oldNodeToNewNode;
     private final Map<CFAEdge, CFAEdge> oldEdgeToNewEdge;
 
@@ -159,8 +156,8 @@ public final class CCfaTransformer {
       cfaEdgeAstNodeSubstitution = pCfaEdgeAstNodeSubstitution;
       cfaNodeAstNodeSubstitution = pCfaNodeAstNodeSubstitution;
 
-      oldNodeToNewNode = new LinkedHashMap<>();
-      oldEdgeToNewEdge = new LinkedHashMap<>();
+      oldNodeToNewNode = new HashMap<>();
+      oldEdgeToNewEdge = new HashMap<>();
     }
 
     private CFunctionDeclaration newFunctionDeclaration(CFANode pOldNode) {
@@ -503,12 +500,7 @@ public final class CCfaTransformer {
       }
     }
 
-    /**
-     * Returns the edges of the graph that leave a node of the new CFA, in the order they were added
-     * to the graph. Iterating the edges of each node instead would follow the hash order of the
-     * network, which depends on identity hash codes and makes the order of entering and leaving
-     * edges in the new CFA nondeterministic.
-     */
+    /** Returns the edges leaving nodes of the new CFA, in insertion order. */
     private ImmutableList<CFAEdge> edgesFromNewNodes() {
       return graph.edges().stream()
           .filter(edge -> oldNodeToNewNode.containsKey(graph.incidentNodes(edge).nodeU()))
@@ -555,7 +547,6 @@ public final class CCfaTransformer {
 
         newNodes.put(functionName, newNode);
 
-        // The network stores adjacent nodes in hash order, which depends on identity hash codes.
         for (CFANode adjacentNode : ImmutableList.sortedCopyOf(graph.adjacentNodes(oldNode))) {
           if (waitlisted.add(adjacentNode)) {
             waitlist.add(adjacentNode);

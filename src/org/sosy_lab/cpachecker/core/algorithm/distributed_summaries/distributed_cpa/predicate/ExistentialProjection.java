@@ -99,7 +99,6 @@ final class ExistentialProjection {
    */
   private final Map<BooleanFormula, ImmutableSet<String>> conjunctSymbols = new HashMap<>();
 
-  /** Orders conjuncts and disjuncts; forgets its keys after each call, like the symbols above. */
   private final FormulaOrder order;
 
   ExistentialProjection(Solver pSolver) {

@@ -51,9 +51,7 @@ public final class DssBlockAnalyses {
    * so several states of one reached set can be equal without being the same state. The predecessor
    * is a back-pointer to one specific state, and only identity preserves that.
    *
-   * <p>The groups keep the order of {@code states}, i.e., of the reached set. Iterating an {@link
-   * IdentityHashMap} instead would advance the block-end states in an order that depends on
-   * identity hash codes, which makes the analysis nondeterministic.
+   * <p>The groups keep the order of {@code states}.
    */
   private static ListMultimap<Wrapper<BlockState>, AbstractState> sortGhostStatesByPredecessor(
       List<AbstractState> states) {
