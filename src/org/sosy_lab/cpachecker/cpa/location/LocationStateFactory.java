@@ -9,8 +9,8 @@
 package org.sosy_lab.cpachecker.cpa.location;
 
 import static com.google.common.base.Preconditions.checkNotNull;
+import static com.google.common.base.Verify.verify;
 
-import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableSortedSet;
 import java.util.Collection;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,9 +27,12 @@ import org.sosy_lab.cpachecker.cpa.location.LocationState.BackwardsLocationState
 @Options(prefix = "cpa.location")
 public class LocationStateFactory {
 
-  private final LocationState[] states;
-  // Thread-cloned nodes are created after the initial CFA has been indexed above.
-  private final ConcurrentMap<CFANode, LocationState> threadCloneStates = new ConcurrentHashMap<>();
+  // States are created when they are first requested. Some analyses create many location CPAs for
+  // the same CFA, each of which only reaches a small part of it, for example the block analyses of
+  // distributed summary synthesis.
+  private final ConcurrentMap<CFANode, LocationState> states = new ConcurrentHashMap<>();
+  private final ImmutableSortedSet<CFANode> allNodes;
+  private final int maxNodeNumber;
 
   private final AnalysisDirection locationType;
 
@@ -46,40 +49,30 @@ public class LocationStateFactory {
     config.inject(this);
     locationType = checkNotNull(pLocationType);
 
-    ImmutableSortedSet<CFANode> allNodes;
     Collection<CFANode> tmpNodes = pCfa.nodes();
     if (tmpNodes instanceof ImmutableSortedSet) {
       allNodes = (ImmutableSortedSet<CFANode>) tmpNodes;
     } else {
       allNodes = ImmutableSortedSet.copyOf(tmpNodes);
     }
-
-    int maxNodeNumber = allNodes.getLast().getNodeNumber();
-    states = new LocationState[maxNodeNumber + 1];
-    for (CFANode node : allNodes) {
-      LocationState state = createLocationState(node);
-      states[node.getNodeNumber()] = state;
-    }
+    maxNodeNumber = allNodes.getLast().getNodeNumber();
   }
 
   public LocationState getState(CFANode node) {
-    if (checkNotNull(node).getCloneThreadId().isPresent()) {
-      return threadCloneStates.computeIfAbsent(node, this::createLocationState);
-    }
-
+    // Thread-cloned nodes and nodes with a number outside of the range of the CFA are created after
+    // the CFA and are thus not part of it. All other nodes must be in the CFA.
     int nodeNumber = checkNotNull(node).getNodeNumber();
+    verify(
+        node.getCloneThreadId().isPresent()
+            || nodeNumber < 0
+            || nodeNumber > maxNodeNumber
+            || allNodes.contains(node),
+        "LocationState for CFANode %s in function %s requested,"
+            + " but this node is not part of the current CFA.",
+        node,
+        node.getFunctionName());
 
-    if (nodeNumber >= 0 && nodeNumber < states.length) {
-      return Preconditions.checkNotNull(
-          states[nodeNumber],
-          "LocationState for CFANode %s in function %s requested,"
-              + " but this node is not part of the current CFA.",
-          node,
-          node.getFunctionName());
-
-    } else {
-      return createLocationState(node);
-    }
+    return states.computeIfAbsent(node, this::createLocationState);
   }
 
   private LocationState createLocationState(CFANode node) {
