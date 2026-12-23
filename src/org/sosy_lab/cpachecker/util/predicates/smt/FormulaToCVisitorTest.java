@@ -9,9 +9,11 @@
 package org.sosy_lab.cpachecker.util.predicates.smt;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.TruthJUnit.assume;
 
 import com.google.common.collect.ImmutableList;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+import java.math.BigInteger;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
@@ -32,6 +34,7 @@ import org.sosy_lab.cpachecker.util.test.TestCfaUtils;
 import org.sosy_lab.java_smt.SolverContextFactory.Solvers;
 import org.sosy_lab.java_smt.api.BitvectorFormula;
 import org.sosy_lab.java_smt.api.BooleanFormula;
+import org.sosy_lab.java_smt.api.FormulaType;
 
 /**
  * Tests for {@link FormulaToCVisitor}. Every test is a round trip C -> SMT -> C: the formula of a C
@@ -46,7 +49,8 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
 
   /** The variables that the C expressions of the tests may use. */
   private static final String DECLARATIONS =
-      "int x; int y; unsigned int u; long long ll; signed char c; unsigned char uc; char ch;";
+      "int x; int y; unsigned int u; long long ll; signed char c; unsigned char uc; char ch;"
+          + " __int128 w; unsigned __int128 uw; float f; float g; double d;";
 
   @Parameters(name = "{0} {1}")
   public static ImmutableList<Object[]> getAllSolversAndMachineModels() {
@@ -407,5 +411,90 @@ public class FormulaToCVisitorTest extends SolverViewBasedTest0 {
     BitvectorFormula c = variable("c", 8);
     assertTranslationPreservesMeaning(
         bvmgrv.lessThan(bvmgrv.add(c, bvmgrv.makeBitvector(8, 1)), c, true));
+  }
+
+  @Test
+  public void roundTripFloatConstants() throws Exception {
+    requireFloats();
+    for (String constant :
+        ImmutableList.of("1.0", "-0.1", "1e300", "4.9e-324", "0.0", "1.0 / 0.0", "-1.0 / 0.0")) {
+      assertRoundTrip("d < " + constant);
+    }
+    assertRoundTrip("f >= 0.1f");
+  }
+
+  @Test
+  public void translateFloatConstants() throws Exception {
+    requireFloats();
+    assertThat(toCExpression(toFormula("d < 0.5"))).isEqualTo("( d < 0.5 )");
+    assertThat(toCExpression(toFormula("f < 0.5f"))).isEqualTo("( f < 0.5f )");
+  }
+
+  @Test
+  public void roundTripFloatArithmetic() throws Exception {
+    requireFloats();
+    assertRoundTrip("f + g > 1.5f");
+    assertRoundTrip("f - g < f * 2.0f");
+    assertRoundTrip("-d / 3.0 < 1.0");
+  }
+
+  @Test
+  public void roundTripConversionsOfFloats() throws Exception {
+    requireFloats();
+    assertRoundTrip("(double) f < 0.1");
+    assertRoundTrip("(float) d < 0.1f");
+    assertRoundTrip("d < x");
+    assertRoundTrip("d < u");
+    assertRoundTrip("f < c");
+    assertRoundTrip("(int) d < x");
+    assertRoundTrip("(long long) d == ll");
+  }
+
+  @Test
+  public void roundTripNaN() throws Exception {
+    requireFloats();
+    assertTranslationPreservesMeaning(
+        mgrv.getFloatingPointFormulaManager()
+            .isNaN(
+                mgrv.getFloatingPointFormulaManager()
+                    .makeVariable("main::d", FormulaType.getDoublePrecisionFloatingPointType())));
+  }
+
+  private void requireInt128() {
+    requireBitvectors();
+    assume()
+        .withMessage("CVC4 cannot create large bitvectors, and Princess has integer literals")
+        .that(solverToUse)
+        .isNoneOf(Solvers.CVC4, Solvers.PRINCESS);
+  }
+
+  @Test
+  public void rejectIntegerWithMoreThan64Bits() {
+    requireIntegers();
+    BooleanFormula formula =
+        imgr.equal(imgr.makeVariable("x"), imgr.makeNumber(BigInteger.TWO.pow(100)));
+    assertThat(mgrv.visit(formula, new FormulaToCVisitor(mgrv, Function.identity(), machineModel)))
+        .isFalse();
+  }
+
+  /** C has no literal of 128 bits. */
+  @Test
+  public void roundTripLiteralWithMoreThan64Bits() throws Exception {
+    requireInt128();
+    String literal = "(((unsigned __int128) 137438953471ULL << 64) | 18446744073709551615ULL)";
+    assertRoundTrip("uw == " + literal);
+    assertRoundTrip("uw < " + literal);
+    assertRoundTrip("w < - (__int128) " + literal);
+    assertThat(toCExpression(toFormula("uw == " + literal))).doesNotContainMatch("[0-9]{21}");
+  }
+
+  @Test
+  public void roundTripOperationsOnInt128() throws Exception {
+    requireInt128();
+    assertRoundTrip("w < 5");
+    assertRoundTrip("w == -5");
+    assertRoundTrip("uw > u");
+    assertRoundTrip("w + ll < x");
+    assertRoundTrip("(int) (uw >> 100) == x");
   }
 }
