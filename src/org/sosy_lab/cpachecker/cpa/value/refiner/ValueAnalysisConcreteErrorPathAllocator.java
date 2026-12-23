@@ -56,6 +56,9 @@ public class ValueAnalysisConcreteErrorPathAllocator
 
   private static final String MEMORY_NAME = "Value_Analysis_Heap";
 
+  /** Large enough that there is no variable in the memory behind a null pointer. */
+  private static final Address FIRST_ADDRESS = Address.valueOf(BigInteger.valueOf(0x10000000));
+
   private final MachineModel machineModel;
 
   public ValueAnalysisConcreteErrorPathAllocator(
@@ -202,8 +205,7 @@ public class ValueAnalysisConcreteErrorPathAllocator
     Map<LeftHandSide, Address> result =
         Maps.newHashMapWithExpectedSize(pMemoryLocationsInPath.size());
 
-    // Start with Address 0
-    Address nextAddressToBeAssigned = Address.valueOf(BigInteger.ZERO);
+    Address nextAddressToBeAssigned = FIRST_ADDRESS;
 
     for (IDExpression variable : pMemoryLocationsInPath.keySet()) {
       result.put(variable, nextAddressToBeAssigned);
