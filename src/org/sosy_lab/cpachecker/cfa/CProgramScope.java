@@ -118,27 +118,8 @@ public class CProgramScope implements Scope {
     return false;
   }
 
-  private static String getName(CSimpleDeclaration pDeclaration) {
-    String result = pDeclaration.getName();
-    if (result != null) {
-      return result;
-    }
-    if (pDeclaration instanceof CComplexTypeDeclaration complexTypeDeclaration) {
-      CComplexType complexType = complexTypeDeclaration.getType();
-      if (complexType != null
-          && complexType.getName() != null
-          && complexType.getQualifiedName() != null) {
-        return complexType.getName();
-      }
-    }
-    throw new AssertionError("Cannot extract a name.");
-  }
-
   private static String getOriginalQualifiedName(CSimpleDeclaration pDeclaration) {
     String name = pDeclaration.getName();
-    if (name == null) {
-      return getComplexDeclarationName(pDeclaration);
-    }
     String originalName = pDeclaration.getOrigName();
     String qualifiedName = pDeclaration.getQualifiedName();
     if (name.equals(originalName)) {
@@ -146,24 +127,6 @@ public class CProgramScope implements Scope {
     }
     assert qualifiedName.endsWith(name);
     return qualifiedName.substring(0, qualifiedName.length() - name.length()) + originalName;
-  }
-
-  private static String getComplexDeclarationName(CSimpleDeclaration pDeclaration) {
-    if (pDeclaration instanceof CComplexTypeDeclaration cComplexTypeDeclaration) {
-      CComplexType complexType = cComplexTypeDeclaration.getType();
-      if (complexType != null) {
-        String name = complexType.getName();
-        String originalName = complexType.getOrigName();
-        String qualifiedName = complexType.getQualifiedName();
-        if (name.equals(originalName)) {
-          return qualifiedName;
-        }
-        assert qualifiedName.endsWith(name);
-
-        return qualifiedName.substring(0, qualifiedName.length() - name.length()) + originalName;
-      }
-    }
-    throw new AssertionError("Cannot extract a name.");
   }
 
   @SuppressFBWarnings("SS_SHOULD_BE_STATIC") // TODO should this be implemented or removed?
@@ -237,12 +200,12 @@ public class CProgramScope implements Scope {
     variableNames =
         ImmutableSet.<String>builder()
             .addAll(pScope.variableNames)
-            .addAll(from(pAdditionalDeclarations).transform(CProgramScope::getName))
+            .addAll(from(pAdditionalDeclarations).transform(CSimpleDeclaration::getName))
             .build();
     simpleDeclarations =
         ImmutableListMultimap.<String, CSimpleDeclaration>builder()
             .putAll(pScope.simpleDeclarations)
-            .putAll(Multimaps.index(pAdditionalDeclarations, CProgramScope::getName))
+            .putAll(Multimaps.index(pAdditionalDeclarations, CSimpleDeclaration::getName))
             .build();
     qualifiedDeclarations =
         ImmutableListMultimap.<String, CSimpleDeclaration>builder()
@@ -337,9 +300,13 @@ public class CProgramScope implements Scope {
         FluentIterable.from(
             Iterables.concat(nonFunctionDcls, artificialRetValDeclarations.values()));
 
-    variableNames = nonFunctionDcls.transform(CProgramScope::getName).toSet();
+    // The name of a type, e.g., the tag of a struct, does not denote a variable
+    FluentIterable<CSimpleDeclaration> variableDcls =
+        nonFunctionDcls.filter(not(instanceOf(CTypeDeclaration.class)));
 
-    qualifiedDeclarations = extractQualifiedDeclarations(nonFunctionDcls);
+    variableNames = variableDcls.transform(CSimpleDeclaration::getName).toSet();
+
+    qualifiedDeclarations = extractQualifiedDeclarations(variableDcls);
 
     uses = extractVarUseLocations(nodes);
 
@@ -615,9 +582,9 @@ public class CProgramScope implements Scope {
   }
 
   private static Multimap<String, CSimpleDeclaration> extractQualifiedDeclarations(
-      FluentIterable<CSimpleDeclaration> pNonFunctionDcls) {
+      FluentIterable<CSimpleDeclaration> pVariableDcls) {
     Multimap<String, CSimpleDeclaration> qualifiedDeclarationsMultiMap =
-        pNonFunctionDcls.index(CProgramScope::getOriginalQualifiedName);
+        pVariableDcls.index(CProgramScope::getOriginalQualifiedName);
     return Multimaps.transformValues(
         qualifiedDeclarationsMultiMap,
         v -> {
@@ -691,7 +658,7 @@ public class CProgramScope implements Scope {
 
   private static Multimap<String, CSimpleDeclaration> extractSimpleDeclarations(
       Multimap<String, CSimpleDeclaration> pQualifiedDeclarations) {
-    return Multimaps.index(pQualifiedDeclarations.values(), CProgramScope::getName);
+    return Multimaps.index(pQualifiedDeclarations.values(), CSimpleDeclaration::getName);
   }
 
   private static Iterable<AAstNode> getAstNodesFromCfaEdge(CFAEdge pEdge) {
