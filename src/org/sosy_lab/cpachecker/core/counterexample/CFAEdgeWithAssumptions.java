@@ -15,8 +15,11 @@ import java.util.Objects;
 import java.util.Set;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.sosy_lab.cpachecker.cfa.ast.AExpressionStatement;
+import org.sosy_lab.cpachecker.cfa.ast.c.CExpression;
 import org.sosy_lab.cpachecker.cfa.ast.c.CExpressionStatement;
+import org.sosy_lab.cpachecker.cfa.ast.c.CIdExpression;
 import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
+import org.sosy_lab.cpachecker.util.CFAUtils;
 
 /**
  * Contains assumptions {@link AExpressionStatement} for a given statement, which is represented as
@@ -75,7 +78,8 @@ public class CFAEdgeWithAssumptions {
   }
 
   /**
-   * Represents the concrete assumptions this edge as C Code that can be parsed.
+   * Represents the concrete assumptions this edge as C Code that can be parsed. A variable has its
+   * name in the CFA, because several variables of a function can have the same original name.
    *
    * @return C Code that represents the concrete assumptions of this edge.
    */
@@ -89,7 +93,14 @@ public class CFAEdgeWithAssumptions {
 
     for (AExpressionStatement expressionStmt : expressionStmts) {
       if (expressionStmt instanceof CExpressionStatement cExpressionStatement) {
-        result.append(cExpressionStatement.accept(CStatementToOriginalCodeVisitor.INSTANCE));
+        CExpression expression = cExpressionStatement.getExpression();
+        CExpressionToOriginalCodeVisitor toCode =
+            CExpressionToOriginalCodeVisitor.BASIC_TRANSFORMER;
+        for (CIdExpression variable :
+            CFAUtils.getIdExpressionsOfExpression(expression).filter(CIdExpression.class)) {
+          toCode = toCode.substitute(variable, variable.getName());
+        }
+        result.append(expression.accept(toCode)).append(";");
       } else {
         return "";
       }

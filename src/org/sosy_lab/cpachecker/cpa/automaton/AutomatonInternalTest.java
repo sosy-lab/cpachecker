@@ -15,8 +15,10 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.Iterables;
 import com.google.common.io.CharSource;
 import com.google.common.io.CharStreams;
 import com.google.common.io.MoreFiles;
@@ -26,6 +28,7 @@ import com.google.common.truth.StringSubject;
 import com.google.common.truth.Subject;
 import java.io.IOException;
 import java.io.Reader;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -37,6 +40,7 @@ import java_cup.runtime.Symbol;
 import org.junit.Test;
 import org.sosy_lab.common.ShutdownNotifier;
 import org.sosy_lab.common.log.LogManager;
+import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.CParser;
 import org.sosy_lab.cpachecker.cfa.CParser.ParserOptions;
 import org.sosy_lab.cpachecker.cfa.CProgramScope;
@@ -48,6 +52,7 @@ import org.sosy_lab.cpachecker.cpa.automaton.AutomatonASTComparator.ASTMatcher;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonVariable.AutomatonIntVariable;
 import org.sosy_lab.cpachecker.cpa.automaton.AutomatonVariable.AutomatonSetVariable;
 import org.sosy_lab.cpachecker.exceptions.CPATransferException;
+import org.sosy_lab.cpachecker.util.CFAUtils;
 import org.sosy_lab.cpachecker.util.CParserUtils;
 import org.sosy_lab.cpachecker.util.test.TestCfaUtils;
 
@@ -98,6 +103,85 @@ public class AutomatonInternalTest {
         a.writeDotFile(CharStreams.nullWriter());
       }
     }
+  }
+
+  /** Parses an automaton with the given assumption and returns the variables of the assumption. */
+  private ImmutableList<String> variablesOfAssumption(String pAssume) throws Exception {
+    CFA cfa =
+        TestCfaUtils.makeCfaFromString(
+            """
+            int g;
+            int f(int v) {
+              int x = v;
+              {
+                int x = 3;
+                v = x;
+              }
+              return v + x;
+            }
+            int main(void) {
+              int v = 1;
+              return f(v);
+            }
+            """);
+    String automaton =
+        """
+        CONTROL AUTOMATON A
+        INITIAL STATE Init;
+        STATE USEALL Init:
+          TRUE -> %s GOTO Init;
+        END AUTOMATON
+        """
+            .formatted(pAssume);
+    ComplexSymbolFactory symbolFactory = new ComplexSymbolFactory();
+    AutomatonScanner scanner =
+        new AutomatonScanner(
+            new StringReader(automaton), Path.of("test.spc"), logger, symbolFactory);
+    @SuppressWarnings("unchecked")
+    List<Automaton> automata =
+        (List<Automaton>)
+            new AutomatonParser(
+                    scanner,
+                    symbolFactory,
+                    logger,
+                    parser,
+                    MachineModel.LINUX32,
+                    new CProgramScope(cfa, logger))
+                .parse()
+                .value;
+    AutomatonTransition transition =
+        Iterables.getOnlyElement(
+            Iterables.getOnlyElement(Iterables.getOnlyElement(automata).getStates())
+                .getTransitions());
+    return FluentIterable.from(transition.getAssumptions(null, logger, MachineModel.LINUX32))
+        .transformAndConcat(CFAUtils::getIdExpressionsOfExpression)
+        .transform(variable ->
+            variable.getDeclaration() == null
+                ? "unknown"
+                : variable.getDeclaration().getQualifiedName())
+        .toList();
+  }
+
+  @Test
+  public void assumptionInFunctionHasVariablesOfFunction() throws Exception {
+    assertThat(variablesOfAssumption("ASSUME \"main\" {v == 1; g == 0;}"))
+        .containsExactly("main::v", "g")
+        .inOrder();
+    assertThat(variablesOfAssumption("ASSUME \"f\" {v == 1;}")).containsExactly("f::v");
+  }
+
+  @Test
+  public void assumptionInFunctionHasNamesOfCfa() throws Exception {
+    assertThat(variablesOfAssumption("ASSUME \"f\" {x == 1; x__1 == 3;}"))
+        .containsExactly("f::x", "f::x__1")
+        .inOrder();
+  }
+
+  @Test
+  public void assumptionWithoutFunctionHasOnlyUniqueVariables() throws Exception {
+    assertThat(variablesOfAssumption("ASSUME {g == 1; v == 1;}"))
+        .containsExactly("g", "unknown")
+        .inOrder();
   }
 
   @Test

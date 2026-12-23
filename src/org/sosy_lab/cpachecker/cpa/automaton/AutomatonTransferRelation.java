@@ -28,6 +28,7 @@ import java.util.Map.Entry;
 import java.util.SequencedSet;
 import java.util.logging.Level;
 import org.sosy_lab.common.log.LogManager;
+import org.sosy_lab.common.log.LogManagerWithoutDuplicates;
 import org.sosy_lab.cpachecker.cfa.ast.AAstNode;
 import org.sosy_lab.cpachecker.cfa.ast.AExpression;
 import org.sosy_lab.cpachecker.cfa.model.BlankEdge;
@@ -35,6 +36,7 @@ import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 import org.sosy_lab.cpachecker.cfa.model.FunctionEntryNode;
 import org.sosy_lab.cpachecker.cfa.types.MachineModel;
+import org.sosy_lab.cpachecker.cfa.types.c.CProblemType;
 import org.sosy_lab.cpachecker.core.interfaces.AbstractState;
 import org.sosy_lab.cpachecker.core.interfaces.Precision;
 import org.sosy_lab.cpachecker.core.interfaces.TransferRelation;
@@ -54,7 +56,7 @@ import org.sosy_lab.cpachecker.util.statistics.ThreadSafeTimerContainer.TimerWra
 public final class AutomatonTransferRelation implements TransferRelation {
 
   private final ControlAutomatonCPA cpa;
-  private final LogManager logger;
+  private final LogManagerWithoutDuplicates logger;
   private final MachineModel machineModel;
 
   private final TimerWrapper totalPostTime;
@@ -70,7 +72,7 @@ public final class AutomatonTransferRelation implements TransferRelation {
       MachineModel pMachineModel,
       AutomatonStatistics pStats) {
     cpa = pCpa;
-    logger = pLogger;
+    logger = new LogManagerWithoutDuplicates(pLogger);
     machineModel = pMachineModel;
 
     totalPostTime = pStats.totalPostTime.getNewTimer();
@@ -277,6 +279,7 @@ public final class AutomatonTransferRelation implements TransferRelation {
         logger.log(Level.ALL, "Replace variables in automata assumptions");
         ImmutableList<AExpression> instantiatedAssumes =
             exprArgs.instantiateAssumptions(t.getAssumptions(edge, logger, machineModel));
+        logAssumptionsWithoutType(instantiatedAssumes);
 
         AutomatonState lSuccessor =
             AutomatonState.automatonStateFactory(
@@ -310,6 +313,18 @@ public final class AutomatonTransferRelation implements TransferRelation {
               null,
               state.isTreatingErrorsAsTarget());
       return ImmutableSet.of(stateNewCounters);
+    }
+  }
+
+  private void logAssumptionsWithoutType(ImmutableList<AExpression> pAssumptions) {
+    for (AExpression assumption : pAssumptions) {
+      if (assumption.getExpressionType() instanceof CProblemType) {
+        logger.logOnce(
+            Level.WARNING,
+            "The type of some automaton assumptions cannot be evaluated, so the analysis may ignore"
+                + " them. Each one is logged with level FINE.");
+        logger.log(Level.FINE, "Type of automaton assumption", assumption, "cannot be evaluated");
+      }
     }
   }
 

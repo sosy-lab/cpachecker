@@ -37,6 +37,7 @@ import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.common.ShutdownNotifier;
 import org.sosy_lab.common.UniqueIdGenerator;
 import org.sosy_lab.cpachecker.cfa.CParser;
+import org.sosy_lab.cpachecker.cfa.CProgramScope;
 import org.sosy_lab.cpachecker.cfa.DummyParser;
 import org.sosy_lab.cpachecker.cfa.DummyScope;
 import org.sosy_lab.cpachecker.cfa.Language;
@@ -51,6 +52,7 @@ parser code {:
   private CParser cparser;
   private MachineModel machineModel;
   private Scope scope;
+  private CProgramScope scopeWithNamesOfCfa = null;
 
   // this is used to determine unique names for anonymous automata
   private static final UniqueIdGenerator anonymousCounter = new UniqueIdGenerator();
@@ -75,6 +77,24 @@ parser code {:
     cparser = DummyParser.getInstance();
     machineModel = MachineModel.LINUX32; // won't be used anyway
     scope = DummyScope.getInstance();
+  }
+
+  List<AExpression> parseAssumptions(String pCode, Scope pScope)
+      throws InvalidAutomatonException, InterruptedException {
+    return CParserUtils.convertStatementsToAssumptions(
+        CParserUtils.parseListOfStatements(pCode, cparser, pScope), machineModel, logger);
+  }
+
+  /** Parses assumptions with the names of the variables of the CFA in the given function. */
+  List<AExpression> parseAssumptionsInFunction(String pCode, String pFunction)
+      throws InvalidAutomatonException, InterruptedException {
+    if (!(scope instanceof CProgramScope programScope)) {
+      return parseAssumptions(pCode, scope);
+    }
+    if (scopeWithNamesOfCfa == null) {
+      scopeWithNamesOfCfa = programScope.withNamesOfCfa();
+    }
+    return parseAssumptions(pCode, scopeWithNamesOfCfa.withFunctionScope(pFunction));
   }
 
   @Override
@@ -326,7 +346,8 @@ Assertions ::= Assertion:a Assertions:lst {: lst.add(0,a); RESULT = lst; :}
              ;
 Assertion  ::= ASSERT  Bool:b   {: RESULT = b; :};
 
-Assume    ::= ASSUME CURLYEXPR:a {: RESULT = CParserUtils.convertStatementsToAssumptions(CParserUtils.parseListOfStatements(a.toString(), cparser, scope), machineModel, logger); :}
+Assume    ::= ASSUME CURLYEXPR:a {: RESULT = parser.parseAssumptions(a.toString(), scope); :}
+            | ASSUME STRING_LITERAL:function CURLYEXPR:a {: RESULT = parser.parseAssumptionsInFunction(a.toString(), function.toString()); :}
              | /* empty */ {: RESULT = new ArrayList<AExpression>(); :};
 
 Actions   ::= Action:a Actions:lst {: lst.add(0,a); RESULT = lst; :} // insert at the beginning of the list to preserve the order.
