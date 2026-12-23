@@ -294,45 +294,47 @@ public class UninitializedVariablesTransferRelation extends SingleEdgeTransferRe
     CExpression op1 = expression.getLeftHandSide();
     CRightHandSide op2 = expression.getRightHandSide();
 
-    if (op1 instanceof CIdExpression cIdExpression) {
-      // assignment to simple variable
+    switch (op1) {
+      case CIdExpression cIdExpression -> {
+        // assignment to simple variable
 
-      String leftName = cIdExpression.getName();
+        String leftName = cIdExpression.getName();
 
-      if (isExpressionUninitialized(element, op2, cfaEdge)) {
-        setUninitialized(element, leftName);
-      } else {
-        setInitialized(element, leftName);
-      }
-
-    } else if (op1 instanceof CFieldReference cFieldReference) {
-      // for field references, don't change the initialization status in case of a pointer
-      // dereference
-      if (cFieldReference.isPointerDereference()) {
-        if (printWarnings) {
-          isExpressionUninitialized(element, op1, cfaEdge);
-          isExpressionUninitialized(element, op2, cfaEdge);
-        }
-      } else {
-        String leftName = op1.toASTString();
         if (isExpressionUninitialized(element, op2, cfaEdge)) {
           setUninitialized(element, leftName);
         } else {
           setInitialized(element, leftName);
         }
       }
-
-    } else if ((op1 instanceof CPointerExpression) || (op1 instanceof CArraySubscriptExpression)) {
-      // assignment to the target of a pointer or an array element,
-      // this does not change the initialization status of the variable
-
-      if (printWarnings) {
-        isExpressionUninitialized(element, op1, cfaEdge);
-        isExpressionUninitialized(element, op2, cfaEdge);
+      case CFieldReference cFieldReference -> {
+        // for field references, don't change the initialization status in case of a pointer
+        // dereference
+        if (cFieldReference.isPointerDereference()) {
+          if (printWarnings) {
+            isExpressionUninitialized(element, op1, cfaEdge);
+            isExpressionUninitialized(element, op2, cfaEdge);
+          }
+        } else {
+          String leftName = op1.toASTString();
+          if (isExpressionUninitialized(element, op2, cfaEdge)) {
+            setUninitialized(element, leftName);
+          } else {
+            setInitialized(element, leftName);
+          }
+        }
       }
+      case CPointerExpression _, CArraySubscriptExpression _ -> {
+        // assignment to the target of a pointer or an array element,
+        // this does not change the initialization status of the variable
 
-    } else {
-      throw new UnrecognizedCodeException("unknown left hand side of an assignment", cfaEdge, op1);
+        if (printWarnings) {
+          isExpressionUninitialized(element, op1, cfaEdge);
+          isExpressionUninitialized(element, op2, cfaEdge);
+        }
+      }
+      default ->
+          throw new UnrecognizedCodeException(
+              "unknown left hand side of an assignment", cfaEdge, op1);
     }
 
     String leftName = op1.toASTString();

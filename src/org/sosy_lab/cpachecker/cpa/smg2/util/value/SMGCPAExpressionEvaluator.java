@@ -2421,62 +2421,62 @@ public class SMGCPAExpressionEvaluator {
       CInitializer pInitializer)
       throws CPATransferException {
 
-    if (pInitializer instanceof CInitializerExpression cInitializerExpression) {
-      CExpression expression = cInitializerExpression.getExpression();
-      // string literal handling
-      if (expression instanceof CStringLiteralExpression cStringLiteralExpression) {
-        return handleStringInitializer(
-            pNewState,
-            pVarDecl,
-            pEdge,
-            variableName,
-            pOffset,
-            pLValueType,
-            pInitializer.getFileLocation(),
-            cStringLiteralExpression);
-      } else if (expression instanceof CCastExpression cCastExpression) {
-        // handle casting on initialization like 'char *str = (char *)"string";'
-        return handleCastInitializer(
-            pNewState,
-            pVarDecl,
-            pEdge,
-            variableName,
-            pOffset,
-            pLValueType,
-            pInitializer.getFileLocation(),
-            cCastExpression);
-      } else {
-        return writeCExpressionToLocalOrGlobalVariable(
-            pNewState, pEdge, variableName, pOffset, pLValueType, expression);
+    switch (pInitializer) {
+      case CInitializerExpression cInitializerExpression -> {
+        CExpression expression = cInitializerExpression.getExpression();
+        // string literal handling
+        if (expression instanceof CStringLiteralExpression cStringLiteralExpression) {
+          return handleStringInitializer(
+              pNewState,
+              pVarDecl,
+              pEdge,
+              variableName,
+              pOffset,
+              pLValueType,
+              pInitializer.getFileLocation(),
+              cStringLiteralExpression);
+        } else if (expression instanceof CCastExpression cCastExpression) {
+          // handle casting on initialization like 'char *str = (char *)"string";'
+          return handleCastInitializer(
+              pNewState,
+              pVarDecl,
+              pEdge,
+              variableName,
+              pOffset,
+              pLValueType,
+              pInitializer.getFileLocation(),
+              cCastExpression);
+        } else {
+          return writeCExpressionToLocalOrGlobalVariable(
+              pNewState, pEdge, variableName, pOffset, pLValueType, expression);
+        }
       }
-    } else if (pInitializer instanceof CInitializerList pNewInitializer) {
-      CType realCType = pLValueType.getCanonicalType();
+      case CInitializerList pNewInitializer -> {
+        CType realCType = pLValueType.getCanonicalType();
 
-      if (realCType instanceof CArrayType arrayType) {
-        return handleInitializerList(
-            pNewState, pVarDecl, pEdge, variableName, pOffset, arrayType, pNewInitializer);
-      } else if (realCType instanceof CCompositeType structType) {
-        return handleInitializerListForComposites(
-            pNewState, pVarDecl, pEdge, variableName, pOffset, structType, pNewInitializer);
+        if (realCType instanceof CArrayType arrayType) {
+          return handleInitializerList(
+              pNewState, pVarDecl, pEdge, variableName, pOffset, arrayType, pNewInitializer);
+        } else if (realCType instanceof CCompositeType structType) {
+          return handleInitializerListForComposites(
+              pNewState, pVarDecl, pEdge, variableName, pOffset, structType, pNewInitializer);
+        }
+
+        // Type cannot be resolved
+        logger.log(
+            Level.INFO,
+            () ->
+                String.format(
+                    "Type %s cannot be resolved sufficiently to handle initializer %s",
+                    realCType.toASTString(""), pNewInitializer));
+        return ImmutableList.of(pNewState);
       }
-
-      // Type cannot be resolved
-      logger.log(
-          Level.INFO,
-          () ->
-              String.format(
-                  "Type %s cannot be resolved sufficiently to handle initializer %s",
-                  realCType.toASTString(""), pNewInitializer));
-      return ImmutableList.of(pNewState);
-
-    } else if (pInitializer instanceof CDesignatedInitializer) {
-      throw new AssertionError(
-          "Error in handling initializer, designated Initializer "
-              + pInitializer.toASTString()
-              + " should not appear at this point.");
-
-    } else {
-      throw new UnrecognizedCodeException("Did not recognize Initializer", pInitializer);
+      case CDesignatedInitializer _ ->
+          throw new AssertionError(
+              "Error in handling initializer, designated Initializer "
+                  + pInitializer.toASTString()
+                  + " should not appear at this point.");
+      default -> throw new UnrecognizedCodeException("Did not recognize Initializer", pInitializer);
     }
   }
 

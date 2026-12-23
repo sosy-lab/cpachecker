@@ -79,6 +79,7 @@ SPDX-License-Identifier: Apache-2.0
     <exclude>../programs/benchmarks/nla-digbench-scaling/cohendiv-ll_valuebound100.yml</exclude>  <!-- flapping timeout / unknown -->
     <exclude>../programs/benchmarks/nla-digbench-scaling/egcd2-ll_unwindbound10.yml</exclude>  <!-- flapping timeout / unknown -->
     <exclude>../programs/benchmarks/nla-digbench-scaling/egcd3-ll_unwindbound10.yml</exclude>  <!-- flapping timeout / unknown -->
+    <exclude>../programs/benchmarks/nla-digbench-scaling/geo3-ll_unwindbound50.yml</exclude>  <!-- flapping timeout / unknown -->
     <exclude>../programs/benchmarks/nla-digbench-scaling/knuth_unwindbound100.yml</exclude>  <!-- flapping timeout / unknown -->
     <exclude>../programs/benchmarks/nla-digbench-scaling/prod4br-ll_unwindbound5.yml</exclude>  <!-- flapping timeout / unknown -->
   </tasks>

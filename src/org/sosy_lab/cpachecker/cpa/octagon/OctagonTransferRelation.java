@@ -93,7 +93,7 @@ import org.sosy_lab.cpachecker.util.LoopStructure.Loop;
 import org.sosy_lab.cpachecker.util.Pair;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
 
-@SuppressWarnings("rawtypes")
+@SuppressWarnings({"rawtypes", "MixedMutabilityReturnType"}) // TODO
 public class OctagonTransferRelation
     extends ForwardingTransferRelation<
         Collection<OctagonState>, OctagonState, VariableTrackingPrecision> {

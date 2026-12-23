@@ -805,14 +805,11 @@ public final class PredicatePrecisionBootstrapper {
   private void split0(
       ExpressionTree<AExpression> pExpr,
       ImmutableSet.Builder<ExpressionTree<AExpression>> pSetBuilder) {
-    if (pExpr instanceof And) {
-      ((And<AExpression>) pExpr).forEach(conj -> split0(conj, pSetBuilder));
-    } else if (pExpr instanceof Or) {
-      ((Or<AExpression>) pExpr).forEach(conj -> split0(conj, pSetBuilder));
-    } else if (pExpr instanceof LeafExpression) {
-      pSetBuilder.add(pExpr);
-    } else {
-      throw new AssertionError("Unhandled expression type: " + pExpr.getClass());
+    switch (pExpr) {
+      case And<?> _ -> ((And<AExpression>) pExpr).forEach(conj -> split0(conj, pSetBuilder));
+      case Or<?> _ -> ((Or<AExpression>) pExpr).forEach(conj -> split0(conj, pSetBuilder));
+      case LeafExpression<?> _ -> pSetBuilder.add(pExpr);
+      default -> throw new AssertionError("Unhandled expression type: " + pExpr.getClass());
     }
   }
 }

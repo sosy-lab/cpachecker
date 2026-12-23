@@ -18,7 +18,6 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Maps;
-import com.google.common.collect.Sets;
 import com.google.common.hash.HashCode;
 import com.google.common.hash.Hashing;
 import com.google.common.io.BaseEncoding;
@@ -668,7 +667,7 @@ public final class AutomatonGraphmlCommon {
     return getFileLocationsFromCfaEdge0(pEdge, pMainEntry);
   }
 
-  public static Set<FileLocation> getFileLocationsFromCfaEdge0(
+  public static ImmutableSet<FileLocation> getFileLocationsFromCfaEdge0(
       CFAEdge pEdge, FunctionEntryNode pMainEntry) {
 
     if (isMainFunctionEntry(pEdge)
@@ -689,16 +688,17 @@ public final class AutomatonGraphmlCommon {
                 location.getStartingLineInOrigin(),
                 location.isOffsetRelatedToOrigin());
       }
-      Set<FileLocation> result = Sets.newHashSet(location);
+      ImmutableSet.Builder<FileLocation> result = ImmutableSet.builder();
+      result.add(location);
       for (AParameterDeclaration param : pMainEntry.getFunctionDefinition().getParameters()) {
         result.add(param.getFileLocation());
       }
-      return result;
+      return result.build();
     }
     if (pEdge instanceof AStatementEdge statementEdge) {
       FileLocation statementLocation = statementEdge.getStatement().getFileLocation();
       if (statementLocation.isRealLocation()) {
-        return Collections.singleton(statementLocation);
+        return ImmutableSet.of(statementLocation);
       }
     }
     if (pEdge instanceof FunctionCallEdge functionCallEdge) {
@@ -706,7 +706,7 @@ public final class AutomatonGraphmlCommon {
       if (call instanceof AFunctionCallAssignmentStatement statement) {
         FileLocation callLocation = statement.getRightHandSide().getFileLocation();
         if (callLocation.isRealLocation()) {
-          return Collections.singleton(callLocation);
+          return ImmutableSet.of(callLocation);
         }
       }
     }
@@ -728,13 +728,13 @@ public final class AutomatonGraphmlCommon {
         }
       }
       if (location.isRealLocation()) {
-        return Collections.singleton(location);
+        return ImmutableSet.of(location);
       }
     }
     if (pEdge instanceof ADeclarationEdge declarationEdge) {
       ADeclaration declaration = declarationEdge.getDeclaration();
       if (declaration instanceof AVariableDeclaration) {
-        return Collections.singleton(declaration.getFileLocation());
+        return ImmutableSet.of(declaration.getFileLocation());
       }
     }
     return CFAUtils.getFileLocationsFromCfaEdge(pEdge);

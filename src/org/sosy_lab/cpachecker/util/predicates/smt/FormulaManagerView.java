@@ -697,23 +697,24 @@ public final class FormulaManagerView {
   public <T extends Formula> BooleanFormula makeModularCongruence(
       T pF1, T pF2, BigInteger pModulo, boolean pSigned) {
     BooleanFormula t;
-    if (pF1 instanceof IntegerFormula f1 && pF2 instanceof IntegerFormula f2) {
-      t = getIntegerFormulaManager().modularCongruence(f1, f2, pModulo);
-    } else if (pF1 instanceof NumeralFormula && pF2 instanceof NumeralFormula) {
-      t = booleanFormulaManager.makeTrue();
-    } else if (pF1 instanceof BitvectorFormula f1 && pF2 instanceof BitvectorFormula f2) {
-      if (unwrap(f1) instanceof IntegerFormula unwrapped1
-          && unwrap(f2) instanceof IntegerFormula unwrapped2) {
-        t = getIntegerFormulaManager().modularCongruence(unwrapped1, unwrapped2, pModulo);
-      } else {
-        BitvectorFormulaManagerView bvmgr = getBitvectorFormulaManager();
-        BitvectorFormula constant = bvmgr.makeBitvector(bvmgr.getLength(f1), pModulo);
-        t =
-            bvmgr.equal(
-                bvmgr.remainder(f1, constant, pSigned), bvmgr.remainder(f2, constant, pSigned));
+    switch (pF1) {
+      case IntegerFormula f1 when pF2 instanceof IntegerFormula f2 ->
+          t = getIntegerFormulaManager().modularCongruence(f1, f2, pModulo);
+      case NumeralFormula _ when pF2 instanceof NumeralFormula ->
+          t = booleanFormulaManager.makeTrue();
+      case BitvectorFormula f1 when pF2 instanceof BitvectorFormula f2 -> {
+        if (unwrap(f1) instanceof IntegerFormula unwrapped1
+            && unwrap(f2) instanceof IntegerFormula unwrapped2) {
+          t = getIntegerFormulaManager().modularCongruence(unwrapped1, unwrapped2, pModulo);
+        } else {
+          BitvectorFormulaManagerView bvmgr = getBitvectorFormulaManager();
+          BitvectorFormula constant = bvmgr.makeBitvector(bvmgr.getLength(f1), pModulo);
+          t =
+              bvmgr.equal(
+                  bvmgr.remainder(f1, constant, pSigned), bvmgr.remainder(f2, constant, pSigned));
+        }
       }
-    } else {
-      throw new IllegalArgumentException("Not supported interface");
+      default -> throw new IllegalArgumentException("Not supported interface");
     }
 
     return t;

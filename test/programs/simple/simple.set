@@ -30,6 +30,7 @@ pointer_arithmetics/*.yml
 function_pointers/*.yml
 verifier-nondet-memory-sanity/*.yml
 termination-nested/*.yml
+termination-unsigned/*.yml
 mathFunctions/*.yml
 memset/*.yml
 calloc/*.yml

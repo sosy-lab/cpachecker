@@ -23,6 +23,7 @@ import org.sosy_lab.cpachecker.cpa.value.type.NumericValue;
 import org.sosy_lab.cpachecker.cpa.value.type.Value;
 import org.sosy_lab.cpachecker.util.states.MemoryLocation;
 
+@SuppressWarnings("CompareToZero") // test compares values too strictly
 public class RedundancyRemoverTest {
 
   private final MachineModel machineModel = MachineModel.LINUX32;
