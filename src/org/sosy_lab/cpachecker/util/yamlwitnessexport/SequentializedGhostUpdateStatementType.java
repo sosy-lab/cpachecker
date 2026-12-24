@@ -76,8 +76,8 @@ enum SequentializedGhostUpdateStatementType {
   /** Returns the type of the statement that {@code pEdge} belongs to. */
   static SequentializedGhostUpdateStatementType of(CFAEdge pEdge) {
     return switch (pEdge) {
-      case AssumeEdge ignored -> IF;
-      case CReturnStatementEdge ignored -> RETURN;
+      case AssumeEdge _ -> IF;
+      case CReturnStatementEdge _ -> RETURN;
       case CDeclarationEdge declarationEdge -> ofDeclaration(declarationEdge);
       case CStatementEdge statementEdge -> ofStatement(statementEdge);
       default -> OTHER;
