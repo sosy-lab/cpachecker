@@ -60,6 +60,49 @@ public class SequentializedARGToWitness extends AbstractARGToCorrectnessWitness 
               + " exported, and a witness version of at least 2.1.")
   private boolean sequentializedPartialOrderReduction = false;
 
+  @Option(
+      secure = true,
+      description =
+          "The types of statements at which the partial order reduction of a sequentialization is"
+              + " exported as ghost updates. The reduction in the witness is weaker if statements"
+              + " are excluded. By default, these are the statements at which Ultimate GemCutter"
+              + " accepts ghost updates.")
+  private ImmutableSet<SequentializedGhostUpdateStatementType> sequentializedGhostUpdateStatements =
+      ImmutableSet.of(
+          SequentializedGhostUpdateStatementType.ASSIGNMENT,
+          SequentializedGhostUpdateStatementType.PTHREAD_COND_WAIT,
+          SequentializedGhostUpdateStatementType.PTHREAD_CREATE,
+          SequentializedGhostUpdateStatementType.PTHREAD_JOIN,
+          SequentializedGhostUpdateStatementType.PTHREAD_MUTEX_LOCK,
+          SequentializedGhostUpdateStatementType.PTHREAD_MUTEX_UNLOCK,
+          SequentializedGhostUpdateStatementType.PTHREAD_RWLOCK_RDLOCK,
+          SequentializedGhostUpdateStatementType.PTHREAD_RWLOCK_UNLOCK,
+          SequentializedGhostUpdateStatementType.PTHREAD_RWLOCK_WRLOCK,
+          SequentializedGhostUpdateStatementType.VERIFIER_ATOMIC_BEGIN,
+          SequentializedGhostUpdateStatementType.VERIFIER_ATOMIC_END);
+
+  @Option(
+      secure = true,
+      description =
+          "The types of statements in sequentializedGhostUpdateStatements at which several ghost"
+              + " variables may be updated. At all others, only the ghost variable for the thread"
+              + " that has to execute next is updated, which makes the reduction in the witness"
+              + " weaker. By default, these are the statements at which Ultimate GemCutter accepts"
+              + " several ghost updates.")
+  private ImmutableSet<SequentializedGhostUpdateStatementType>
+      sequentializedMultipleGhostUpdateStatements =
+          ImmutableSet.of(
+              SequentializedGhostUpdateStatementType.PTHREAD_COND_WAIT,
+              SequentializedGhostUpdateStatementType.PTHREAD_CREATE,
+              SequentializedGhostUpdateStatementType.PTHREAD_JOIN,
+              SequentializedGhostUpdateStatementType.PTHREAD_MUTEX_LOCK,
+              SequentializedGhostUpdateStatementType.PTHREAD_MUTEX_UNLOCK,
+              SequentializedGhostUpdateStatementType.PTHREAD_RWLOCK_RDLOCK,
+              SequentializedGhostUpdateStatementType.PTHREAD_RWLOCK_UNLOCK,
+              SequentializedGhostUpdateStatementType.PTHREAD_RWLOCK_WRLOCK,
+              SequentializedGhostUpdateStatementType.VERIFIER_ATOMIC_BEGIN,
+              SequentializedGhostUpdateStatementType.VERIFIER_ATOMIC_END);
+
   private final SequentializationMapping mapping;
 
   /** The partial order reduction to export, computed on first use. */
@@ -165,7 +208,9 @@ public class SequentializedARGToWitness extends AbstractARGToCorrectnessWitness 
                   mapping,
                   instrumentation.orElseThrow(),
                   getASTStructure(),
-                  new CBinaryExpressionBuilder(cfa.getMachineModel(), logger))
+                  new CBinaryExpressionBuilder(cfa.getMachineModel(), logger),
+                  sequentializedGhostUpdateStatements,
+                  sequentializedMultipleGhostUpdateStatements)
               .buildGhostWitness());
     } catch (UnrecognizedCodeException e) {
       logger.logUserException(

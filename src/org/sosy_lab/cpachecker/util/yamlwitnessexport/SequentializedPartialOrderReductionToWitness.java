@@ -11,6 +11,7 @@ package org.sosy_lab.cpachecker.util.yamlwitnessexport;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCopy;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
@@ -153,6 +154,15 @@ final class SequentializedPartialOrderReductionToWitness {
 
   private final CBinaryExpressionBuilder binaryExpressionBuilder;
 
+  /** The types of statements that ghost updates are placed at. */
+  private final ImmutableSet<SequentializedGhostUpdateStatementType> updateStatements;
+
+  /**
+   * The types of statements at which all ghost variables are updated. At all others in {@link
+   * #updateStatements}, only {@link #NEXT_THREAD_NAME} is updated.
+   */
+  private final ImmutableSet<SequentializedGhostUpdateStatementType> multipleUpdateStatements;
+
   /** The IDs of the threads that execute a statement of a function, by the name of the function. */
   private final ImmutableSetMultimap<String, Integer> threadIdsByFunction;
 
@@ -160,12 +170,16 @@ final class SequentializedPartialOrderReductionToWitness {
       SequentializationMapping pMapping,
       SequentializedPartialOrderReductionInstrumentation pInstrumentation,
       AstCfaRelation pAstCfaRelation,
-      CBinaryExpressionBuilder pBinaryExpressionBuilder) {
+      CBinaryExpressionBuilder pBinaryExpressionBuilder,
+      ImmutableSet<SequentializedGhostUpdateStatementType> pUpdateStatements,
+      ImmutableSet<SequentializedGhostUpdateStatementType> pMultipleUpdateStatements) {
 
     mapping = pMapping;
     instrumentation = pInstrumentation;
     astCfaRelation = pAstCfaRelation;
     binaryExpressionBuilder = pBinaryExpressionBuilder;
+    updateStatements = pUpdateStatements;
+    multipleUpdateStatements = pMultipleUpdateStatements;
     threadIdsByFunction = buildThreadIdsByFunction(pMapping);
   }
 
@@ -358,7 +372,11 @@ final class SequentializedPartialOrderReductionToWitness {
         nextThreadValues.size() == 1
             ? nextThreadValues.iterator().next()
             : THREAD_WILDCARD_EXPRESSION);
-    rUpdates.putAll(getCommonGhostUpdates(contextSwitches));
+    // otherwise the other ghost variables keep their previous value, which only makes the reduction
+    // weaker
+    if (multipleUpdateStatements.contains(SequentializedGhostUpdateStatementType.of(pEdge))) {
+      rUpdates.putAll(getCommonGhostUpdates(contextSwitches));
+    }
     return rUpdates;
   }
 
@@ -448,6 +466,9 @@ final class SequentializedPartialOrderReductionToWitness {
    * a ghost update can be attached, or an empty {@link Optional} if there is none.
    */
   private Optional<LocationRecord> updateLocation(CFAEdge pEdge) {
+    if (!updateStatements.contains(SequentializedGhostUpdateStatementType.of(pEdge))) {
+      return Optional.empty();
+    }
     return atomicStatementLocation(pEdge)
         .map(location -> toLocationRecord(location, pEdge.getPredecessor()));
   }
@@ -605,10 +626,12 @@ final class SequentializedPartialOrderReductionToWitness {
     return pExpression.toASTString(AAstNodeRepresentation.ORIGINAL_NAMES);
   }
 
-  private static GhostVariableRecord toGhostVariableRecord(CVariableDeclaration pDeclaration) {
+  @VisibleForTesting
+  static GhostVariableRecord toGhostVariableRecord(CVariableDeclaration pDeclaration) {
     return GhostVariableRecord.global(
         pDeclaration.getOrigName(),
-        pDeclaration.getType().toASTString("").trim(),
+        // the ghost code parser of Ultimate knows "unsigned short", but not "unsigned short int"
+        pDeclaration.getType().toASTString("").trim().replace("short int", "short"),
         Objects.requireNonNull(pDeclaration.getInitializer())
             .toASTString(AAstNodeRepresentation.ORIGINAL_NAMES));
   }

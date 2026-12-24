@@ -10,14 +10,17 @@ package org.sosy_lab.cpachecker.util.yamlwitnessexport;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 import static org.sosy_lab.common.collect.Collections3.transformedImmutableListCopy;
 import static org.sosy_lab.common.collect.Collections3.transformedImmutableSetCopy;
 import static org.sosy_lab.cpachecker.util.yamlwitnessexport.SequentializedPartialOrderReductionToWitness.NEXT_THREAD_NAME;
 import static org.sosy_lab.cpachecker.util.yamlwitnessexport.SequentializedPartialOrderReductionToWitness.THREAD_WILDCARD_VALUE;
 
 import com.google.common.base.CharMatcher;
+import com.google.common.base.Joiner;
 import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import java.io.IOException;
@@ -26,9 +29,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map.Entry;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import org.junit.Before;
 import org.junit.Rule;
@@ -36,13 +41,21 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.sosy_lab.common.ShutdownNotifier;
 import org.sosy_lab.common.configuration.Configuration;
+import org.sosy_lab.common.configuration.ConfigurationBuilder;
 import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.CFA;
 import org.sosy_lab.cpachecker.cfa.CFACreator;
+import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
+import org.sosy_lab.cpachecker.cfa.ast.c.CInitializerExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CIntegerLiteralExpression;
+import org.sosy_lab.cpachecker.cfa.ast.c.CVariableDeclaration;
+import org.sosy_lab.cpachecker.cfa.model.CFAEdge;
+import org.sosy_lab.cpachecker.cfa.types.c.CNumericTypes;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.MPOROptions;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.Sequentialization;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationMapping;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.SequentializationUtils;
+import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ast.builder.SeqDeclarationBuilder;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.ghost_elements.bit_vector.SeqBitVectorEncoding;
 import org.sosy_lab.cpachecker.core.algorithm.mpor.sequentialization.partial_order_reduction.PartialOrderReductionPrecision;
 import org.sosy_lab.cpachecker.core.specification.Specification;
@@ -104,22 +117,41 @@ public class SequentializedARGToWitnessTest {
    * into the correctness witness if {@code pPartialOrderReduction} is set.
    */
   private static Configuration mporConfiguration(boolean pPartialOrderReduction) throws Exception {
-    return TestUtils.configurationForTest()
-        .setOption("analysis.algorithm.MPOR.executeThreadsUntilConflict", "true")
-        .setOption("analysis.algorithm.MPOR.bitVectorEncoding", SeqBitVectorEncoding.SPARSE.name())
-        .setOption(
-            "analysis.algorithm.MPOR.partialOrderReductionPrecision",
-            PartialOrderReductionPrecision.READ_AND_WRITE.name())
-        .setOption(
-            "witness.yamlexporter.sequentializedPartialOrderReduction",
-            String.valueOf(pPartialOrderReduction))
-        .build();
+    return mporConfiguration(pPartialOrderReduction, true);
+  }
+
+  private static Configuration mporConfiguration(
+      boolean pPartialOrderReduction, boolean pDefaultGhostUpdates) throws Exception {
+    ConfigurationBuilder config =
+        TestUtils.configurationForTest()
+            .setOption("analysis.algorithm.MPOR.executeThreadsUntilConflict", "true")
+            .setOption(
+                "analysis.algorithm.MPOR.bitVectorEncoding", SeqBitVectorEncoding.SPARSE.name())
+            .setOption(
+                "analysis.algorithm.MPOR.partialOrderReductionPrecision",
+                PartialOrderReductionPrecision.READ_AND_WRITE.name())
+            .setOption(
+                "witness.yamlexporter.sequentializedPartialOrderReduction",
+                String.valueOf(pPartialOrderReduction));
+    if (!pDefaultGhostUpdates) {
+      String allStatements = Joiner.on(',').join(SequentializedGhostUpdateStatementType.values());
+      config
+          .setOption("witness.yamlexporter.sequentializedGhostUpdateStatements", allStatements)
+          .setOption(
+              "witness.yamlexporter.sequentializedMultipleGhostUpdateStatements", allStatements);
+    }
+    return config.build();
   }
 
   private ImmutableList<AbstractEntry> buildEntries(
       boolean pPartialOrderReduction, YAMLWitnessVersion pWitnessVersion) throws Exception {
+    return buildEntries(mporConfiguration(pPartialOrderReduction), pWitnessVersion);
+  }
+
+  private ImmutableList<AbstractEntry> buildEntries(
+      Configuration pConfig, YAMLWitnessVersion pWitnessVersion) throws Exception {
     return new SequentializedARGToWitness(
-            mporConfiguration(pPartialOrderReduction),
+            pConfig,
             inputCfa,
             mapping,
             Specification.alwaysSatisfied(),
@@ -128,9 +160,23 @@ public class SequentializedARGToWitnessTest {
   }
 
   private GhostInstrumentationEntry ghostInstrumentation() throws Exception {
+    return ghostInstrumentation(true);
+  }
+
+  private GhostInstrumentationEntry ghostInstrumentation(boolean pDefaultGhostUpdates)
+      throws Exception {
     return Iterables.getOnlyElement(
         Iterables.filter(
-            buildEntries(true, YAMLWitnessVersion.V2d1), GhostInstrumentationEntry.class));
+            buildEntries(mporConfiguration(true, pDefaultGhostUpdates), YAMLWitnessVersion.V2d1),
+            GhostInstrumentationEntry.class));
+  }
+
+  /** Returns the source code from the location of {@code pUpdate} to the end of its line. */
+  private static String sourceCodeAt(GhostUpdateRecord pUpdate) throws IOException {
+    LocationRecord location = pUpdate.location();
+    return Files.readAllLines(INPUT_PROGRAM, StandardCharsets.UTF_8)
+        .get(location.getLine() - 1)
+        .substring(location.getColumn().orElseThrow() - 1);
   }
 
   private ImmutableList<InvariantEntry> invariants() throws Exception {
@@ -283,7 +329,7 @@ public class SequentializedARGToWitnessTest {
   @Test
   public void testSharedFunctionDoesNotForceAThread() throws Exception {
     ImmutableList<GhostUpdateRecord> sharedUpdates =
-        ghostInstrumentation().getContent().ghostUpdates().stream()
+        ghostInstrumentation(false).getContent().ghostUpdates().stream()
             .filter(update -> update.location().getFunction().equals("shared"))
             .collect(toImmutableList());
 
@@ -303,7 +349,7 @@ public class SequentializedARGToWitnessTest {
     int line = lineContaining("x = 1;");
     GhostUpdateRecord update =
         Iterables.getOnlyElement(
-            ghostInstrumentation().getContent().ghostUpdates().stream()
+            ghostInstrumentation(false).getContent().ghostUpdates().stream()
                 .filter(u -> u.location().getLine() == line)
                 .collect(toImmutableList()));
 
@@ -322,7 +368,7 @@ public class SequentializedARGToWitnessTest {
     int line = lineContaining("if (a == 1)");
     GhostUpdateRecord update =
         Iterables.getOnlyElement(
-            ghostInstrumentation().getContent().ghostUpdates().stream()
+            ghostInstrumentation(false).getContent().ghostUpdates().stream()
                 .filter(u -> u.location().getLine() == line)
                 .collect(toImmutableList()));
 
@@ -339,6 +385,93 @@ public class SequentializedARGToWitnessTest {
       assertThat(bitVectorUpdate.value())
           .isEqualTo("(a == 1 ? " + bitVectorUpdate.variable() + " : 0)");
     }
+  }
+
+  @Test
+  public void testGhostUpdatesAreOnlyAtStatementsThatValidatorsSupport() throws Exception {
+    ImmutableSet.Builder<String> statements = ImmutableSet.builder();
+    for (GhostUpdateRecord update : ghostInstrumentation().getContent().ghostUpdates()) {
+      String statement = sourceCodeAt(update);
+      statements.add(statement);
+      if (!statement.startsWith("pthread_create(")) {
+        // validators support only one ghost update per assignment
+        assertWithMessage(statement).that(update.updates()).hasSize(1);
+        assertThat(update.updates().getFirst().variable()).isEqualTo(NEXT_THREAD_NAME);
+      }
+    }
+    // the clauses that end at the if statement and the return statements have no update
+    assertThat(statements.build())
+        .containsExactly("x = 1;", "pthread_create(&t3, 0, shared, 0);", "int a = y;");
+  }
+
+  @Test
+  public void testGhostUpdateStatementTypes() throws Exception {
+    CFA cfa =
+        TestCfaUtils.makeCfaFromString(
+            """
+            typedef _Atomic int atomic_int;
+            extern void __VERIFIER_atomic_begin(void);
+            extern int pthread_join(unsigned long t, void **r);
+            extern int nondet(void);
+            extern void abort(void);
+            atomic_int flag;
+            int x;
+            int main() {
+              int y = 1;
+              int z;
+              x += 3;
+              x = nondet();
+              x++;
+              flag = 4;
+              __VERIFIER_atomic_begin();
+              pthread_join(0, 0);
+              x = pthread_join(1, 0);
+              abort();
+              return 0;
+            }
+            """);
+    ImmutableMap<String, SequentializedGhostUpdateStatementType> expectedTypes =
+        ImmutableMap.<String, SequentializedGhostUpdateStatementType>builder()
+            .put("int y = 1;", SequentializedGhostUpdateStatementType.ASSIGNMENT)
+            .put("int z;", SequentializedGhostUpdateStatementType.DECLARATION)
+            .put("x += 3;", SequentializedGhostUpdateStatementType.ASSIGNMENT)
+            .put("x = nondet();", SequentializedGhostUpdateStatementType.ASSIGNMENT)
+            .put("x++;", SequentializedGhostUpdateStatementType.INCREMENT_OR_DECREMENT)
+            .put("flag = 4;", SequentializedGhostUpdateStatementType.ATOMIC_ASSIGNMENT)
+            .put(
+                "__VERIFIER_atomic_begin();",
+                SequentializedGhostUpdateStatementType.VERIFIER_ATOMIC_BEGIN)
+            .put("pthread_join(0, 0);", SequentializedGhostUpdateStatementType.PTHREAD_JOIN)
+            .put(
+                "x = pthread_join(1, 0);",
+                SequentializedGhostUpdateStatementType.OTHER_FUNCTION_CALL)
+            .put("abort();", SequentializedGhostUpdateStatementType.OTHER_FUNCTION_CALL)
+            .buildOrThrow();
+    Set<String> foundStatements = new HashSet<>();
+    for (CFAEdge edge : cfa.edges()) {
+      SequentializedGhostUpdateStatementType expectedType =
+          expectedTypes.get(edge.getRawStatement());
+      if (expectedType != null) {
+        foundStatements.add(edge.getRawStatement());
+        assertWithMessage(edge.getRawStatement())
+            .that(SequentializedGhostUpdateStatementType.of(edge))
+            .isEqualTo(expectedType);
+      }
+    }
+    assertThat(foundStatements).isEqualTo(expectedTypes.keySet());
+  }
+
+  @Test
+  public void testUnsignedShortGhostVariableHasTypeThatValidatorsSupport() {
+    CVariableDeclaration declaration =
+        SeqDeclarationBuilder.buildVariableDeclaration(
+            true,
+            CNumericTypes.UNSIGNED_SHORT_INT,
+            "ghost",
+            new CInitializerExpression(FileLocation.DUMMY, CIntegerLiteralExpression.ZERO));
+    assertThat(
+            SequentializedPartialOrderReductionToWitness.toGhostVariableRecord(declaration).type())
+        .isEqualTo("unsigned short");
   }
 
   @Test

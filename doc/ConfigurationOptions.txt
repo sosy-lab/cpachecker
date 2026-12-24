@@ -6373,6 +6373,40 @@ witness.yamlexporter.exportTerminationWitness = true
 # version number.
 witness.yamlexporter.nonterminationWitness = "witness-%s.yml"
 
+# The types of statements at which the partial order reduction of a
+# sequentialization is exported as ghost updates. The reduction in the
+# witness is weaker if statements are excluded. By default, these are the
+# statements at which Ultimate GemCutter accepts ghost updates.
+witness.yamlexporter.sequentializedGhostUpdateStatements = {
+          SequentializedGhostUpdateStatementType.ASSIGNMENT,
+          SequentializedGhostUpdateStatementType.PTHREAD_COND_WAIT,
+          SequentializedGhostUpdateStatementType.PTHREAD_CREATE,
+          SequentializedGhostUpdateStatementType.PTHREAD_JOIN,
+          SequentializedGhostUpdateStatementType.PTHREAD_MUTEX_LOCK,
+          SequentializedGhostUpdateStatementType.PTHREAD_MUTEX_UNLOCK,
+          SequentializedGhostUpdateStatementType.PTHREAD_RWLOCK_RDLOCK,
+          SequentializedGhostUpdateStatementType.PTHREAD_RWLOCK_UNLOCK,
+          SequentializedGhostUpdateStatementType.PTHREAD_RWLOCK_WRLOCK,
+          SequentializedGhostUpdateStatementType.VERIFIER_ATOMIC_BEGIN,
+          SequentializedGhostUpdateStatementType.VERIFIER_ATOMIC_END}
+
+# The types of statements in sequentializedGhostUpdateStatements at which
+# several ghost variables may be updated. At all others, only the ghost
+# variable for the thread that has to execute next is updated, which makes
+# the reduction in the witness weaker. By default, these are the statements
+# at which Ultimate GemCutter accepts several ghost updates.
+witness.yamlexporter.sequentializedMultipleGhostUpdateStatements = {
+              SequentializedGhostUpdateStatementType.PTHREAD_COND_WAIT,
+              SequentializedGhostUpdateStatementType.PTHREAD_CREATE,
+              SequentializedGhostUpdateStatementType.PTHREAD_JOIN,
+              SequentializedGhostUpdateStatementType.PTHREAD_MUTEX_LOCK,
+              SequentializedGhostUpdateStatementType.PTHREAD_MUTEX_UNLOCK,
+              SequentializedGhostUpdateStatementType.PTHREAD_RWLOCK_RDLOCK,
+              SequentializedGhostUpdateStatementType.PTHREAD_RWLOCK_UNLOCK,
+              SequentializedGhostUpdateStatementType.PTHREAD_RWLOCK_WRLOCK,
+              SequentializedGhostUpdateStatementType.VERIFIER_ATOMIC_BEGIN,
+              SequentializedGhostUpdateStatementType.VERIFIER_ATOMIC_END}
+
 # Export the partial order reduction of a sequentialization into the
 # correctness witness for the concurrent input program, as ghost variables,
 # ghost updates and location invariants. The location invariants only hold in
