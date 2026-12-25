@@ -122,10 +122,10 @@ final class SequentializedPartialOrderReductionToWitness {
           NEXT_THREAD_NAME,
           new CInitializerExpression(FileLocation.DUMMY, THREAD_WILDCARD_LITERAL));
 
-  private static final CIdExpression NEXT_THREAD_VARIABLE =
+  static final CIdExpression NEXT_THREAD_VARIABLE =
       SeqExpressionBuilder.buildIdExpression(NEXT_THREAD_DECLARATION);
 
-  private static final CExportExpression THREAD_WILDCARD_EXPRESSION =
+  static final CExportExpression THREAD_WILDCARD_EXPRESSION =
       new CExpressionWrapper(THREAD_WILDCARD_LITERAL);
 
   /** The prefix of the variables that the CFA introduces, which the input program does not have. */
