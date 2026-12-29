@@ -1,0 +1,7 @@
+(declare-fun |__ADDRESS_OF_main::s@| () (_ BitVec 32))
+(declare-fun |__ADDRESS_OF_main::d@| () (_ BitVec 32))
+
+main:
+(assert (or (and (bvuge |__ADDRESS_OF_main::d@| |__ADDRESS_OF_main::s@|) (bvuge (bvsub |__ADDRESS_OF_main::d@| |__ADDRESS_OF_main::s@|) #x0000002c)) (and (bvuge |__ADDRESS_OF_main::s@| |__ADDRESS_OF_main::d@|) (bvuge (bvsub |__ADDRESS_OF_main::s@| |__ADDRESS_OF_main::d@|) #x0000002c))))
+(assert (bvuge (bvadd |__ADDRESS_OF_main::s@| #x0000002c) |__ADDRESS_OF_main::s@|))
+(assert (bvuge (bvadd |__ADDRESS_OF_main::d@| #x0000002c) |__ADDRESS_OF_main::d@|))
