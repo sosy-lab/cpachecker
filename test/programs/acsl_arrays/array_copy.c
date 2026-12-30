@@ -10,7 +10,7 @@ extern unsigned __VERIFIER_nondet_int();
 extern void __VERIFIER_assume(int);
 
 int main() {
-    int size = 11;
+    int size = 1000000;
     int s[size];
     int d[size];
 
@@ -19,7 +19,7 @@ int main() {
         d[i] = s[i];
     }
 
-    if (d[10] != s[10]) {
+    if (d[size-10] != s[size-10]) {
         ERROR: return 1;
     }
     return 0;
