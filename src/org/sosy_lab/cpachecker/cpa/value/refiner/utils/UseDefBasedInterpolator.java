@@ -15,7 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.SequencedMap;
-import org.sosy_lab.common.collect.PathCopyingPersistentTreeMap;
+import org.sosy_lab.common.collect.PersistentChampMap;
 import org.sosy_lab.common.collect.PersistentMap;
 import org.sosy_lab.cpachecker.cfa.ast.ASimpleDeclaration;
 import org.sosy_lab.cpachecker.cfa.ast.c.CExpression;
@@ -136,8 +136,7 @@ public class UseDefBasedInterpolator {
    * @return the interpolant for the given variable declaration
    */
   private ValueAnalysisInterpolant createInterpolant(Collection<ASimpleDeclaration> uses) {
-    PersistentMap<MemoryLocation, ValueAndType> useDefInterpolant =
-        PathCopyingPersistentTreeMap.of();
+    PersistentMap<MemoryLocation, ValueAndType> useDefInterpolant = PersistentChampMap.of();
 
     for (ASimpleDeclaration use : uses) {
 
