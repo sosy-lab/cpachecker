@@ -30,7 +30,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import org.checkerframework.checker.nullness.qual.Nullable;
-import org.sosy_lab.common.collect.PathCopyingPersistentTreeMap;
+import org.sosy_lab.common.collect.PersistentChampMap;
 import org.sosy_lab.common.collect.PersistentMap;
 import org.sosy_lab.common.log.LogManager;
 import org.sosy_lab.cpachecker.cfa.ast.AIdExpression;
@@ -131,7 +131,7 @@ public final class ValueAnalysisState
   }
 
   public ValueAnalysisState(MachineModel pMachineModel, ImmutableSet<String> pBooleanVariables) {
-    this(checkNotNull(pMachineModel), PathCopyingPersistentTreeMap.of(), pBooleanVariables);
+    this(checkNotNull(pMachineModel), PersistentChampMap.of(), pBooleanVariables);
   }
 
   public ValueAnalysisState(
@@ -261,7 +261,7 @@ public final class ValueAnalysisState
     constantsMap = constantsMap.removeAndCopy(pMemoryLocation);
     hashCode -= (pMemoryLocation.hashCode() ^ value.hashCode());
 
-    PersistentMap<MemoryLocation, ValueAndType> valueAssignment = PathCopyingPersistentTreeMap.of();
+    PersistentMap<MemoryLocation, ValueAndType> valueAssignment = PersistentChampMap.of();
     valueAssignment = valueAssignment.putAndCopy(pMemoryLocation, value);
 
     return new ValueAnalysisInformation(valueAssignment);
@@ -387,7 +387,7 @@ public final class ValueAnalysisState
    */
   @Override
   public ValueAnalysisState join(ValueAnalysisState reachedState) {
-    PersistentMap<MemoryLocation, ValueAndType> newConstantsMap = PathCopyingPersistentTreeMap.of();
+    PersistentMap<MemoryLocation, ValueAndType> newConstantsMap = PersistentChampMap.of();
 
     for (Entry<MemoryLocation, ValueAndType> otherEntry : reachedState.constantsMap.entrySet()) {
       MemoryLocation key = otherEntry.getKey();
