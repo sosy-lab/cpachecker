@@ -263,6 +263,7 @@ final class PredicatePrecisionAdjustment implements PrecisionAdjustment {
         new PrecisionAdjustmentResult(state, precision, PrecisionAdjustmentResult.Action.CONTINUE));
   }
 
+  /** Add ACSL invariants from the AcslState (Acsl CPA) as local predicates to the precision */
   private PredicatePrecision addAcslInvariants(
       PredicatePrecision pPrecision,
       AbstractState fullState,
