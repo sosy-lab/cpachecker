@@ -322,6 +322,7 @@ public class AcslPredicateToFormulaVisitor
     return fmgr.makeVariable(typeHelper.acslTypeToFormulaType(pDecl.getType()), varName, 1);
   }
 
+  @SuppressWarnings("unused") // TODO delete when sure it is no longer needed
   public Constraints getConstraints() {
     return constraints;
   }
