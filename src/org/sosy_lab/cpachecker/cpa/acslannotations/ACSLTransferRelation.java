@@ -2,11 +2,11 @@
 // a tool for configurable software verification:
 // https://cpachecker.sosy-lab.org
 //
-// SPDX-FileCopyrightText: 2020 Dirk Beyer <https://www.sosy-lab.org>
+// SPDX-FileCopyrightText: 2027 Dirk Beyer <https://www.sosy-lab.org>
 //
 // SPDX-License-Identifier: Apache-2.0
 
-package org.sosy_lab.cpachecker.cpa.acsl;
+package org.sosy_lab.cpachecker.cpa.acslannotations;
 
 import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableList;
@@ -26,7 +26,7 @@ import org.sosy_lab.cpachecker.core.interfaces.Precision;
 import org.sosy_lab.cpachecker.exceptions.CPATransferException;
 import org.sosy_lab.cpachecker.util.expressions.ToCExpressionVisitor;
 
-public class ACSLTransferRelationDeprecated extends SingleEdgeTransferRelation {
+public class ACSLTransferRelation extends SingleEdgeTransferRelation {
 
   private final CFA cfa;
   private final LogManager logger;
@@ -34,7 +34,7 @@ public class ACSLTransferRelationDeprecated extends SingleEdgeTransferRelation {
   private final ToCExpressionVisitor expressionTreeVisitor;
   private final boolean usePureExpressionsOnly;
 
-  public ACSLTransferRelationDeprecated(
+  public ACSLTransferRelation(
       CFA pCFA,
       LogManager pLogManager,
       ACSLPredicateToExpressionTreeVisitor pACSLVisitor,
@@ -61,9 +61,9 @@ public class ACSLTransferRelationDeprecated extends SingleEdgeTransferRelation {
               .filter(x -> x.getPredicateRepresentation().accept(visitor).isEmpty())
               .toSet();
       return ImmutableList.of(
-          new ACSLStateDeprecated(annotations, acslVisitor, expressionTreeVisitor, logger));
+          new ACSLState(annotations, acslVisitor, expressionTreeVisitor, logger));
     }
     return ImmutableList.of(
-        new ACSLStateDeprecated(annotationsForEdge, acslVisitor, expressionTreeVisitor, logger));
+        new ACSLState(annotationsForEdge, acslVisitor, expressionTreeVisitor, logger));
   }
 }

@@ -2,11 +2,11 @@
 // a tool for configurable software verification:
 // https://cpachecker.sosy-lab.org
 //
-// SPDX-FileCopyrightText: 2020 Dirk Beyer <https://www.sosy-lab.org>
+// SPDX-FileCopyrightText: 2027 Dirk Beyer <https://www.sosy-lab.org>
 //
 // SPDX-License-Identifier: Apache-2.0
 
-package org.sosy_lab.cpachecker.cpa.acsl;
+package org.sosy_lab.cpachecker.cpa.acslannotations;
 
 import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableListMultimap;
@@ -35,8 +35,8 @@ import org.sosy_lab.cpachecker.core.interfaces.TransferRelation;
 import org.sosy_lab.cpachecker.util.expressions.ToCExpressionVisitor;
 
 /** This CPA is for deriving invariants from ACSL annotations. */
-@Options(prefix = "cpa.acsldeprecated")
-public class ACSLCPADeprecated extends AbstractCPA implements ConfigurableProgramAnalysis {
+@Options(prefix = "cpa.acslannotations")
+public class ACSLCPA extends AbstractCPA implements ConfigurableProgramAnalysis {
 
   @Option(
       secure = true,
@@ -49,10 +49,10 @@ public class ACSLCPADeprecated extends AbstractCPA implements ConfigurableProgra
   private final ToCExpressionVisitor expressionTreeVisitor;
 
   public static CPAFactory factory() {
-    return AutomaticCPAFactory.forType(ACSLCPADeprecated.class);
+    return AutomaticCPAFactory.forType(ACSLCPA.class);
   }
 
-  private ACSLCPADeprecated(CFA pCFA, LogManager pLogManager, Configuration pConfig)
+  private ACSLCPA(CFA pCFA, LogManager pLogManager, Configuration pConfig)
       throws InvalidConfigurationException {
     super("sep", "sep", null);
     logger = pLogManager;
@@ -68,7 +68,7 @@ public class ACSLCPADeprecated extends AbstractCPA implements ConfigurableProgra
 
   @Override
   public TransferRelation getTransferRelation() {
-    return new ACSLTransferRelationDeprecated(
+    return new ACSLTransferRelation(
         cfa, logger, acslVisitor, expressionTreeVisitor, usePureExpressionsOnly);
   }
 
@@ -88,6 +88,6 @@ public class ACSLCPADeprecated extends AbstractCPA implements ConfigurableProgra
       }
       annotations.addAll(annotationsForEdge);
     }
-    return new ACSLStateDeprecated(annotations.build(), acslVisitor, expressionTreeVisitor, logger);
+    return new ACSLState(annotations.build(), acslVisitor, expressionTreeVisitor, logger);
   }
 }

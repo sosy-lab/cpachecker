@@ -2,11 +2,11 @@
 // a tool for configurable software verification:
 // https://cpachecker.sosy-lab.org
 //
-// SPDX-FileCopyrightText: 2020 Dirk Beyer <https://www.sosy-lab.org>
+// SPDX-FileCopyrightText: 2027 Dirk Beyer <https://www.sosy-lab.org>
 //
 // SPDX-License-Identifier: Apache-2.0
 
-package org.sosy_lab.cpachecker.cpa.acsl;
+package org.sosy_lab.cpachecker.cpa.acslannotations;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
@@ -35,15 +35,14 @@ import org.sosy_lab.cpachecker.util.expressions.LeafExpression;
 import org.sosy_lab.cpachecker.util.expressions.Or;
 import org.sosy_lab.cpachecker.util.expressions.ToCExpressionVisitor;
 
-public class ACSLStateDeprecated
-    implements AbstractStateWithAssumptions, ExpressionTreeReportingState {
+public class ACSLState implements AbstractStateWithAssumptions, ExpressionTreeReportingState {
 
   private final ImmutableSet<ACSLAnnotation> annotations;
   private final ACSLPredicateToExpressionTreeVisitor acslVisitor;
   private final ToCExpressionVisitor expressionTreeVisitor;
   private final LogManager logger;
 
-  public ACSLStateDeprecated(
+  public ACSLState(
       Set<ACSLAnnotation> pAnnotations,
       ACSLPredicateToExpressionTreeVisitor pACSLVisitor,
       ToCExpressionVisitor pExpressionTreeVisitor,
@@ -117,7 +116,7 @@ public class ACSLStateDeprecated
     if (this == pO) {
       return true;
     }
-    return pO instanceof ACSLStateDeprecated that && annotations.equals(that.annotations);
+    return pO instanceof ACSLState that && annotations.equals(that.annotations);
   }
 
   @Override
