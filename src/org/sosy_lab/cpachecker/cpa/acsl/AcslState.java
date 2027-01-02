@@ -100,6 +100,7 @@ public class AcslState implements AcslReportingState {
         .orElse(null);
   }
 
+  /** Returns a new AcslState with the given invariant added for the specified node. */
   public AbstractState withAddedInvariant(CFANode pNode, AcslInvariantProvider pInit) {
     ImmutableSetMultimap<CFANode, AcslInvariantProvider> newInvariants =
         ImmutableSetMultimap.<CFANode, AcslInvariantProvider>builder()

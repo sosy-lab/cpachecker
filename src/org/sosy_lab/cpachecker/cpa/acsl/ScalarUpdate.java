@@ -11,4 +11,5 @@ package org.sosy_lab.cpachecker.cpa.acsl;
 import org.sosy_lab.cpachecker.cfa.ast.acsl.AcslIdTerm;
 import org.sosy_lab.cpachecker.cfa.ast.acsl.AcslTerm;
 
+/** Represents a scalar update (var = value) in ACSL. */
 public record ScalarUpdate(AcslIdTerm var, AcslTerm value) {}

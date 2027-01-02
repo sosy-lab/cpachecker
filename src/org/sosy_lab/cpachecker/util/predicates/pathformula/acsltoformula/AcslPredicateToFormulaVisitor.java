@@ -321,4 +321,8 @@ public class AcslPredicateToFormulaVisitor
     // A quantifier does not need an SSA index, just use 1 for consistency
     return fmgr.makeVariable(typeHelper.acslTypeToFormulaType(pDecl.getType()), varName, 1);
   }
+
+  public Constraints getConstraints() {
+    return constraints;
+  }
 }

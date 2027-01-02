@@ -37,6 +37,9 @@ public class FormulaToAcslConverter {
 
   private static final int MAX_DEPTH = 100;
 
+  /**
+   * Flattens a conjunction of ACSL predicates up to MAX_DEPTH into a list of individual predicates.
+   */
   public ImmutableList<AcslPredicate> flattenAnds(AcslPredicate p) {
     return flattenAnds(p, 0);
   }

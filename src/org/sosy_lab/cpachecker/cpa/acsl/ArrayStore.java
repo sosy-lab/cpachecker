@@ -11,4 +11,5 @@ package org.sosy_lab.cpachecker.cpa.acsl;
 import org.sosy_lab.cpachecker.cfa.ast.acsl.AcslIdTerm;
 import org.sosy_lab.cpachecker.cfa.ast.acsl.AcslTerm;
 
+/** Represents an array store operation (array[index] = value) in ACSL. */
 public record ArrayStore(AcslTerm array, AcslIdTerm index, AcslTerm value) {}

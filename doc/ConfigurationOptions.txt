@@ -1570,7 +1570,6 @@ cpa.acsl.invariants.arrayInit = true
 
 # only store pure C expressions without ACSL-specific constructs
 cpa.acslannotations.usePureExpressionsOnly = true
-cpa.acsldeprecated.usePureExpressionsOnly = no default value
 
 # Use this to change the underlying abstract domain in the APRON library
 cpa.apron.domain = OCTAGON

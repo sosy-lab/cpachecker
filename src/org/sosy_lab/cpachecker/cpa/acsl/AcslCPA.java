@@ -26,10 +26,7 @@ import org.sosy_lab.cpachecker.core.interfaces.TransferRelation;
 import org.sosy_lab.cpachecker.util.predicates.smt.FormulaManagerView;
 import org.sosy_lab.cpachecker.util.predicates.smt.Solver;
 
-/**
- * This is a CPA whose goal is to find and inject ACSL invariants. For now this class is used for
- * testing and proof of concept.
- */
+/** This CPA heuristically finds ACSL invariants by analyzing the predicate CPA's path formula */
 public class AcslCPA extends AbstractCPA implements ConfigurableProgramAnalysis {
 
   private final CFA cfa;

@@ -56,6 +56,16 @@ public class AcslLoopInvariantDetectorManager {
     this.detectors = builder.build();
   }
 
+  /**
+   * Detect if an ACSL invariants for the given edge and state can be found, using all registered
+   * detectors.
+   *
+   * @param pCurrState the current abstract state
+   * @param pEdge the current CFA edge
+   * @param pLoopStructure the loop structure of the program
+   * @param pState the predicate abstract state whose path formula is analyzed to detect invariants
+   * @return an immutable list of ACSL invariant providers
+   */
   public ImmutableList<AcslInvariantProvider> detect(
       AbstractState pCurrState,
       CFAEdge pEdge,

@@ -49,7 +49,6 @@ public record ArrayCopy(
    * Builds and returns ACSL invariant from record: \forall signed int j; (lowerbound <= j && j <
    * index) ==> destinationArray[j] == sourceArray[j];
    */
-  @SuppressWarnings("unused")
   @Override
   public AcslPredicate toInvariant(CProgramScope pScope, FileLocation pLoc, LogManager pLogger) {
     AcslRemoveSsaIndexVisitor ssaRemover = new AcslRemoveSsaIndexVisitor();

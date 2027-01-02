@@ -47,6 +47,7 @@ import org.sosy_lab.cpachecker.cfa.ast.acsl.AcslValidPredicate;
 import org.sosy_lab.cpachecker.cfa.ast.acsl.AcslVariableDeclaration;
 import org.sosy_lab.cpachecker.exceptions.NoException;
 
+/** Visitor to remove SSA indices from ACSL terms and predicates */
 public class AcslRemoveSsaIndexVisitor
     implements AcslPredicateVisitor<AcslPredicate, NoException>,
         AcslTermVisitor<AcslTerm, NoException> {

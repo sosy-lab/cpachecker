@@ -72,6 +72,7 @@ public class AcslTransferRelation extends SingleEdgeTransferRelation {
     return ImmutableList.of(state);
   }
 
+  /** During strengthening, we analyze the predicate abstract state to detect ACSL invariants. */
   @Override
   public Collection<? extends AbstractState> strengthen(
       AbstractState state,

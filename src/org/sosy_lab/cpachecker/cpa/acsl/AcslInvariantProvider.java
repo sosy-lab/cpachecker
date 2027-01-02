@@ -14,8 +14,13 @@ import org.sosy_lab.cpachecker.cfa.ast.FileLocation;
 import org.sosy_lab.cpachecker.cfa.ast.acsl.AcslPredicate;
 import org.sosy_lab.cpachecker.cfa.model.CFANode;
 
+/**
+ * This interface is implemented by all records and classes that represent a type of ACSL loop
+ * invariant.
+ */
 public interface AcslInvariantProvider {
   CFANode loopHead();
 
+  /** Converts the invariant to an ACSL predicate. */
   AcslPredicate toInvariant(CProgramScope pScope, FileLocation pLoc, LogManager pLog);
 }
